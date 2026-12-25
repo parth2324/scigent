@@ -17,9 +17,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from pydantic import BaseModel
 from rich.console import Console
@@ -357,31 +357,19 @@ def worker_provider_problem(cfg: ScigentConfig) -> tuple[str, str | None]:
 
 
 def _bootstrap_local_interactive(cfg: ScigentConfig, *, non_interactive: bool) -> str | None:
-    """Bootstrap the local Postgres cluster with the interactive docker-daemon retry.
+    """Bootstrap the local Postgres cluster and report the outcome.
 
     Returns the bootstrapped password (→ localhost backend) or ``None`` if it was
     skipped/failed. Shared by :func:`_run_postgres_section` (classic init) and
     :func:`_init_env_mode` (``scigent init --env local``).
-
-    If docker's there but the daemon isn't running we ask the dev to start Docker Desktop
-    and retry — the most common "compose up failed" cause on Macs and mechanical to fix.
-    Interactive-only: an unattended ``scigent init`` in CI shouldn't wait on human input, and
-    we deliberately DON'T auto-launch Docker (spawning a GUI app implicitly isn't expected).
     """
-    result = bootstrap_local(cfg, non_interactive=non_interactive)
-    if not non_interactive and result.reason == "docker_daemon_stopped":
-        console.print("  [yellow]Docker daemon isn't running.[/yellow]")
-        if Confirm.ask("  Start Docker Desktop, then press y to retry (n to skip)", default=True):
-            result = bootstrap_local(cfg, non_interactive=non_interactive)
+    result = bootstrap_local_postgres(cfg, non_interactive=non_interactive)
     if result.skipped:
         console.print(f"  [yellow]skipped:[/yellow] {result.detail}")
         return None
     if result.ok:
         console.print(f"  [green]✓[/green] Postgres ready: {result.detail}")
-        # For compose the "data dir" is really the compose file; the native path points at
-        # the pgdata directory. Label accordingly so the message stays truthful.
-        label = "compose" if result.data_dir.suffix in (".yml", ".yaml") else "data dir"
-        console.print(f"  {label}: [cyan]{result.data_dir}[/cyan]")
+        console.print(f"  data dir: [cyan]{result.data_dir}[/cyan]")
         # SCIGENT is Postgres-only (SOFT-1847): a successful local bootstrap always becomes the
         # backend — `_apply_pg_env` writes host+port whenever a password is present.
         return result.password
@@ -625,39 +613,28 @@ def init_interactive(*, non_interactive: bool = False, postgres: bool | None = N
 # ---------- local Postgres bootstrap (pg0, SOFT-1842) ----------
 
 PG_MAJOR = "17"  # matches the prod RDS major version
-# Default password matches CI's POSTGRES_PASSWORD (.github/workflows/ci.yml) so a dev's
-# local cluster lines up with the CI Postgres job. Also matches the value hardcoded in
-# docker-compose.local.yml — keep the three in sync.
+# Default password matches the CI Postgres service's POSTGRES_PASSWORD so a dev's local cluster
+# lines up with it.
 DEFAULT_LOCAL_PG_PASSWORD = "postgres"
-# Debian PGDG layout installed by the scigent_base_img (docker/scigent_base_img/Dockerfile).
-_PG_BIN_DIR = Path(f"/usr/lib/postgresql/{PG_MAJOR}/bin")
-# Docker Compose file for local dev infra (Postgres today; Redis next per SOFT-1899). The non-root
-# dev flow uses this instead of the native bootstrap — docker sidesteps the initdb/pg_ctl/peer-auth
-# dance and gives us one primitive to add future services against. A root process (e.g. inside a
-# container image with PG installed) uses bootstrap_local_postgres (root + sudo + native cluster).
-COMPOSE_FILE = Path(__file__).resolve().parent.parent / "docker-compose.local.yml"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+# Where install.sh / install.ps1 put PostgreSQL + pgvector.
+_INSTALLED_PG_BINS = (_REPO_ROOT / ".pgsql" / "bin",)
 # Tahoe dev RDS host — the "connect to dev" option in `scigent init`. Password is resolved
 # from AWS Secrets Manager at engine-build time (see scigent/state/credentials.py); we don't
 # store it in .env. Kept next to the local-PG constants because the two are alternatives
 # for the same step 5 of `scigent init`.
 DEV_PG_HOST = "tahoe-scigent-db-dev.cab3kwx1wxmf.us-west-2.rds.amazonaws.com"
-
-
-BootstrapReason = Literal["docker_missing", "docker_daemon_stopped", "compose_file_missing", "runtime_error"]
+_LOCAL_PG_HOST = "127.0.0.1"
+_LOCAL_PG_PORT = 5432
 
 
 @dataclass
 class PostgresBootstrapResult:
-    """Outcome of :func:`bootstrap_local_postgres` or :func:`bootstrap_local_compose`.
+    """Outcome of :func:`bootstrap_local_postgres`.
 
-    ``skipped`` means the operation was a clean no-op (e.g. Postgres not installed on
-    a macOS dev box); ``ok`` means a live cluster was verified. ``password`` is the
-    resolved password the caller should persist to ``.env``.
-
-    ``reason`` is a typed tag that lets :func:`bootstrap_local` decide whether to fall
-    back to the native path — string-matching ``detail`` would silently stop working
-    the next time someone rephrases the error message. ``None`` for happy-path results
-    and for the native bootstrap (which the dispatcher never inspects).
+    ``skipped`` means the operation was a clean no-op (Postgres not installed: run the
+    installer); ``ok`` means a live cluster was verified. ``password`` is the resolved password
+    the caller should persist to ``.env``.
     """
 
     ok: bool
@@ -665,29 +642,28 @@ class PostgresBootstrapResult:
     password: str
     data_dir: Path
     detail: str
-    reason: BootstrapReason | None = None
 
 
 def _find_pg_binaries() -> dict[str, str] | None:
-    """Locate ``initdb`` / ``pg_ctl`` / ``psql`` for Postgres 17.
+    """Locate ``initdb`` / ``pg_ctl`` / ``psql``.
 
-    Prefers the Debian PGDG install dir (:data:`_PG_BIN_DIR`), then falls back to
-    ``PATH``. Returns ``{name: absolute_path}`` for all three, or ``None`` if ANY is
-    missing — the signal for the caller to skip the bootstrap cleanly.
+    Order: ``SCIGENT_PG_BIN``, then the installer's ``.pgsql`` prefix, then ``PATH``. All three
+    tools must come from the same directory. Returns ``{name: absolute_path}``, or ``None`` when
+    none is complete — the signal for the caller to skip the bootstrap cleanly.
     """
     names = ("initdb", "pg_ctl", "psql")
-    found: dict[str, str] = {}
-    for name in names:
-        candidate = _PG_BIN_DIR / name
-        if candidate.exists():
-            found[name] = str(candidate)
-            continue
-        which = shutil.which(name)
-        if which:
-            found[name] = which
-        else:
-            return None
-    return found
+    dirs: list[str] = []
+    if os.environ.get("SCIGENT_PG_BIN", "").strip():
+        dirs.append(os.environ["SCIGENT_PG_BIN"].strip())
+    dirs += [str(d) for d in _INSTALLED_PG_BINS if d.is_dir()]
+    for d in dirs:
+        found = {name: shutil.which(name, path=d) for name in names}
+        if all(found.values()):
+            return found  # type: ignore[return-value]
+    found = {name: shutil.which(name) for name in names}
+    if all(found.values()) and len({os.path.dirname(v) for v in found.values()}) == 1:  # type: ignore[arg-type]
+        return found  # type: ignore[return-value]
+    return None
 
 
 def _resolve_local_pg_password(cfg: ScigentConfig) -> str:
@@ -700,40 +676,15 @@ def _resolve_local_pg_password(cfg: ScigentConfig) -> str:
     return from_env or DEFAULT_LOCAL_PG_PASSWORD
 
 
-def _as_postgres(argv: list[str], *, drop_root: bool) -> list[str]:
-    """Prefix ``argv`` with ``sudo -u postgres`` when we must drop root — Postgres refuses
-    to run ``initdb``/``pg_ctl`` as root. A no-op when already an unprivileged user."""
-    return ["sudo", "-u", "postgres", *argv] if drop_root else argv
-
-
-def _run(argv: list[str]) -> subprocess.CompletedProcess:
+def _run(argv: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run a command, capturing output and raising CalledProcessError on non-zero exit."""
-    return subprocess.run(argv, capture_output=True, text=True, check=True)
+    return subprocess.run(argv, capture_output=True, text=True, check=True, env=env)
 
 
-def _prepare_data_dir(data_dir: Path, *, drop_root: bool) -> None:
-    """Create ``data_dir`` and, when dropping to the postgres user, hand it ownership and
-    make every ancestor traversable so ``postgres`` can reach it under ``~/.scigent_v2``."""
-    data_dir.mkdir(parents=True, exist_ok=True)
-    if not drop_root:
-        return
-    _run(["chown", "postgres:postgres", str(data_dir)])
-    p = data_dir.parent
-    while True:
-        _run(["chmod", "o+x", str(p)])
-        if p == p.parent:  # reached filesystem root
-            break
-        p = p.parent
-
-
-def _pg_running(pg_ctl: str, data_dir: Path, *, drop_root: bool) -> bool:
+def _pg_running(pg_ctl: str, data_dir: Path) -> bool:
     """True iff a server is running for ``data_dir``. ``pg_ctl status`` returns 0 when
     running, 3 when stopped, 4 for a bad/empty data dir — treat only 0 as running."""
-    proc = subprocess.run(
-        _as_postgres([pg_ctl, "-D", str(data_dir), "status"], drop_root=drop_root),
-        capture_output=True,
-        text=True,
-    )
+    proc = subprocess.run([pg_ctl, "-D", str(data_dir), "status"], capture_output=True, text=True)
     return proc.returncode == 0
 
 
@@ -741,10 +692,10 @@ def _port_open(host: str, port: int, *, timeout: float = 1.0) -> bool:
     """True iff something is already accepting TCP connections on ``host:port``.
 
     Used as a fallback to ``_pg_running`` (which only recognizes *our own* data dir's
-    postmaster via its PID file): a stray Postgres — a system service, a container, or
-    another data dir that raced us to the port — won't show up in ``pg_ctl status`` but
-    will still hold the socket, so starting our own would just fail with "address already
-    in use". Checking the port directly lets us recognize and reuse it instead.
+    postmaster via its PID file): a stray Postgres — a system service, or another data dir
+    that raced us to the port — won't show up in ``pg_ctl status`` but will still hold the
+    socket, so starting our own would just fail with "address already in use". Checking the
+    port directly lets us recognize and reuse it instead.
     """
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -753,101 +704,90 @@ def _port_open(host: str, port: int, *, timeout: float = 1.0) -> bool:
         return False
 
 
-def _initdb_if_needed(bins: dict[str, str], data_dir: Path, *, drop_root: bool) -> bool:
+def _initdb_if_needed(bins: dict[str, str], data_dir: Path, password: str) -> bool:
     """Create the cluster if ``data_dir`` isn't already initialized. Returns True if it ran.
 
-    ``--auth-host=scram-sha-256`` makes TCP connections require the real password handshake
-    (prod shape). Local auth splits by environment because peer auth demands the OS user
-    match the DB role:
-
-    - ``drop_root=True`` (running as root) → ``--auth-local=peer``: every local
-      call is wrapped in ``sudo -u postgres`` so OS user ``postgres`` maps 1:1 to DB role
-      ``postgres``.
-    - ``drop_root=False`` (macOS/Linux dev) → ``--auth-local=trust``: the developer's OS
-      user isn't ``postgres``, so peer would refuse the ``-U postgres`` login. Trust is
-      acceptable **under a single-user dev-laptop threat model** — Postgres's default
-      ``unix_socket_permissions`` is ``0777``, so *any* local UID can hit the socket,
-      which is fine when the dev owns the machine but is a real gap on a shared dev
-      VDI or multi-user server (do not reuse this pattern there). TCP still requires
-      the real password (scram-sha-256).
+    The same shape on every OS (and as the desktop launcher's cluster): the ``postgres`` role
+    gets its password at creation (``--pwfile``, never on a command line), every connection
+    needs it (``--auth=scram-sha-256``; we always connect over loopback TCP, which also works
+    on Windows where there is no Unix socket), UTF-8 with the portable C collation.
     """
     if (data_dir / "PG_VERSION").exists():
         return False
-    _prepare_data_dir(data_dir, drop_root=drop_root)
-    auth_local = "peer" if drop_root else "trust"
-    _run(
-        _as_postgres(
+    data_dir.mkdir(parents=True, exist_ok=True)
+    fd, pwfile = tempfile.mkstemp(prefix="scigent-pw-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(password + "\n")
+        _run(
             [
                 bins["initdb"],
                 "-D",
                 str(data_dir),
                 "--username=postgres",
-                "--auth-host=scram-sha-256",
-                f"--auth-local={auth_local}",
-            ],
-            drop_root=drop_root,
+                f"--pwfile={pwfile}",
+                "--auth=scram-sha-256",
+                "--encoding=UTF8",
+                "--no-locale",
+                "--no-instructions",
+            ]
         )
-    )
+    finally:
+        os.unlink(pwfile)
     return True
 
 
-def _start_if_needed(bins: dict[str, str], data_dir: Path, *, drop_root: bool, port: int = 5432) -> bool:
+def _start_if_needed(bins: dict[str, str], data_dir: Path, *, port: int = _LOCAL_PG_PORT) -> bool:
     """Start the server if it isn't running. Returns True if it started one. ``-w`` waits
     until the server accepts connections; ``-o "-p {port}"`` pins the port.
 
     Also skips when *some* server already owns ``port`` even if it isn't ours (different
     data dir, a system service, ...) — see :func:`_port_open`. Starting a second postmaster
     on an occupied port doesn't queue behind it, it just fails to bind and exits; the port
-    being reachable at all means a server is already there for ``_apply_password`` /
-    ``_create_db_if_needed`` / ``_verify_connection`` to use.
+    being reachable at all means a server is already there for the later steps to use.
     """
-    if _pg_running(bins["pg_ctl"], data_dir, drop_root=drop_root):
+    if _pg_running(bins["pg_ctl"], data_dir):
         return False
-    if _port_open("localhost", port):
+    if _port_open(_LOCAL_PG_HOST, port):
         return False
     log = data_dir / "pg.log"
-    _run(
-        _as_postgres(
-            [bins["pg_ctl"], "-D", str(data_dir), "-l", str(log), "-o", f"-p {port}", "-w", "start"],
-            drop_root=drop_root,
-        )
+    # No pipes: on Windows the server inherits them, and capturing would wait for the server to exit.
+    # Its output goes to ``log``; a failed start raises CalledProcessError and the log has the reason.
+    subprocess.run(
+        [bins["pg_ctl"], "-D", str(data_dir), "-l", str(log), "-o", f"-p {port}", "-w", "start"],
+        check=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     return True
 
 
-def _psql_postgres(bins: dict[str, str], sql: str, *, dbname: str = "postgres", drop_root: bool) -> str:
-    """Run ``sql`` over the local socket as the postgres role; return trimmed stdout.
+def _psql_postgres(bins: dict[str, str], sql: str, password: str, *, dbname: str = "postgres") -> str:
+    """Run ``sql`` as the postgres role over loopback TCP; return trimmed stdout.
 
-    ``-U postgres`` is explicit so the login role is always ``postgres``, regardless of
-    the OS user psql inherits: as root the ``sudo -u postgres`` wrapper matches
-    peer auth, and on macOS dev (``--auth-local=trust``) the OS user is the developer
-    who has no matching DB role. ``-tA`` gives tuples-only unaligned output.
+    The password travels in ``PGPASSWORD`` (environment, not argv). ``-X`` skips any
+    ``~/.psqlrc``; ``-tA`` gives tuples-only unaligned output.
     """
-    proc = _run(_as_postgres([bins["psql"], "-U", "postgres", "-d", dbname, "-tAc", sql], drop_root=drop_root))
+    argv = [bins["psql"], "-X", "-h", _LOCAL_PG_HOST, "-p", str(_LOCAL_PG_PORT), "-U", "postgres", "-d", dbname]
+    proc = _run([*argv, "-tAc", sql], env={**os.environ, "PGPASSWORD": password, "PGCONNECT_TIMEOUT": "5"})
     return proc.stdout.strip()
 
 
-def _apply_password(bins: dict[str, str], password: str, *, drop_root: bool) -> None:
-    """Set the postgres role's password. Single quotes in the password are escaped (doubled)
-    for the SQL string literal; argv is passed as a list, so there is no shell layer to escape."""
-    safe = password.replace("'", "''")
-    _psql_postgres(bins, f"ALTER USER postgres PASSWORD '{safe}'", drop_root=drop_root)
-
-
-def _create_db_if_needed(bins: dict[str, str], db_name: str, *, drop_root: bool) -> bool:
+def _create_db_if_needed(bins: dict[str, str], db_name: str, password: str) -> bool:
     """Create ``db_name`` if absent. Returns True if it created one. CREATE DATABASE can't run
     in a transaction, so it goes through a plain ``psql -c``. ``db_name`` is escaped for both the
     string-literal (SELECT) and identifier (CREATE) contexts."""
     lit = db_name.replace("'", "''")  # string-literal context
     ident = db_name.replace('"', '""')  # identifier context
-    exists = _psql_postgres(bins, f"SELECT 1 FROM pg_database WHERE datname = '{lit}'", drop_root=drop_root)
+    exists = _psql_postgres(bins, f"SELECT 1 FROM pg_database WHERE datname = '{lit}'", password)
     if exists == "1":
         return False
-    _psql_postgres(bins, f'CREATE DATABASE "{ident}"', drop_root=drop_root)
+    _psql_postgres(bins, f'CREATE DATABASE "{ident}" TEMPLATE template0 ENCODING \'UTF8\'', password)
     return True
 
 
-def _verify_connection(password: str, db_name: str, *, host: str = "localhost", port: int = 5432) -> str:
+def _verify_connection(password: str, db_name: str, *, host: str = _LOCAL_PG_HOST, port: int = _LOCAL_PG_PORT) -> str:
     """Connect over TCP with the password (exercising scram) and return the server version."""
     import psycopg
 
@@ -861,13 +801,13 @@ def _verify_connection(password: str, db_name: str, *, host: str = "localhost", 
 def bootstrap_local_postgres(
     cfg: ScigentConfig, *, non_interactive: bool = False, home: Path | None = None
 ) -> PostgresBootstrapResult:
-    """Bring up a local Postgres 17 cluster for dev, idempotently.
+    """Bring up a local Postgres 17 cluster for dev, idempotently, on Linux, macOS and Windows.
 
-    initdb → start → set password → create the ``cfg.db_name`` DB → verify over TCP. Safe
-    to re-run: each step no-ops when already done. Returns a skipped result (never raises)
-    when Postgres 17 isn't installed, and a failed result (with the error tail) on any
-    subprocess/psycopg error — this is an interactive setup step that must degrade to a
-    message rather than a traceback.
+    initdb → start → create the ``cfg.db_name`` DB → verify over TCP. Safe to re-run: each
+    step no-ops when already done. Returns a skipped result (never raises) when Postgres isn't
+    installed (``install.sh`` / ``install.ps1`` installs it), and a failed result (with the
+    error tail) on any subprocess/psycopg error — this is an interactive setup step that must
+    degrade to a message rather than a traceback.
 
     ``non_interactive`` is accepted for symmetry with the caller; the bootstrap itself is
     non-interactive regardless (no prompts inside).
@@ -881,30 +821,33 @@ def bootstrap_local_postgres(
     up wins the port and every other worktree's bootstrap fails with "address already in
     use". One cluster, addressed the same way regardless of which worktree is asking, and
     each worktree still only ``CREATE DATABASE``s its own database inside it.
+
+    The password is fixed when the cluster is created; a different ``SCIGENT_DB_PASSWORD``
+    later fails authentication (the detail says so) rather than silently resetting it.
     """
     data_dir = (home or Path.home()) / DEFAULT_HOME_DIRNAME / "pgdata"
     password = _resolve_local_pg_password(cfg)
 
     bins = _find_pg_binaries()
     if bins is None:
+        installer = "install.ps1" if os.name == "nt" else "install.sh"
         return PostgresBootstrapResult(
             ok=False,
             skipped=True,
             password=password,
             data_dir=data_dir,
             detail=(
-                f"Postgres {PG_MAJOR} not found — use the docker/scigent_base_img image "
-                f"or install postgresql-{PG_MAJOR}, then re-run `scigent init`."
+                f"Postgres {PG_MAJOR} not found — run {installer} at the repo root (installs "
+                f"PostgreSQL {PG_MAJOR} + pgvector into .pgsql/) or set SCIGENT_PG_BIN, then "
+                "re-run `scigent init`."
             ),
         )
 
-    drop_root = os.geteuid() == 0
     db_name = cfg.db_name
     try:
-        _initdb_if_needed(bins, data_dir, drop_root=drop_root)
-        _start_if_needed(bins, data_dir, drop_root=drop_root)
-        _apply_password(bins, password, drop_root=drop_root)
-        _create_db_if_needed(bins, db_name, drop_root=drop_root)
+        _initdb_if_needed(bins, data_dir, password)
+        _start_if_needed(bins, data_dir)
+        _create_db_if_needed(bins, db_name, password)
         version = _verify_connection(password, db_name)
     except subprocess.CalledProcessError as exc:
         tail = (exc.stderr or str(exc)).strip().splitlines()
@@ -932,152 +875,6 @@ def bootstrap_local_postgres(
         data_dir=data_dir,
         detail=version,
     )
-
-
-# ---------- docker-compose bootstrap (SOFT-1844, non-root path) ----------
-
-
-def _docker_daemon_running() -> bool:
-    """Return True iff the Docker daemon is accepting connections. Fast probe
-    (``docker info`` is <1s; falls back to False on the "daemon socket not found"
-    error path we want to detect). ``docker compose version`` doesn't need the
-    daemon and can't be used for this — the plugin-present vs daemon-running
-    dimensions are separate.
-    """
-    try:
-        subprocess.run(["docker", "info"], capture_output=True, check=True, timeout=5)
-        return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
-        return False
-
-
-def _find_docker_compose() -> list[str] | None:
-    """Locate an invocation of docker compose. Returns the argv prefix (e.g.
-    ``["docker", "compose"]`` for the v2 plugin, or ``["docker-compose"]`` for the
-    v1 legacy binary) or ``None`` if neither is available.
-
-    The v2 plugin ships inside modern Docker CLIs; ``docker compose version``
-    exits 0 when the plugin is installed and non-zero when it isn't. The v1
-    binary is deprecated but still on some dev machines — kept as a fallback so
-    a dev with an older setup isn't blocked.
-    """
-    if shutil.which("docker"):
-        try:
-            subprocess.run(["docker", "compose", "version"], capture_output=True, check=True)
-            return ["docker", "compose"]
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            pass
-    legacy = shutil.which("docker-compose")
-    if legacy:
-        return [legacy]
-    return None
-
-
-def bootstrap_local_compose(cfg: ScigentConfig, *, non_interactive: bool = False) -> PostgresBootstrapResult:
-    """Bring up the local Postgres 17 container via ``docker compose up -d --wait``.
-
-    Skips cleanly (never raises) when docker isn't installed or the compose file
-    is missing — the caller falls back to :func:`bootstrap_local_postgres`. On
-    success, verifies with a TCP connect and returns the server version. Safe to
-    re-run: compose is idempotent (already-healthy services stay running).
-
-    ``non_interactive`` is accepted for symmetry with the caller; the bootstrap
-    itself is non-interactive regardless.
-    """
-    # Compose hardcodes password + db name so the runtime + compose file + CI all agree —
-    # DO NOT re-resolve via _resolve_local_pg_password here (a dev with an old
-    # SCIGENT_DB_PASSWORD in .env would produce a mismatch with the container).
-    password = DEFAULT_LOCAL_PG_PASSWORD
-    db_name = "scigent_dev"
-
-    compose = _find_docker_compose()
-    if compose is None:
-        return PostgresBootstrapResult(
-            ok=False,
-            skipped=True,
-            password=password,
-            data_dir=COMPOSE_FILE,
-            detail="docker (with compose plugin) not found — install Docker Desktop or fall back to native bootstrap.",
-            reason="docker_missing",
-        )
-    if not COMPOSE_FILE.exists():
-        return PostgresBootstrapResult(
-            ok=False,
-            skipped=True,
-            password=password,
-            data_dir=COMPOSE_FILE,
-            detail=f"compose file missing at {COMPOSE_FILE} (checkout issue?)",
-            reason="compose_file_missing",
-        )
-    # Distinct from docker_missing: the CLI + compose plugin exist but the daemon isn't
-    # up. Probing here (before `up`) surfaces a specific reason the caller can prompt on
-    # ("start Docker Desktop?") instead of a generic runtime_error from a compose-up
-    # failure whose stderr the dev has to read to figure out what went wrong.
-    if not _docker_daemon_running():
-        return PostgresBootstrapResult(
-            ok=False,
-            skipped=True,
-            password=password,
-            data_dir=COMPOSE_FILE,
-            detail="Docker is installed but the daemon isn't running.",
-            reason="docker_daemon_stopped",
-        )
-
-    try:
-        # --wait: block until healthchecks are green (compose v2.1.1+, standard with modern Docker).
-        _run([*compose, "-f", str(COMPOSE_FILE), "up", "-d", "--wait"])
-        version = _verify_connection(password, db_name)
-    except subprocess.CalledProcessError as exc:
-        tail = (exc.stderr or str(exc)).strip().splitlines()
-        return PostgresBootstrapResult(
-            ok=False,
-            skipped=False,
-            password=password,
-            data_dir=COMPOSE_FILE,
-            detail=f"docker compose up failed: {tail[-1] if tail else exc}",
-            reason="runtime_error",
-        )
-    except Exception as exc:  # noqa: BLE001 — mirror bootstrap_local_postgres: UX-path, no traceback.
-        return PostgresBootstrapResult(
-            ok=False,
-            skipped=False,
-            password=password,
-            data_dir=COMPOSE_FILE,
-            detail=f"docker compose bootstrap failed: {exc}",
-            reason="runtime_error",
-        )
-
-    return PostgresBootstrapResult(
-        ok=True,
-        skipped=False,
-        password=password,
-        data_dir=COMPOSE_FILE,
-        detail=f"{version} (via docker compose)",
-    )
-
-
-def bootstrap_local(cfg: ScigentConfig, *, non_interactive: bool = False) -> PostgresBootstrapResult:
-    """Dispatch the "local" branch of `scigent init` step 5.
-
-    - Root (e.g. a container image): :func:`bootstrap_local_postgres` — native cluster.
-    - Non-root (macOS / Linux dev): :func:`bootstrap_local_compose` — Postgres in a
-      container. Falls back to the native bootstrap when Docker isn't installed, so a
-      dev with Homebrew's postgresql + no Docker is not stuck.
-
-    Root stays on the native path deliberately: a base image that runs as root typically already
-    has PG17 installed and running as `postgres`, and has no docker socket to talk to.
-    """
-    if os.geteuid() == 0:
-        return bootstrap_local_postgres(cfg, non_interactive=non_interactive)
-    result = bootstrap_local_compose(cfg, non_interactive=non_interactive)
-    # Only fall back on the docker-missing flavor of skip. A broken compose file
-    # (compose_file_missing) or a failed `up` (runtime_error) is a real problem the
-    # dev should see, not silently paper over with the native path. Branching on the
-    # typed reason (not a substring of detail) keeps the fallback stable when someone
-    # tweaks the error message wording.
-    if result.reason == "docker_missing":
-        return bootstrap_local_postgres(cfg, non_interactive=non_interactive)
-    return result
 
 
 def _apply_pg_env(values: dict[str, str], *, password: str | None, dev: bool = False) -> dict[str, str]:

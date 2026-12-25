@@ -31,10 +31,10 @@ provider names.
 ## Requirements
 
 - Python 3.12 or newer (`requires-python = ">=3.12"`).
-- For the real core: PostgreSQL 17 with the pgvector extension. Get it one of three ways:
-  - let the launcher manage a local cluster (it needs a PostgreSQL bin dir: `SCIGENT_PG_BIN`, `pg_config` or `--pg-bin`);
-  - run `docker compose -f docker-compose.local.yml up -d --wait` (uses `pgvector/pgvector:pg17`);
-  - run `scigent init --postgres`.
+- For the real core: PostgreSQL 17 with the pgvector extension. `./install.sh` (Linux / macOS) or
+  `.\install.ps1` (Windows) installs it into `.pgsql/`; the launcher then manages a per-user cluster, and
+  `scigent init --postgres` can bootstrap one on port 5432. To use your own PostgreSQL 17 + pgvector, set
+  `SCIGENT_PG_BIN` (or pass `--pg-bin`).
 
   The fake core needs no database.
 - A Claude Code CLI signed in to your Claude subscription. The Agent SDK wheel may bundle the CLI.
@@ -42,6 +42,18 @@ provider names.
   use `claude setup-token` or the launcher's `--claude-setup-token`.
 
 ## Install
+
+One step, on Linux, macOS or Windows: `.venv` with `scigent[qt]`, plus PostgreSQL 17 + pgvector in
+`.pgsql/` (no Docker, no administrator rights on Linux / macOS). Re-running only redoes what changed;
+`scigent.sh` / `scigent.ps1` run it before every boot.
+
+```sh
+./install.sh            # Linux / macOS: PostgreSQL + pgvector from conda-forge (pinned micromamba)
+.\install.ps1           # Windows: EDB PostgreSQL + pgvector built with MSVC; offers to install the
+                        # Visual Studio 2022 C++ build tools via winget if missing (-Yes: don't ask)
+```
+
+To set up a development environment by hand instead:
 
 ```sh
 python -m venv .venv
@@ -133,7 +145,6 @@ alembic/              database migrations
 packaging/            launcher and desktop bundle builds (see packaging/README.md)
 branding/             icon sources and the tools that generate the committed icons
 bench/ livetest/      benchmark and live-test harnesses
-docker/               base container image
 scripts/              maintenance scripts
 tests/                test suites (tests/README.md)
 docs/                 design plans and reviews

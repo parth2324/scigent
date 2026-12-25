@@ -489,7 +489,7 @@ class ToolsRegistry:
                 break
         # Import-resilient: a tool whose optional dependency or dataset is absent
         # must not take down turn assembly. The agent runs where the full stack is
-        # present (desktop/Docker), but in a partial env we skip+log the tools
+        # present (desktop install), but in a partial env we skip+log the tools
         # that can't resolve rather than crashing new_session(). _resolve_impl /
         # to_tool_spec still raise for direct callers (tests assert on that).
         specs: list[ToolSpec] = []

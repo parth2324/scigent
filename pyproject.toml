@@ -254,7 +254,7 @@ addopts = "--import-mode=importlib"
 norecursedirs = ["scigent/research", ".venv", ".git", "build", "dist"]
 markers = [
     "live: requires live external services (Claude Code subscription OAuth, etc.); skipped by default — enable with --run-live or SCIGENT_LIVE_SMOKE=1",
-    "postgres: exercises PG-only mechanics via the ``pg_state_db`` fixture (schema drop/recreate per test); needs SCIGENT_DB_HOST set to a reachable Postgres 17. Runs on the CI ``test`` job's PG service and against any local docker-compose PG.",
+    "postgres: exercises PG-only mechanics via the ``pg_state_db`` fixture (schema drop/recreate per test); needs SCIGENT_DB_HOST set to a reachable Postgres 17. Runs against any reachable Postgres 17, e.g. the local cluster from ``scigent init``.",
     "live_reviewer: intentionally exercises the Layer-2 gpt-5 reviewer; opts out of the autouse no_live_reviewer guard (SOFT-2344)",
     "cli: launches the real Claude Code CLI against the mock Messages API",
     "bench_live: real subscription benchmark runs (bench/); implies `live` and also needs SCIGENT_BENCH_LIVE=1",

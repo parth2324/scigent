@@ -1372,7 +1372,7 @@ class ScigentConfig(BaseModel):
             raise ValueError(
                 f"SCIGENT_DB_DIALECT={dialect!r} is not supported — SCIGENT is Postgres-only. "
                 f"Unset SCIGENT_DB_DIALECT (or set it to 'postgresql') and point SCIGENT_DB_HOST "
-                f"at a Postgres instance (local docker-compose or dev/prod RDS)."
+                f"at a Postgres instance (local cluster from `scigent init` or the launcher, or dev/prod RDS)."
             )
         url = os.environ.get("SCIGENT_DATABASE_URL", "").strip()
         if url:

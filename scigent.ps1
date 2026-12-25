@@ -7,9 +7,9 @@
   per-user PostgreSQL cluster, runs `alembic upgrade head`, then opens the native Qt window with the
   core running in-process (the only UI; `--ui none` runs a headless boot-and-exit smoke check instead).
   This script only prepares what the launcher needs:
-    1. .venv with scigent[qt] installed (uv if present, else py/python -m venv + pip); re-installed
-       when pyproject.toml changes. Hosts with no PySide6 wheel cannot run the desktop app (exit 1).
-    2. a PostgreSQL 17 bin dir (pgvector must be installed for it; the launcher verifies)
+    1. install.ps1 -Quiet: .venv with scigent[qt], and PostgreSQL 17 + pgvector in .pgsql\ (see install.ps1)
+    2. a PostgreSQL 17 bin dir: SCIGENT_PG_BIN, else .pgsql\bin, else pg_config /
+       C:\Program Files\PostgreSQL\<ver>\bin
     3. a Claude Code CLI fallback when the SDK wheel bundles none (e.g. Windows ARM64) and no
        claude.exe is on PATH
 
@@ -17,10 +17,10 @@
     powershell -ExecutionPolicy Bypass -File .\scigent.ps1
 
   Environment:
-    SCIGENT_PG_BIN            PostgreSQL bin dir (default: pg_config, then C:\Program Files\PostgreSQL\<ver>\bin)
+    SCIGENT_PG_BIN            PostgreSQL bin dir (default: .pgsql\bin from install.ps1)
     SCIGENT_PYTHON            base interpreter for .venv (>= 3.12; default: py -3.12, py -3, python)
     SCIGENT_CLAUDE_CLI_PATH   claude.exe for the claude_code worker backend
-    SCIGENT_SKIP_INSTALL=1    use .venv as is
+    SCIGENT_SKIP_INSTALL=1    skip install.ps1: use .venv and the PostgreSQL found as they are
 
 .EXAMPLE
   .\scigent.ps1                 # boot and open the Scigent window
@@ -38,57 +38,10 @@ $Py = Join-Path $Venv "Scripts\python.exe"
 
 function Note([string]$msg) { [Console]::Error.WriteLine("scigent: $msg") }
 function Has([string]$name) { [bool](Get-Command $name -ErrorAction SilentlyContinue) }
-function Invoke-Checked([string]$what, [scriptblock]$block) {
-  & $block
-  if ($LASTEXITCODE) { throw "$what failed (exit $LASTEXITCODE)" }
-}
 
-# ---- 1. Python environment ---------------------------------------------------------------
-function Find-BasePython {
-  $candidates = @()
-  if ($env:SCIGENT_PYTHON) { $candidates += , @($env:SCIGENT_PYTHON) }
-  $candidates += , @("py", "-3.12"); $candidates += , @("py", "-3.13"); $candidates += , @("py", "-3")
-  $candidates += , @("python"); $candidates += , @("python3")
-  foreach ($c in $candidates) {
-    if (-not (Has $c[0])) { continue }
-    $exeArgs = @($c | Select-Object -Skip 1)
-    & $c[0] @exeArgs -c "import sys; sys.exit(sys.version_info < (3, 12))" 2>$null
-    if ($LASTEXITCODE -eq 0) { return , $c }
-  }
-  return $null
-}
-
+# ---- 1. Install / update (.venv + PostgreSQL; a no-op when nothing changed) --------------------
 if ($env:SCIGENT_SKIP_INSTALL -ne "1") {
-  if (-not (Test-Path $Py)) {
-    Note "creating .venv"
-    if (Has "uv") {
-      Invoke-Checked "uv venv" { uv venv --python 3.12 $Venv }
-    } else {
-      $base = Find-BasePython
-      if (-not $base) { throw "Python >= 3.12 not found (set SCIGENT_PYTHON, or install uv: https://docs.astral.sh/uv/)" }
-      $baseArgs = @($base | Select-Object -Skip 1)
-      Invoke-Checked "python -m venv" { & $base[0] @baseArgs -m venv $Venv }
-    }
-  }
-  $stamp = Join-Path $Venv ".scigent-install-stamp"
-  $want = (Get-FileHash -Algorithm SHA256 (Join-Path $Root "pyproject.toml")).Hash.ToLower()
-  $have = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { "" }
-  if ($have -ne $want) {
-    Note "installing scigent into .venv (first run or pyproject.toml changed; torch/docling make this slow)"
-    # The desktop window is the only UI and needs PySide6. Where no wheel exists for this
-    # host/Python there is nothing to fall back to: stop (the CLI still works without the extra).
-    if (Has "uv") {
-      uv pip install --python $Py -e "$($Root)[qt]"
-    } else {
-      Invoke-Checked "pip upgrade" { & $Py -m pip install --upgrade pip }
-      & $Py -m pip install -e "$($Root)[qt]"
-    }
-    if ($LASTEXITCODE) {
-      Note "installing scigent[qt] failed (exit $LASTEXITCODE); see the output above. If PySide6 has no wheel for this host the desktop app cannot run here (CLI only: pip install -e .)"
-      exit 1
-    }
-    Set-Content -Path $stamp -Value $want -NoNewline -Encoding ascii
-  }
+  & (Join-Path $Root "install.ps1") -Quiet
 }
 if (-not (Test-Path $Py)) { throw "no .venv at $Venv (unset SCIGENT_SKIP_INSTALL to create it)" }
 
@@ -97,6 +50,8 @@ function Test-PgBin([string]$dir) {
   return $dir -and (Test-Path (Join-Path $dir "pg_ctl.exe")) -and (Test-Path (Join-Path $dir "postgres.exe"))
 }
 $PgBin = $env:SCIGENT_PG_BIN
+$ownPgBin = Join-Path $Root ".pgsql\bin"
+if (-not $PgBin -and (Test-PgBin $ownPgBin)) { $PgBin = $ownPgBin }
 if (-not $PgBin -and (Has "pg_config")) {
   $cand = (& pg_config --bindir 2>$null)
   if ($cand -and (Test-PgBin $cand.Trim())) { $PgBin = $cand.Trim() }
@@ -112,7 +67,7 @@ if (-not $PgBin) {
       ForEach-Object { Join-Path $_.FullName "bin" } | Where-Object { Test-PgBin $_ } | Select-Object -First 1
   }
 }
-if (-not $PgBin) { Note "PostgreSQL (17 + pgvector) not found; set SCIGENT_PG_BIN. The launcher will report what is missing." }
+if (-not $PgBin) { Note "PostgreSQL (17 + pgvector) not found; run .\install.ps1 or set SCIGENT_PG_BIN. The launcher will report what is missing." }
 
 # ---- 3. Claude Code CLI fallback --------------------------------------------------------------
 # Only when nothing better exists: the SDK's bundled CLI or claude.exe on PATH win (the launcher and
