@@ -1,0 +1,41 @@
+name: bash
+qualified_name: scigent.code_dev.devd.bash_tool.bash
+category: sandbox
+tags: [code_dev, shell, execution]
+semantic_description: >
+  Run a shell command (bash; Git Bash on Windows) and get its exit code and combined
+  stdout+stderr.
+
+  Runs in your active directory unless `cwd` is given (relative to it; `..` allowed). Each call
+  starts fresh: `cd`, `export` and shell variables do not carry over to the next call, and stdin is
+  empty, so interactive programs get end-of-input instead of waiting. `env` adds variables for this
+  call only. `timeout_ms` defaults to 120000 (max 600000); on timeout the command is killed (exit
+  124). Before the command starts, your buffered edits are written to disk. If one of them could not
+  be written, the call is refused; pass `allow_stale: true` only to run against the files on disk as
+  they are. Long output keeps its head and tail; the header then names a file with the full output.
+  Result: a header `<exit=N, ms=T, ...>`, optional notes in brackets, then the output; or one
+  `error: ...` line when nothing was run.
+used_for:
+  - running tests, builds, linters and git commands
+  - running a script or a program in the project
+not_used_for:
+  - reading, searching or editing source files (use the code tools, which see your unsaved edits)
+  - changing your active directory for later calls (use change_directory)
+examples:
+  - input: {command: "pytest -q tests/test_parser.py", description: "Run the parser tests"}
+    output: "<exit=0, ms=2140>\n....                                    [100%]\n4 passed in 1.62s"
+    context: "Running a focused test file"
+  - input: {command: "git status --short", cwd: ".."}
+    output: "<exit=0, ms=85>\n M src/parser.py"
+    context: "Checking the working tree one level up"
+  - input: {command: "pytest -q"}
+    output: "error: flush_failed ... no command was run ..."
+    context: "A buffered edit could not be written, so the tests were not run against stale code"
+latency_ms: 500
+compute_class: local
+volatile: true  # runs a command: a repeated call must run again, never come from the tool-result cache
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.devd.bash_tool:bash"

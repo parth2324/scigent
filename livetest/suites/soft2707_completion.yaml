@@ -1,0 +1,18 @@
+name: soft2707_completion
+mode: chat
+per_turn_timeout_s: 600
+persona: scigent_host
+cases:
+  - id: q1
+    prompt: >-
+      Delegate a TINY, fast task to your lit_search specialist: find exactly ONE
+      representative citation (with PMID) showing that RB1 loss drives acquired
+      resistance to CDK4/6 inhibitors in HR+ breast cancer, and have the specialist
+      return a two-sentence summary. Do NOT do an exhaustive review — one good paper
+      is enough, return immediately. If you need one scoping detail, ask a single
+      question; otherwise just proceed.
+  - id: q2
+    prompt: >-
+      Yes — one representative primary paper is exactly right, mechanism biology only.
+      Please mark the brief ready and delegate to lit_search in the FOREGROUND now,
+      then return the specialist's two-sentence summary in this turn.

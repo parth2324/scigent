@@ -1,0 +1,34 @@
+name: paperclip_map
+qualified_name: scigent.bio_tools.paperclip.paperclip_map
+category: literature
+tags: [literature, screening, breadth, map, paperclip, result-id]
+semantic_description: >
+  Run one question over every paper in an s_* result set and return per-paper answers in an m_*
+  result.
+
+  This is broad screening, not cross-paper synthesis. Use per-paper summaries to screen
+  15–30 papers; summaries are not evidence, so verify load-bearing numbers with grep/read before
+  citing. Use paperclip_reduce only after mapping when a true synthesis is needed. Requires
+  PAPERCLIP_API_KEY.
+used_for:
+  - Screening 15–30 papers and shortlisting pivotal or discordant sources
+  - Collecting one per-paper answer across a search or lookup result
+  - Producing an m_* map result for paperclip_reduce
+not_used_for:
+  - Treating model summaries as source evidence
+  - Synthesizing consensus across papers (use paperclip_reduce)
+  - Citing load-bearing details before verifying the source with paperclip_grep or paperclip_read
+examples:
+  - input:
+      question: "Which resistance mechanism does each paper report?"
+      from_results: "s_14bebc10"
+    output: "{result_id: 'm_ec2c9cc9', output: 'Per-paper answers...'}"
+    context: "Screen a broad result set before verifying shortlisted claims against source text"
+latency_ms: 30000
+compute_class: local
+requires_credentials: [PAPERCLIP_API_KEY]
+scope_gate_credentials: true
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.paperclip:paperclip_map"

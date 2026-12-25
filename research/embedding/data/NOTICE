@@ -1,0 +1,35 @@
+Third-party data notice: research/embedding/data/
+
+The word list, similarity graph, antonym channel and related tables in this
+folder are derived in part from the following lexical databases:
+
+- Open English WordNet (https://en-word.net/), licensed under the
+  Creative Commons Attribution 4.0 International License (CC BY 4.0):
+  https://creativecommons.org/licenses/by/4.0/
+  Changes: senses, relations and glosses were extracted, filtered to this
+  project's vocabulary and combined into weighted similarity and antonym
+  edges; no endorsement by the Open English WordNet project is implied.
+
+- Princeton WordNet 3.0 (https://wordnet.princeton.edu/), on which Open
+  English WordNet is based:
+  WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved.
+  Permission to use, copy, modify and distribute this software and database
+  and its documentation for any purpose and without fee or royalty is hereby
+  granted, provided that you agree to comply with the copyright notice and
+  statements, including the disclaimer, and that the same appear on ALL
+  copies of the software, database and documentation, including
+  modifications that you make for internal use or for distribution.
+  THIS SOFTWARE AND DATABASE IS PROVIDED "AS IS" AND PRINCETON UNIVERSITY
+  MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR IMPLIED. BY WAY OF
+  EXAMPLE, BUT NOT LIMITATION, PRINCETON UNIVERSITY MAKES NO REPRESENTATIONS
+  OR WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY PARTICULAR PURPOSE OR
+  THAT THE USE OF THE LICENSED SOFTWARE, DATABASE OR DOCUMENTATION WILL NOT
+  INFRINGE ANY THIRD PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+  The name of Princeton University or Princeton may not be used in
+  advertising or publicity pertaining to distribution of the software and/or
+  database. Title to copyright in this software, database and any associated
+  documentation shall at all times remain with Princeton University and LSA
+  agrees to preserve same.
+
+The verb triplet judgments, priorities and splits are this project's own work
+and are covered by the repository's MIT license.

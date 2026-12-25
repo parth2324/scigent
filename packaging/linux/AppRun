@@ -1,0 +1,17 @@
+#!/bin/sh
+# AppImage / tarball entry point. -E: ignore the user's PYTHON* variables (the launcher builds a
+# clean environment for its children); -s: no user site-packages. The native Qt window is the only
+# UI (`--ui none` runs the headless smoke check).
+HERE="$(dirname "$(readlink -f "$0")")"
+
+# Qt platform: on a Wayland session try Wayland first and fall back to X11 (XWayland); elsewhere
+# Qt's default (xcb). An explicit QT_QPA_PLATFORM always wins (e.g. offscreen for CI smoke runs).
+if [ -z "${QT_QPA_PLATFORM:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    QT_QPA_PLATFORM="wayland;xcb"
+    export QT_QPA_PLATFORM
+fi
+# X11 WM_CLASS instance name, so the window groups with scigent.desktop (StartupWMClass) in docks.
+RESOURCE_NAME="${RESOURCE_NAME:-scigent}"
+export RESOURCE_NAME
+
+exec "$HERE/python/bin/python3" -s -E "$HERE/launcher/launch.py" "$@"

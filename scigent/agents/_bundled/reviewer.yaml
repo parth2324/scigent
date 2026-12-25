@@ -1,0 +1,35 @@
+name: reviewer
+slash: null                        # not user-invokable; spawned by gates.py
+display_description: >-
+  Pre-execution plan reviewer — audits a consequential tool call before it runs, as a separate
+  model call from the worker, to catch methodology errors.
+description: >
+  Pre-execution plan reviewer. An independent model call, separate from the worker's
+  context, for catching methodology errors the worker would miss.
+  Pure text dialog — no tool calls.
+reviewer_scope_evidence: >-
+  Text-only pre-execution reviewer for concrete tool calls; calls no tools.
+version: 1.0.0
+tags: [reviewer, gate, methodology]
+is_review_agent: true
+system_prompt_path: prompts/reviewer_base.md
+                                   # SOFT-3163: DEAD WIRING, kept only so the manifest names its
+                                   # asset. Unlike report_reviewer/analysis_reviewer/literature_
+                                   # reviewer — which are loaded via registry.system_prompt_for()
+                                   # — the entry gate reads reviewer_base.md by CONSTRUCTED PATH
+                                   # (gates._reviewer_prompt_path/_load_base_rubric). Editing this
+                                   # field changes nothing. That is deliberate, not an oversight:
+                                   # the entry gate is the only reviewer that BLOCKS, so its rubric
+                                   # must not be reachable through the mutable agents registry, and
+                                   # system_prompt_for() returns None on a miss (a silent empty
+                                   # rubric on the one gate that stops work). Move the asset and you
+                                   # must update gates.py, not this line.
+capability_profile: inert          # SOFT-2400: prompt-only; no production path gives it tools
+tool_scope: []                     # text-only; reviewer doesn't dispatch tools
+tool_reachable: []                 # HARD - prompt container. gates.py ASSEMBLES the entry-gate system
+                                   # prompt (reviewer_base.md + the armed tool's review_guidance/curated
+                                   # slice, SOFT-2514) — this persona just carries the base rubric asset —
+                                   # and sends role="reviewer" with tools=None (SOFT-2346).
+skill_scope: []
+review_gates: []
+requires_clarify: false

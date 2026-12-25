@@ -1,0 +1,26 @@
+name: web_fetch
+qualified_name: scigent.bio_tools.web.web_fetch
+category: web
+tags: [web, fetch, extract, tavily, readability]
+semantic_description: >
+  Fetch and extract the readable text of ONE web page via Tavily. Only a URL a prior
+  web_search returned this session is fetchable (anti-injection).
+
+  Read-only; requires TAVILY_API_KEY.
+used_for:
+  - Reading the full text of a specific page returned by a prior web_search
+not_used_for:
+  - Fetching an arbitrary URL not surfaced by web_search (disabled by design)
+  - Searching (use web_search first)
+examples:
+  - input:
+      url: "https://example.com/post"
+    output: "{url: 'https://example.com/post', content: '... extracted text ...'}"
+    context: "Read a page returned by a prior web_search"
+latency_ms: 3000
+compute_class: local
+volatile: true  # time-sensitive results must bypass the tool-result cache (epic k / SOFT-1718)
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.web:web_fetch"

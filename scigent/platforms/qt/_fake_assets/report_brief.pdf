@@ -1,0 +1,51 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 343 >>
+stream
+0.2 0.2 0.2 RG 1 w 72 705 m 540 705 l S
+BT /F1 20 Tf 72 720 Td (Scigent report: lactate shift under hypoxia) Tj ET
+BT /F1 11 Tf 72 690 Td (Brief one-pager \(fixture\)) Tj ET
+BT /F1 11 Tf 72 650 Td (Finding 1: lactate rises 2.1x at 1% O2 \(n=6, p<0.01\).) Tj ET
+BT /F1 11 Tf 72 632 Td (Finding 2: PDH flux falls; LDHA expression up 3.4x.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 208 >>
+stream
+0.2 0.2 0.2 RG 1 w 72 705 m 540 705 l S
+BT /F1 16 Tf 72 720 Td (Methods) Tj ET
+BT /F1 11 Tf 72 690 Td (Logistic growth fit; bootstrap CI over 1000 resamples.) Tj ET
+BT /F1 11 Tf 72 672 Td (Page 2 of 2.) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000323 00000 n 
+0000000717 00000 n 
+0000000843 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1102
+%%EOF

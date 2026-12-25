@@ -1,0 +1,36 @@
+name: change_directory
+qualified_name: scigent.code_dev.workspace.cd_tool.change_directory
+category: meta
+tags: [code_dev, workspace, navigation]
+semantic_description: >
+  Move your session's active directory.
+
+  `path` is relative to your current active directory (`..` allowed) or absolute. It must be an
+  existing directory you may reach: a sub-agent cannot move above what its parent may reach.
+  Moving never changes files and never widens where you may write. Returns
+  {ok, active_dir, previous}, or {ok: false, error, hint, path} when the move is refused (you stay
+  where you were).
+used_for:
+  - moving into the package or subdirectory you are about to work in
+  - going back up with ".." after finishing work in a subdirectory
+not_used_for:
+  - listing a directory (use list_dir)
+  - getting write access outside your directory (only the user can grant that)
+examples:
+  - input: {path: "src/kernel"}
+    output: '{ok: true, active_dir: "/home/u/repo/src/kernel", previous: "/home/u/repo"}'
+    context: "Starting work on the kernel package"
+  - input: {path: ".."}
+    output: '{ok: true, active_dir: "/home/u/repo/src", previous: "/home/u/repo/src/kernel"}'
+    context: "Going back up one level"
+  - input: {path: "../../other"}
+    output: '{ok: false, error: "OUTSIDE_PARENT_SCOPE", hint: "...", path: "/home/u/other"}'
+    context: "A sub-agent trying to leave what its parent may reach"
+latency_ms: 5
+compute_class: local
+volatile: true  # moves session state: a repeated call must run again, never come from the tool-result cache
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.workspace.cd_tool:change_directory"

@@ -1,0 +1,80 @@
+name: qt-ui-tests
+
+# The Qt desktop UI's headless suite (tests/qt) and the launcher tests, on every change to the Qt
+# package, the core seams it drives in-process (scigent/session_host, scigent/share) or its tests. Runs from source with the `dev-qt` extra; no database, no model calls
+# (FakeCore, and RealCore against a mocked StateDB/gateway).
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scigent/platforms/qt/**"
+      - "scigent/session_host/**"
+      - "scigent/share/**"
+      - "tests/qt/**"
+      - "packaging/launcher/**"
+      - "branding/**"
+      - "tests/branding/**"
+      - "pyproject.toml"
+      - ".github/workflows/qt-ui-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scigent/platforms/qt/**"
+      - "scigent/session_host/**"
+      - "scigent/share/**"
+      - "tests/qt/**"
+      - "packaging/launcher/**"
+      - "branding/**"
+      - "tests/branding/**"
+
+concurrency:
+  group: qt-ui-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DEPS_TOKEN: ${{ secrets.PACKAGING_DEPS_TOKEN }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Private git dependencies ([tool.uv.sources])
+        if: ${{ env.DEPS_TOKEN != '' }}
+        run: git config --global url."https://x-access-token:${DEPS_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      # What PySide6's xcb/offscreen plugins link from the system, plus a font for text rendering.
+      - name: Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libfontconfig1 libxkbcommon0 \
+            libxkbcommon-x11-0 libdbus-1-3 fonts-dejavu-core
+
+      - name: Install (dev-qt extra)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev-qt]"
+
+      # The committed shell/resources/** must be a byte copy of branding/ (docs/UI_PHASE_B.md §2.8).
+      - name: Runtime icon resources in sync
+        run: |
+          python branding/tools/sync_runtime_resources.py --check
+          .venv/bin/python -m pytest tests/branding -q -p no:cacheprovider
+
+      - name: tests/qt
+        run: .venv/bin/python -m pytest tests/qt -q -p no:cacheprovider
+
+      - name: Launcher tests
+        run: .venv/bin/python -m pytest packaging/launcher/tests -q -p no:cacheprovider

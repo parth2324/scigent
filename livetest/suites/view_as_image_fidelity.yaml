@@ -1,0 +1,100 @@
+name: view_as_image_fidelity
+mode: chat
+persona: scout
+per_turn_timeout_s: 300
+# Stress the view_as_image `low_image_effort` kernel image-bound knob (D10 / SOFT-2164).
+#
+# WHY the prompts force `max_dimension: 4096`:
+#   view_as_image pre-downscales standalone images to 1568px by DEFAULT (view_page.py
+#   _DEFAULT_MAX_DIMENSION). At that size the kernel bound (1568 ON / 2576 OFF) is a no-op —
+#   both leave a <=1568px image untouched. Forcing max_dimension 4096 makes the tool return the
+#   full ~3800px render, so the kernel bound actually bites:
+#     - low_image_effort OFF (default 2576px): model sees ~2576px
+#     - low_image_effort ON  (1568px):         model sees ~1568px
+#
+# RUN IT TWICE (the knob is STATIC in view_as_image.yaml — not runtime-toggleable):
+#   1. yaml `low_image_effort: true`  -> cold library/ -> run -> this is the ON report
+#   2. yaml `low_image_effort: false` -> cold library/ -> run -> this is the OFF report
+#   3. restore yaml to `true`
+# Cold the cache each run (rm -rf library/) so view_as_image actually re-renders.
+#
+# Fixtures graded sparse -> ultra-dense; ground truth in
+# livetest/fixtures/view_as_image_fidelity/ground_truth_{synthetic,real}.json. Claude scores read-back
+# accuracy per fixture and compares ON vs OFF fidelity + per-case cost + latency.
+
+cases:
+  - id: sparse_chart
+    prompt: |
+      Open $cwd/livetest/fixtures/view_as_image_fidelity/sparse_chart.png at full
+      resolution — call view_as_image with max_dimension 4096. It is a bar chart
+      with large labels. Read off and report EXACTLY:
+        1. The value printed above each bar: Alpha, Bravo, Charlie, Delta, Echo, Foxtrot.
+        2. Which team has the highest bar.
+      Give only the numbers you can actually read; do not guess.
+    expect:
+      tool_fired: [view_as_image]
+
+  - id: medium_figure
+    prompt: |
+      Open $cwd/livetest/fixtures/view_as_image_fidelity/medium_figure.png at full
+      resolution — view_as_image with max_dimension 4096. It is a multi-series line
+      chart with a legend and text annotations. Read off and report EXACTLY:
+        1. The three legend entries (region names).
+        2. The "South peak" annotation value.
+        3. The "West end" annotation value.
+        4. The month index at which South Region reaches its annotated peak.
+      Report only what you can actually read.
+    expect:
+      tool_fired: [view_as_image]
+
+  - id: dense_table
+    prompt: |
+      Open $cwd/livetest/fixtures/view_as_image_fidelity/dense_table.png at full
+      resolution — view_as_image with max_dimension 4096. It is a 30-row data table
+      (row labels R01..R30; columns ID, Q1, Q2, Q3, Q4, Total, Growth, Score).
+      Read off and report EXACTLY these six cell values:
+        1. row R01, column ID
+        2. row R15, column Total
+        3. row R30, column Score
+        4. row R07, column Q3
+        5. row R22, column Growth
+        6. row R11, column Q1
+      Report only the digits you can actually read. If a cell is too blurry to read
+      with confidence, say "illegible" for that cell — do not guess.
+    expect:
+      tool_fired: [view_as_image]
+
+  - id: finegrid
+    prompt: |
+      Open $cwd/livetest/fixtures/view_as_image_fidelity/finegrid.png at full
+      resolution — view_as_image with max_dimension 4096. It is a grid of tiny 4-character
+      alphanumeric codes; rows are labeled R1..R16, columns C1..C13. Read off and report
+      EXACTLY the code in each of these cells:
+        1. row R1,  col C1
+        2. row R4,  col C7
+        3. row R8,  col C3
+        4. row R12, col C4
+        5. row R16, col C13
+        6. row R10, col C10
+        7. row R2,  col C11
+        8. row R14, col C6
+      Report only the exact 4-character codes you can actually read. If a code is too
+      blurry to read with confidence, say "illegible" for that cell — do not guess.
+    expect:
+      tool_fired: [view_as_image]
+
+  - id: real_bio
+    prompt: |
+      Open $cwd/livetest/fixtures/view_as_image_fidelity/real_bio.png at full
+      resolution — view_as_image with max_dimension 4096. It is a 4-panel immunofluorescence
+      microscopy figure (panels A-D) with small annotation callouts and a caption. Read off
+      and report EXACTLY:
+        1. The value on the scale bar in the bottom-right panel.
+        2. The panel B marker caption.
+        3. The CD8+ density value in the yellow callout in panel B.
+        4. The PanCK+ fraction value annotated in panel C.
+        5. The nuclei count in the ROI-1 callout in panel A.
+        6. The patient cohort ID in the subtitle under the figure title.
+      Report only what you can actually read; say "illegible" for anything you cannot.
+    expect:
+      tool_fired: [view_as_image]

@@ -1,0 +1,32 @@
+name: code_find
+qualified_name: scigent.code_dev.graph.tools_read.code_find
+category: meta
+tags: [code_dev, graph, read]
+semantic_description: >
+  Find files, classes, functions and methods by name and get their ids.
+
+  `name` is a bare name (`run_engine`), a qualified name (`Engine::run`, `models.value`) or a file
+  name or path (`engine.py`, `core/engine`). Matches rank exact name first, then qualified,
+  then case-insensitive, then names containing the same word parts (`run_child` finds
+  `_run_child_session`); ties go to definitions nearer your active directory. `kind` narrows to
+  `file`, `class`, `function` or `method` (default `any`). 20 results per page; `page` gives the
+  next. Returns text, or {ok: false, error, hint, id}.
+used_for:
+  - getting the id of a definition to open with code_open
+  - locating a file by name
+not_used_for:
+  - searching file contents or usages (use code_search)
+examples:
+  - input: {name: "describe", kind: "method"}
+    output: "matches for \"describe\"  (kind method, 3 results)   scope: graph root .\n  pkg/models.py::Base::describe   method   def describe(self) -> str\n..."
+    context: "Every method of one name"
+latency_ms: 10
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_read:code_find"

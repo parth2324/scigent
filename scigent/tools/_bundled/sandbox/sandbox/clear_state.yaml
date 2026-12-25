@@ -1,0 +1,24 @@
+name: clear_state
+qualified_name: scigent.bio_tools.code.sandbox.clear_state
+category: sandbox
+tags: [sandbox, reset, memory, cleanup, state]
+semantic_description: >
+  Clear all variables from the sandbox namespace and free memory.
+  Use between independent analyses to reset state.
+used_for:
+  - Releasing memory held by large AnnData or DataFrame objects between
+    unrelated analysis tasks
+  - Resetting a dirty namespace before starting a fresh analysis workflow
+not_used_for:
+  - Clearing specific variables — use run_python with del statements instead
+examples:
+  - input: {}
+    output: "Sandbox state cleared."
+    context: "Reset the namespace between two independent drug analyses"
+latency_ms: 500
+compute_class: local
+volatile: true  # mutates the sandbox namespace (frees all variables) — a side effect; a cached "state cleared" would falsely dedup a real reset; must bypass the tool-result cache (epic k / SOFT-1721).
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.code.sandbox:clear_state"

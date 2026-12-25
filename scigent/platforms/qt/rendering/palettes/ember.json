@@ -1,0 +1,95 @@
+{
+  "name": "ember",
+  "description": "Dark-first ember, the Interstellar mood: warm near-black surfaces (a faint brown cast, like the logo's #0B0B0D shadow seen through gas) and an amber-bronze accent (#C98D4A dark / #84501C light) pulled from the logo gas #C9A063 toward its #6E5224 receding arm. Light buttons carry the logo's hot-side cream #FFF1D6 as on_accent; dark buttons carry a bronze-black (#1A1209), because a dark-theme accent bright enough to read as link text cannot also hold cream text at 4.5:1. needs_you is a cool petrol/aqua teal (~150 deg from the accent): the one cold thing on a warm page, so 'needs you' never reads as 'working' (a coral would sit ~20 deg from bronze and crowd the red). Calm sage done, rose-brick failed, warm-grey stopped. Logo: the warm scheme as is.",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#84501C",
+      "on_accent": "#FFF1D6",
+      "accent_fill": "#F2E2C8",
+      "surface": "#F5EFE4",
+      "user_bubble": "#EFE7DA",
+      "code_bg": "#F3ECE0",
+      "code_border": "#E2D7C5",
+      "muted": "#6B5E4E",
+      "text": "#2A2119",
+      "paper": "#FFFFFF",
+      "find_match": "#FFD98A",
+      "syntax_code": "#3F6B30",
+      "syntax_alt": "#7A3E8C",
+      "doc_base": "#FDFAF4",
+      "doc_text": "#2A2119",
+      "window": "#F1E9DC",
+      "window_base": "#FCF9F3",
+      "window_alt": "#F5EFE4",
+      "button": "#FBF7F0",
+      "tooltip": "#FDFAF4",
+      "placeholder": "#6B5E4E",
+      "disabled": "#A89C8A"
+    },
+    "status": {
+      "needs_you": "#1F6E7A",
+      "done": "#4E8A3A",
+      "failed": "#B23A2E",
+      "stopped": "#7A6E5E",
+      "warn": "#9A7400"
+    },
+    "status_text": {
+      "needs_you": "#1A6370",
+      "done": "#3F6B30",
+      "failed": "#97291F",
+      "stopped": "#5C5244",
+      "warn": "#7F6000"
+    },
+    "flash": {
+      "stopping": "#B8392A",
+      "started": "#4E8A3A",
+      "finished": "#5E9A48"
+    }
+  },
+  "dark": {
+    "palette": {
+      "accent": "#C98D4A",
+      "on_accent": "#1A1209",
+      "accent_fill": "#3A2A18",
+      "surface": "#1D1A16",
+      "user_bubble": "#28231D",
+      "code_bg": "#16130F",
+      "code_border": "#2E2820",
+      "muted": "#A89C8A",
+      "text": "#ECE4D6",
+      "paper": "#FFFFFF",
+      "find_match": "#6E5214",
+      "syntax_code": "#9CCF8A",
+      "syntax_alt": "#D2A8FF",
+      "doc_base": "#110E0B",
+      "doc_text": "#EDE5D8",
+      "window": "#211D18",
+      "window_base": "#15120F",
+      "window_alt": "#1D1A16",
+      "button": "#2B261F",
+      "tooltip": "#2B261F",
+      "placeholder": "#8F8473",
+      "disabled": "#6B6255"
+    },
+    "status": {
+      "needs_you": "#5CC2CC",
+      "done": "#7DC98A",
+      "failed": "#EE7B74",
+      "stopped": "#A39886",
+      "warn": "#E8C04A"
+    },
+    "status_text": {
+      "needs_you": "#5CC2CC",
+      "done": "#7DC98A",
+      "failed": "#EE7B74",
+      "stopped": "#A39886",
+      "warn": "#E8C04A"
+    },
+    "flash": {
+      "stopping": "#EE7B74",
+      "started": "#5FBF70",
+      "finished": "#A6DFA0"
+    }
+  }
+}

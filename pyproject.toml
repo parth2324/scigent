@@ -1,0 +1,262 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scigent"
+version = "0.2.0"
+description = "Scigent — the agent for science"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.13",
+    "anthropic>=0.40.0",
+    "claude-agent-sdk>=0.1.0",
+    "openai>=1.50",
+    "pydantic>=2.10",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+    # anyio: scigent/session_host/host.py runs blocking gateway calls via anyio.to_thread (it used to
+    # arrive through fastapi/starlette; httpx and mcp still pull it, declared so it cannot vanish).
+    "anyio>=4",
+    "mcp>=1.27.2,<2",
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "rich>=13.9",
+    "typer>=0.12",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0",
+    # psutil (plan 0.7): process-tree kill sweeps, CLI liveness/memory probes and the capacity
+    # manager's system probes. Self-contained wheels on every bundle platform, no system libs.
+    "psutil>=5.9",
+    "sqlalchemy>=2.0.30",
+    "google-re2>=1.1.20251105",
+    # snowballstemmer (SOFT-2882): Porter2 stemming for the BM25F tool-retrieval index
+    # (scigent/tools/tool_index.py). CORE, not an extra — `ToolsRegistry.retrieve` runs on the
+    # session-assembly path, so a missing optional install would degrade every retrieval. It
+    # replaces ~500 lines of hand-rolled Porter rules whose ~20 corpus-tuned judgment calls each
+    # needed Porter fluency to maintain; upstream owns those decisions now. Pure Python, ~104 KB,
+    # BSD-3-Clause, zero transitive deps.
+    "snowballstemmer>=3.0",
+    # pyarrow (SOFT-2416): the parquet engine `pd.read_parquet` needs. CORE, not an extra —
+    # the sandbox's pandas parquet IO needs an engine. Not pulled transitively by a plain
+    # `uv sync --extra dev`.
+    "pyarrow>=19",
+    # Pillow (SOFT-2139): view_as_image renders with PIL — BOTH standalone image files
+    # (_render_image_file → PIL.Image.open on .png/.jpg/…) AND pypdfium2 PDF-page bitmaps
+    # (downscale/byte-guard/PNG-encode). It is NOT a Docling/PDF dep, so it belongs in core, not
+    # [dockling]; small wheel, no system libs. Declared explicitly rather than relying on a
+    # transitive pull (e.g. via torchvision), so any install path that renders has `import PIL`.
+    "pillow>=10",
+    # pypdfium2: PDF-page rasterization (view_as_image's PDF pages, document ingestion). Declared
+    # explicitly for the same reason pillow above is: it would otherwise arrive only through the
+    # [dockling] extra, and the render path must not silently lose its rasterizer if that stack is
+    # ever slimmed. Permissive licence (BSD-3-Clause / Apache-2.0), self-contained wheels.
+    "pypdfium2>=4.0",
+    # D-epic document ingestion is a CORE capability (SOFT-2139): pull the FULL document stack by
+    # default — the native IO extractors ([docs-io]) + the vendored Docling import-time deps
+    # ([dockling]) + the heavy convert-time ML stack (docling-ibm-models + torch/torchvision/
+    # transformers, all in [document]) — so process_document handles PDFs out of the box.
+    # [document] transitively includes [docs-io] and [dockling]. Trade-off: a default install now
+    # carries torch (~2 GB+); accepted so PDF text extraction works without an opt-in extra.
+    "scigent[document]",
+]
+
+[tool.uv.sources]
+# cv2-free docling-ibm-models fork (SOFT-2139/FIPS): TableFormer image resize via torchvision, not
+# OpenCV, whose bundled OpenSSL aborts under the cluster's enforced FIPS mode. Fidelity was verified
+# as negligibly different (sub-LSB on the network input).
+docling-ibm-models = { git = "https://github.com/tahoebio/docling-ibm-models.git", rev = "9c8741440a655d7dd89507bd2a41eab82f2e0746" }
+# CPU-only torch on Linux (SOFT-2139): the born-digital-PDF layout/TableFormer models run on CPU, but
+# a default Linux resolution of `torch` pulls the CUDA/nvidia wheels (~2.5 GB) we never use. Pin torch
+# + torchvision to PyTorch's CPU index on Linux only; macOS/Windows keep PyPI (their wheels are already
+# CPU, and the CPU index has no wheels for them).
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true  # only used by packages that name it in [tool.uv.sources] — never the default resolver
+
+[project.optional-dependencies]
+# scipy is in `dev` so CI (uv sync --extra dev) resolves the scipy-backed tools.
+# The wiring suite is otherwise dep-resilient (tolerates any other absent optional
+# dep), and the registry skips+logs unresolvable tools at runtime — install
+# `scigent[all]` for the full tool surface.
+dev = [
+    "boto3>=1.28",  # optional — only used by the Secrets Manager path in scigent.state.credentials
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.6",  # parallel test runs (`-n auto`); DB isolation is per-worker schema (see tests/conftest.py)
+    # D-epic §8.4 (SOFT-2129): so CI runs tests/test_document_licenses.py — the copyleft gate for the
+    # document extractor stack shells out to `pip-licenses`; without it installed the test SKIPS and a
+    # regression (e.g. html2text=GPL-3.0, PyMuPDF=AGPL-3.0 slipping in) would merge green.
+    "pip-licenses>=4.0",
+    "pre-commit>=4.0",
+    "scipy>=1.11",
+    # matplotlib (SOFT-2124): so CI runs the sandbox figure tests in tests/test_sandbox.py — the
+    # figure-capture + figure-loss-signal guards importorskip("matplotlib") and never fire without it
+    # (and the hot-path pyplot-import guard's mutation protection needs matplotlib importable).
+    "matplotlib>=3.8",
+    # SOFT-3138: inspect generated PDF font resources in CI; test-only, not a runtime dependency.
+    "pypdf>=6.0",
+    # obs2c (SOFT-1826): so CI runs tests/test_obs2c_otel_sink.py — the regression guard for the
+    # vendor-neutral OtelSink (OTLP GenAI-semconv mapping + parenting).
+    "scigent[otel]",
+]
+# D3/D4/D5/D6 document IO extractors — top-level imports, so needed on bare install.
+# Also referenced by [document] so the full document extra doesn't re-list them.
+docs-io = [
+    "openpyxl>=3.1",       # D5 (SOFT-2134): XLSX extractor
+    "python-docx>=1.1",    # D3 (SOFT-2132): DOCX extractor
+    "python-pptx>=0.6",    # D4 (SOFT-2133): PPTX extractor
+    "beautifulsoup4>=4.12", # D6 (SOFT-2135): HTML extractor
+    "markdownify>=0.12",   # D6 (SOFT-2135): HTML extractor
+]
+# D2 (SOFT-2131): vendored PDF-only Docling import-time deps (docling-core, filetype, rtree,
+# pypdfium2). These are also in [dependencies] — bare install gets them. This extra exists as
+# a named group for `uv sync --extra dockling` installs and for [document] to reference.
+dockling = [
+    "docling-core>=2.86,<3",
+    "filetype>=1.2",
+    "rtree>=1.0",
+    "pypdfium2>=4.0",
+    # pluggy: the vendored docling tree hard-imports it at module load for layout/table engine
+    # resolution — `scigent/external/docling/models/factories/base_factory.py:6` does
+    # `from pluggy import PluginManager` (docling resolves engines via pluggy setuptools entry
+    # points). It is a docling transitive need but is NOT declared by docling-core, so without it a
+    # bare install raises `No module named 'pluggy'` the moment the PDF layout/table pipeline builds.
+    "pluggy>=1.3",
+]
+# Optional scientific libraries that code run in the Python code sandbox
+# (scigent/bio_tools/code/sandbox.py) may import; absence only narrows what that code can import.
+tools = [
+    "scipy>=1.11",
+    "scikit-learn>=1.4",
+    "rpy2>=3.5",
+]
+# Document ingestion tools (D epic, SOFT-2129). Since SOFT-2139 this extra is pulled by CORE
+# (`scigent[document]` in [dependencies]), so a bare `uv sync` already enables process_document for
+# PDF/DOCX/PPTX/XLSX/HTML; the named extra remains for explicit/standalone selection. Per-extractor
+# imports are lazy.
+document = [
+    "scigent[docs-io]",   # D3-D6 light IO extractors (see [docs-io] extra)
+    "scigent[dockling]",  # D2 vendored Docling import-time deps (see [dockling] extra)
+    # Heavy convert-time stack (torch, models, weights). torch/torchvision are pinned to CPU wheels
+    # on Linux via [tool.uv.sources] above (the born-digital path is CPU-only; skips ~2.5 GB CUDA).
+    # accelerate comes transitively via docling-ibm-models (onnxruntime does NOT — the ONNX engine
+    # path is unused). WEIGHTS ARE NOT BUNDLED: a cold/offline environment must run
+    # scripts/prime_docling_models.py and export DOCLING_ARTIFACTS_PATH first, or the first PDF
+    # conversion fetches ~385 MB from huggingface_hub (and errors offline). See
+    # scigent/external/docling/MODEL_LICENSES.md.
+    # FORK (SOFT-2139/FIPS): resolved to our docling-ibm-models fork via [tool.uv.sources] below,
+    # whose TableFormer resize uses torchvision instead of OpenCV — cv2's bundled OpenSSL SIGABRTs
+    # under the cluster's enforced FIPS mode. Fidelity was verified as negligibly different;
+    # torchvision is already a dep below.
+    # This is why no opencv-python-headless is declared in this extra.
+    "docling-ibm-models>=3.13,<4",  # TableFormer + layout predictors (convert-time), cv2-free fork
+    "torch>=2.2,<3",
+    "torchvision",
+    "transformers>=4.42,<6",  # RT-DETR layout image processor (Apache-2.0); <6 caps to the verified major
+    "huggingface_hub>=0.23",
+    "safetensors",
+    # scipy: docling-ibm-models' TableFormer bbox decoder imports it
+    # (`docling_ibm_models/tableformer/models/table04_rs/bbox_decoder_rs.py`), but
+    # docling-ibm-models does NOT declare scipy in its own dependencies (upstream packaging gap) —
+    # so it must be declared here or a born-digital PDF (which runs TableFormer) raises
+    # `No module named 'scipy'` at convert time. (Image-PDFs short-circuit to needs-vision and skip it.)
+    "scipy>=1.11",
+    # numpy is a core dep — already present on bare install, no need to re-declare here.
+    # OpenCV intentionally NOT declared: the docling-ibm-models fork above replaced its only cv2
+    # use (TableFormer image resize) with torchvision, so nothing on the convert path imports cv2.
+    # This removes the FIPS SIGABRT (cv2's bundled OpenSSL failed the host's FIPS self-test at import).
+]
+# Vendor-neutral OpenTelemetry sink (obs2c, SOFT-1826). Opt-in: OtelSink lazy-imports the OTLP
+# exporter, so the default JSONL telemetry path gains ZERO deps when this extra is absent AND the
+# sink only activates when SCIGENT_OTEL_ENDPOINT is set. A version FLOOR (not a minor pin)
+# because the sink uses only PUBLIC OTel SDK APIs + string-literal GenAI-semconv attribute keys —
+# it deliberately avoids the churn-prone `opentelemetry.semconv._incubating` package. NOT folded
+# into `all` — telemetry backends are explicitly opt-in.
+otel = [
+    "opentelemetry-sdk>=1.43",
+    "opentelemetry-exporter-otlp-proto-http>=1.43",
+]
+# The desktop UI (scigent/platforms/qt) — Scigent's only UI; the launcher's `--ui none` is a headless
+# boot-and-exit smoke, not a UI. An extra, not a core dep: CLI-only installs and containers never
+# need Qt, and the Linux wheels need glibc >= 2.34 (x86_64) / 2.39 (aarch64). Pinned exactly: one
+# Qt build across the three desktop bundles. PySide6-Essentials only
+# (LGPL-3.0; QtCore/Gui/Widgets/Svg/Network/...), never PySide6-Addons or QtWebEngine.
+# Pygments (BSD-2) highlights code blocks/the code viewer; pypdfium2 (PDF pages) is already core.
+# The desktop bundles always install this extra (packaging/build_bundle.py); scigent.ps1/scigent.sh
+# install `-e .[qt]` for source checkouts.
+qt = [
+    "PySide6-Essentials==6.12.1",
+    "pygments>=2.17",
+]
+# Desktop development: the dev tools + the Qt UI + its headless tests (tests/qt,
+# packaging/launcher/tests). Kept out of `dev` so server CI and the container images never pull Qt.
+dev-qt = [
+    "scigent[dev]",
+    "scigent[qt]",
+    "pytest-qt>=4.4",
+]
+all = ["scigent[tools,document]"]
+
+[project.scripts]
+scigent = "scigent.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["scigent"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+
+# Bundled non-Python assets (SKILL.md, TOOL.yaml, AGENT.yaml, reference cards,
+# soul.md, prompts) live inside the package directory and are picked up by
+# hatchling's default discovery. We expose them via `Path(__file__).parent`
+# (see scigent/config.py) so they work in both editable and wheel installs.
+# That includes the Qt shell's icon/brand files (scigent/platforms/qt/shell/resources/**, a byte
+# copy of branding/ made by branding/tools/sync_runtime_resources.py); no artifacts rule is needed.
+[tool.hatch.build.targets.sdist]
+include = ["scigent/**/*", "tests/**/*", "examples/**/*", "scripts/**/*", "README.md", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 120
+exclude = ["livetest/fixtures/**/_*.py"]
+# NOTE: kept at py310 to avoid surfacing UP-rule changes in files outside this PR;
+# project requires-python is >=3.12. Align in a dedicated lint-sweep PR.
+target-version = "py310"
+# The ruff-pre-commit hooks match `types_or: [python, pyi, jupyter]`, so ruff lints
+# AND formats .ipynb cells. Captured livetest notebooks under livetest/ are archived
+# artifacts, not source: they are the verbatim record of an audited run, and the audit
+# is only meaningful if the committed bytes match what actually executed. Reformatting
+# them (ruff format rewrites cells) or fixing them to satisfy lint would invalidate
+# that. They also legitimately trip rules that don't apply to a notebook — e.g. F821 on
+# globals the notebook runtime injects.
+# extend-exclude (not exclude) so ruff's default excludes (.venv, build, ...) survive.
+extend-exclude = ["livetest/**/*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP", "T100"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "packaging/launcher/tests"]  # launcher tests: own conftest puts scigent_launcher on sys.path
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# `tests/` on sys.path so suites import shared helpers as `support.*`; importlib mode so
+# same-named test files in different tests/<area>/ dirs don't collide (no __init__.py needed).
+# `.` (repo root) so the top-level `bench/` package (outside the wheel) imports as `bench.*`.
+pythonpath = ["tests", "."]
+addopts = "--import-mode=importlib"
+# Research spikes carry their own undeclared deps (sklearn, etc.) and ship importable
+# test_*.py files; collecting them crashes the whole run. They are not part of the suite.
+norecursedirs = ["scigent/research", ".venv", ".git", "build", "dist"]
+markers = [
+    "live: requires live external services (Claude Code subscription OAuth, etc.); skipped by default — enable with --run-live or SCIGENT_LIVE_SMOKE=1",
+    "postgres: exercises PG-only mechanics via the ``pg_state_db`` fixture (schema drop/recreate per test); needs SCIGENT_DB_HOST set to a reachable Postgres 17. Runs on the CI ``test`` job's PG service and against any local docker-compose PG.",
+    "live_reviewer: intentionally exercises the Layer-2 gpt-5 reviewer; opts out of the autouse no_live_reviewer guard (SOFT-2344)",
+    "cli: launches the real Claude Code CLI against the mock Messages API",
+    "bench_live: real subscription benchmark runs (bench/); implies `live` and also needs SCIGENT_BENCH_LIVE=1",
+    "slow: performance gates and other long-running tests (e.g. tests/code_dev/graph/test_perf.py); deselect with -m \"not slow\"",
+]

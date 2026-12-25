@@ -1,0 +1,67 @@
+name: analyst
+slash: null                          # specialists have no wired slash->spawn path; invoked via delegate_task
+display_description: >-
+  General analysis specialist — carries one analysis brief end to end with code, documents, and web
+  sources, and returns numbers with artifact paths.
+description: >
+  General-purpose analysis specialist and the default delegated executor. Frames one analysis
+  brief, reads the supplied files and documents, runs Python in the sandbox or one authored
+  script through the local runner, consults the web when the brief needs an outside fact, and
+  returns a typed, evidence-grounded result with numbers and artifact paths. CONSEQUENTIAL: runs
+  code and writes data/figures; its tool set is its authorization boundary.
+reviewer_scope_evidence: >-
+  General computed-analysis specialist: sandbox Python, one local authored script, document intake,
+  bounded web lookup; returns typed results with artifacts.
+version: 1.0.0
+tags: [specialist, analysis]
+is_review_agent: false
+review_completion: true    # SOFT-2707: Class-B review of the completed deliverable
+completion_review_rubric: analysis_reviewer   # SOFT-2707: audited on internal discipline (predictions-vs-fact)
+model: claude-opus-5                # fidelity-critical (designs analyses, runs code); floor = Opus
+system_prompt_path: prompts/analyst.system_prompt.md
+return_contract: true               # opts into the specialist Return contract
+capability_profile: analyst          # SOFT-2400: runs code and writes data/figures — an analysis specialist
+tool_scope:
+  # compute, local (3) - sandbox namespace + the killable local script runner
+  - run_python
+  - get_variables
+  - run_script
+  # documents (4)
+  - discover_document
+  - process_document
+  - view_as_image
+  - write_manifest
+  # web (2) - bounded outside facts; deep web research stays with `websearch`
+  - web_search
+  - web_fetch
+  # memory / prior work (2)
+  - memory
+  - search_findings
+  # skills (1)
+  - load_skill
+  # ordered / mixed batches of the calls above (each call gated as a direct one)
+  - batch
+tool_reachable:                      # HARD - mirrors tool_scope (analyst profile has no meta pair).
+                                     # Consequential (runs code) and it ingests untrusted web and
+                                     # document text -- identity IS the boundary.
+  - run_python
+  - get_variables
+  - run_script
+  - discover_document
+  - process_document
+  - view_as_image
+  - write_manifest
+  - web_search
+  - web_fetch
+  - memory
+  - search_findings
+  - load_skill
+  - batch
+tool_catalog: none                   # minimize prompt surface (it ingests untrusted text)
+# skill_scope is derived from TOOL OWNERSHIP (SOFT-2287 AC2): every listed skill's required_tools
+# are held here. analysis_authoring_contract and rds_split_check need none; publication_figures_guide
+# needs run_python.
+skill_scope: [analysis_authoring_contract, publication_figures_guide, rds_split_check]
+skill_embed: [analysis_authoring_contract, rds_split_check]
+review_gates: []
+requires_clarify: false

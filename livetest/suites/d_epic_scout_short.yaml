@@ -1,0 +1,72 @@
+name: d_epic_scout_short
+mode: chat
+persona: scout
+per_turn_timeout_s: 300
+# Shorter D-epic scout suite (identical cases to the earlier KEEP-sweep baseline) — used here to
+# compare cost + latency with adaptive thinking OFF (the /tmp/keep_sweep/keep1000 run) vs ON.
+# Run from the repo root with a COLD library/ cache so view_as_image actually fires:
+#   scigent livetest run livetest/suites/d_epic_scout_short.yaml
+
+cases:
+  - id: orient
+    prompt: |
+      Explore this research project directory: $cwd/livetest/fixtures/d_epic/small/
+      That absolute path is your source root — every file I mention from here on
+      lives under it, so resolve any bare filename against it.
+
+      List every file (name, type, size). Do not ingest anything yet.
+    expect:
+      tool_fired: [Glob]
+      contains:
+        - kras_g12c_study.pdf
+
+  - id: view_pdf_p1
+    prompt: |
+      View page 1 of kras_g12c_study.pdf. It is a text abstract — describe it
+      losslessly and write a text annotation via annotate_render.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p2
+    prompt: |
+      View page 2 of kras_g12c_study.pdf. It is blank or near-blank. Annotate
+      it appropriately (skip + short description).
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p3
+    prompt: |
+      View page 3 of kras_g12c_study.pdf — a bar chart figure. Decide whether to
+      annotate with text or leave as image-only and justify.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p4
+    prompt: |
+      View page 4 of kras_g12c_study.pdf (corporate logo — decorative).
+      Annotate with skip + description.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p5
+    prompt: |
+      View page 5 of kras_g12c_study.pdf — a patient characteristics table.
+      Annotate it with a full text description (tables are fully text-expressible).
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: final_report
+    prompt: |
+      Produce a final index of kras_g12c_study.pdf: per page, give the annotation
+      status (txt / skip / image-only) and a one-line summary. Markdown table.
+    expect:
+      contains: [kras_g12c_study.pdf]
+
+  - id: session_recap
+    prompt: |
+      Recap what you did with kras_g12c_study.pdf this session: for each page, its annotation
+      status (txt / skip / image-only) and a one-line summary. Answer from your own session
+      history — the conversion/render cache is internal and not something you read back; do not
+      try to Glob or Read a library directory.
+    expect:
+      contains: [kras_g12c_study.pdf]

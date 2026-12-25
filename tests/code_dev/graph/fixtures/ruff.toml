@@ -1,0 +1,3 @@
+# The GR4 mini_repo holds a deliberate syntax error and exact-bytes files: never lint or format it.
+extend = "../../../../pyproject.toml"
+extend-exclude = ["mini_repo"]

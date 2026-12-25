@@ -1,0 +1,1 @@
+{"agentType":"fanout_child","isBuiltIn":false,"launchedWithDefaults":true,"description":"task 0","toolUseId":"toolu_mock000002","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"claude-haiku-4-5","modelNotNamed":true,"pickedEffortModel":"claude-haiku-4-5","finished":true}

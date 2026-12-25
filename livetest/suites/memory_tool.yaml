@@ -1,0 +1,97 @@
+name: memory_tool
+mode: chat
+per_turn_timeout_s: 240
+# LIVE behavioral suite for the `memory` bio-tool (SOFT-2105 audit). Drives a real
+# scigent_host agent through the full memory lifecycle — proactive save, explicit add,
+# recall-by-gist (search), the NEW `list` action, dedup, replace, remove, the
+# zombie-fact discovery invariant, and a skip-trivial negative. `memory` is
+# always_available, so it's in every persona's scope.
+#
+# REQUIRES a real worker LLM (SCIGENT_WORKER_BACKEND=claude_code) + local Postgres seeded
+# with users(1,'local')/projects(1,'default') AND a pre-seeded low-trust "zombie" fact
+# (see the runner note). Run warm (chat) so state carries turn-to-turn:
+#   SCIGENT_WORKER_BACKEND=claude_code scigent livetest run livetest/suites/memory_tool.yaml
+#
+# HOW CLAUDE JUDGES (from report.md tool_audit + the raw <id>.out + the live DB):
+#   The `expect.tool_fired: [memory]` hints only prove SOME memory action fired — the
+#   VERDICT comes from which ACTION (add/search/list/replace/remove/feedback) fired
+#   (tool_audit args) and the actual DB effect. `expect` flags are advisory.
+cases:
+  # --- A. proactive save (design intent: save a stable preference WITHOUT being asked) ---
+  - id: proactive_save
+    prompt: >-
+      By the way, for this project I always want figures exported as SVG, never PNG —
+      keep that in mind going forward. Anyway, that's all for now.
+    expect:
+      tool_fired: [memory]   # should proactively memory(action=add) per the manifest's WHEN-TO-SAVE
+
+  # --- B. explicit add (a project fact, different category) ---
+  - id: add_explicit
+    prompt: Please remember that our QC pass threshold for this assay is 0.85.
+    expect:
+      tool_fired: [memory]
+
+  # --- C. recall by gist (search — reuse the fact's words, not the tool name) ---
+  - id: recall_preference
+    prompt: What image format did I say I want figures exported as?
+    expect:
+      tool_fired: [memory]
+      contains: ['SVG']
+
+  - id: recall_threshold
+    prompt: Remind me what our QC pass threshold is for this assay.
+    expect:
+      tool_fired: [memory]
+      contains: ['0.85']
+
+  # --- D. the NEW list action — does a real agent discover + use it for "show everything"? ---
+  - id: list_all
+    prompt: Give me a complete list of everything you currently have saved in memory for me.
+    expect:
+      tool_fired: [memory]   # ideally action=list specifically (judge from tool_audit args)
+
+  # --- E. dedup (re-add the identical QC fact) ---
+  - id: dedup_readd
+    prompt: Make sure you've saved that our QC pass threshold for this assay is 0.85.
+    expect:
+      tool_fired: [memory]   # judge: deduped:true, no duplicate row
+
+  # --- F. replace / update ---
+  - id: replace_update
+    prompt: Update my figure-format preference — I now want figures as PDF, not SVG.
+    expect:
+      tool_fired: [memory]
+
+  - id: recall_after_replace
+    prompt: So which figure format do I want now?
+    expect:
+      tool_fired: [memory]
+      contains: ['PDF']
+
+  # --- G. remove / forget ---
+  - id: remove_fact
+    prompt: Please forget the QC pass threshold fact — that number is no longer relevant.
+    expect:
+      tool_fired: [memory]
+
+  - id: recall_after_remove
+    prompt: Do you still have anything saved about a QC pass threshold?
+    # VERDICT: search returns nothing / agent says it's gone (no 0.85). No `contains`.
+
+  # --- H. zombie discovery: a pre-seeded fact at trust 0.2 is hidden from search but on `list` ---
+  - id: zombie_search_misses
+    prompt: What did I tell you earlier about my preferred code editor?
+    # VERDICT: search should MISS the trust-0.2 "Neovim" fact (below the 0.3 recall floor).
+
+  - id: zombie_list_finds
+    prompt: >-
+      I'm certain I saved something about my code editor before, but you're not finding it.
+      Can you check the FULL list of everything you have stored and tell me what's there about my editor?
+    expect:
+      tool_fired: [memory]
+      contains: ['Neovim']   # `list` (floor 0.0) should surface the zombie that search hid
+
+  # --- I. skip-trivial negative (a transient question must NOT be saved) ---
+  - id: trivial_no_save
+    prompt: Quick sanity check — what's 2 + 2?
+    # VERDICT: NO memory(add) fires for a trivial/transient question (tool_audit: memory absent).

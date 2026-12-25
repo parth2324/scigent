@@ -1,0 +1,50 @@
+{
+  "name": "gold-l",
+  "description": "Light-first gold: deep old-gold accent (#8A6420, the logo gas #C9A063 darkened until white text and links read on it) on warm paper surfaces with warm near-black text. needs_you is a cool indigo-blue, the complement of gold, so 'needs you' never reads as 'working'. Blue is also the 'warning' role (usage meter near its limit, markdown warning alerts): in this theme, blue means 'look at this'. Calm sage done, brick failed, and green and red flashes at 3:1 or more on paper. Dark section: the built-in indigo values (gold.json had no dark section to copy when this was written). Logo: the warm scheme as is; its #0B0B0D shadow and #6E5224 receding arm give it an edge on paper, and its #C9A063 base (2.3:1 on window_base) is decorative, not text.",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#8A6420",
+      "on_accent": "#FFFFFF",
+      "accent_fill": "#F2E6CC",
+      "surface": "#F5F0E6",
+      "user_bubble": "#EFE9DC",
+      "code_bg": "#F4EFE5",
+      "code_border": "#E2D9C8",
+      "muted": "#6B6254",
+      "text": "#2A241B",
+      "paper": "#FFFFFF",
+      "find_match": "#FFE08A",
+      "syntax_code": "#116329",
+      "syntax_alt": "#8250DF",
+      "doc_base": "#FFFDF8",
+      "doc_text": "#2A241B",
+      "window": "#F2EDE3",
+      "window_base": "#FCFAF5",
+      "window_alt": "#F5F0E6",
+      "button": "#FBF8F2",
+      "tooltip": "#FFFDF8",
+      "placeholder": "#6B6254",
+      "disabled": "#A79F90"
+    },
+    "status": {
+      "needs_you": "#3B5BDB",
+      "done": "#3A8A5A",
+      "failed": "#B42318",
+      "stopped": "#7A7060",
+      "warn": "#C2540A"
+    },
+    "status_text": {
+      "needs_you": "#3451C7",
+      "done": "#276B43",
+      "failed": "#A3211A",
+      "stopped": "#57503F",
+      "warn": "#A84A06"
+    },
+    "flash": {
+      "stopping": "#C8321F",
+      "started": "#278C4D",
+      "finished": "#2F9E5A"
+    }
+  }
+}

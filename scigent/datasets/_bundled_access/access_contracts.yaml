@@ -1,0 +1,4 @@
+schema_version: 1
+# No catalogued analytical stores ship with the package. Add one `stores` row per
+# (catalog, dataset, artifact, versions) identity whose canonical query entrypoint is installed.
+stores: []

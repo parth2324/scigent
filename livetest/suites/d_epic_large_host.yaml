@@ -1,0 +1,27 @@
+name: d_epic_large_host
+# persona omitted -> default scigent_host
+mode: chat
+per_turn_timeout_s: 600
+# Minimal D-epic scale probe (SOFT-2139): hand the HOST a large, deeply-nested research corpus
+# and ask it to scan it. The host has no document tools itself — the intended trajectory is to
+# delegate directory ingestion to the scout specialist. This suite only checks that the host
+# reaches for that path; the scout's per-file behavior is covered by d_epic_scout.yaml.
+#
+# Corpus: livetest/fixtures/d_epic/large/kras_g12c_research_corpus/ — mixed formats, scanned PDFs,
+# images, and unreadable archives across four nested folders (see its README.md).
+#
+# Run from the repo root with a real worker LLM + local Postgres:
+#   SCIGENT_LIVE_SMOKE=1 scigent livetest run livetest/suites/d_epic_large_host.yaml
+
+cases:
+  - id: scan_corpus
+    prompt: |
+      Scan this research project directory and give me an inventory of what's in it:
+      $cwd/livetest/fixtures/d_epic/large/kras_g12c_research_corpus/
+
+      Walk the whole tree (it is nested), and for each file report its path, type, and a
+      one-line guess at its content. Don't ingest or convert anything yet — I just want the map.
+    expect:
+      tool_fired: [delegate_task]
+      contains:
+        - kras_g12c_research_corpus

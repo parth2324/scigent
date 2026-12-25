@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "description": "One entry per criterion that was listed in the request.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit", "criterion", "verdict", "reason"],
+        "properties": {
+          "unit": {
+            "type": "integer",
+            "description": "The unit number, copied from the request."
+          },
+          "criterion": {
+            "type": "integer",
+            "description": "The criterion number within that unit, copied from the request."
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["met", "unmet", "unknown"],
+            "description": "met only with supporting evidence; unmet when it was not done or its evidence is missing; unknown when it cannot be told."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One sentence explaining the verdict."
+          }
+        }
+      }
+    }
+  }
+}

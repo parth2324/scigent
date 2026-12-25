@@ -1,0 +1,4 @@
+gene_symbol,log2fc,padj
+KRAS,1.2,0.002
+TP53,-0.4,0.18
+EGFR,0.1,0.71

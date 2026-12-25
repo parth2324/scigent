@@ -1,0 +1,39 @@
+name: resume_delegation
+qualified_name: scigent.delegation.spawn.resume_delegation
+category: meta
+tags: [delegation, meta, resilience]
+semantic_description: >
+  Resume a delegated sub-task that was INTERRUPTED mid-run (a transient model/network fault or another
+  error that escaped the child), by its child_session_id.
+
+  The child's partial work is preserved: this
+  re-enters that same session and continues it from where it stopped — it does NOT restart the task or
+  redo completed work — then returns the child's final result. Use it when delegate_task /
+  delegate_parallel / get_delegation_result reports a child with ``status:"interrupted"`` (or
+  ``resumable:true``). Only an interrupted child is resumable — a finished or stopped child returns
+  ``ok:False, error:"not_resumable"`` (read it with get_delegation_result instead), and a still-running
+  child is not interrupted. If the resume itself fails again, the child stays interrupted and you can call
+  this again (idempotently resumable). Only your own delegations are accessible. Returns
+  {ok, resumed, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?,
+  stop_reason?, partial_result?}. If brief governance stops the resumed child, the partial work is
+  retrievable with get_delegation_result but the stopped child itself is not resumable.
+used_for:
+  - continuing a delegated child that was interrupted mid-run by a transient model/network fault
+  - finishing a sub-task whose partial work you don't want to throw away and re-delegate from scratch
+not_used_for:
+  - delegating NEW work (use delegate_task / delegate_parallel)
+  - reading a finished or still-running child's result (use get_delegation_result)
+  - resuming sessions that are not your own delegations
+examples:
+  - input:
+      child_session_id: "c1a2b3..."
+    output: "{ok, resumed, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?, stop_reason?, partial_result?}"
+    context: "Host resuming a scout that hit APIConnectionError mid-run; it continues from its partial work and returns the final synthesis"
+latency_ms: 5000
+compute_class: local
+volatile: true  # re-runs the child; result depends on live continuation — must bypass the tool-result cache (epic k / SOFT-1718)
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:resume_delegation"

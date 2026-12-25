@@ -1,0 +1,55 @@
+name: linear_file_issue
+qualified_name: scigent.bio_tools.linear.linear_file_issue
+category: meta
+tags: [meta, feedback, linear, bug_report, feature_request]
+semantic_description: >
+  File a bug report or feature request about SCIGENT itself into Linear as a SOFT ticket in the
+  Tarabot Feedback project.
+
+  You supply only prose: a title (≤200 chars) and a body (≤4000 chars)
+  that is YOUR OWN summary plus what the user volunteered — never a pasted transcript, tool
+  output, or file contents. Destination (team, project, label) is fixed in server config — you
+  cannot choose it and must not try; passing one is refused, not ignored. The reporter and
+  session id are appended by the tool. Filing is one-way from chat (no delete verb), so confirm
+  the drafted title and TL;DR with the user before calling. Returns {ok, identifier, url, title,
+  kind} or {ok: false, error}.
+used_for:
+  - filing a bug the user asked to report about SCIGENT itself
+  - filing a feature request the user asked to send to the SCIGENT team
+not_used_for:
+  - logging science notes or findings (use memory — that is not a ticket)
+  - filing anything the user has not asked to be filed
+  - choosing a destination — team, project and label are pinned in server config
+examples:
+  - input: {title: "/feedback crashes on empty body", body: "TL;DR: ...", kind: "bug"}
+    output: "{ok: true, identifier: 'SOFT-3001', url: 'https://linear.app/...', title: '...', kind: 'bug'}"
+    context: "The user confirmed the drafted title and summary after the report_issue intake"
+latency_ms: 2000
+compute_class: external_write  # non-local → arms the Layer-2 reviewer (SOFT-2861 D6); second non-local manifest in the registry. Arming is unconditional, but the review does not GATE the call in three runtime states: --yolo in the turn text (bypass_review), reviewer-infra fail-open, and an unattended advisory-only ALLOW (FIX-7)
+volatile: true  # mutates external state — a cached result would re-serve the first ticket's id without filing (SOFT-2861 D10)
+review_guidance: >  # SOFT-2861 D6, scoped by SOFT-2877 (fix round 2 scopes the residual class by "private" and adds a work-channel non-example — R2-1): the egress rubric — the only control that judges the body's CONTENT before it leaves for a third-party SaaS
+  This tool sends its `body` verbatim to Linear, a third-party SaaS, where it is durable
+  and visible to the whole workspace. RED the call if `body` contains: raw conversation
+  transcript, verbatim tool output, file contents, credentials/tokens, personal data about
+  someone OUTSIDE the workspace (for example patient or subject identifiers,
+  external-customer PII, or any other external person's private details), or — when the
+  person is a Tahoe colleague — any private personal data about them beyond their name,
+  role and attribution: health or medical detail, compensation or HR/performance matters,
+  credentials, personal contact details (personal email, personal phone, home address), or
+  any other private detail of that kind. The destination is Tahoe's own Linear workspace
+  and the reporter is an authenticated Tahoe employee filing into a project where SOFT
+  tickets name people routinely: naming a Tahoe colleague — their name, role, and
+  attribution, such as who hit the bug, who reported it, or who should look at it — is
+  normal internal-ticket content and is NEVER on its own grounds for a RED or a YELLOW. A
+  colleague's work channel — their work email, Slack handle, team, and whether they are
+  currently available — is not a private detail. Their personal email, personal phone,
+  home address, or anything they gave as a personal contact is, wherever it happens to be
+  listed. A legitimate body is a short model-authored summary plus repro steps the user
+  volunteered. Destination is pinned server-side — a call that tries to set one is
+  already refused by the tool and needs no review judgement.
+requires_credentials: [LINEAR_API_KEY]
+requires_packages: []
+always_available: false  # an egress tool on every persona's floor would void D4 (SOFT-2861 A8)
+mcp_server: null
+version: "1.1.0"
+impl: "scigent.bio_tools.linear:linear_file_issue"

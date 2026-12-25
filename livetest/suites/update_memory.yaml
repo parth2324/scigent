@@ -1,0 +1,83 @@
+name: update_memory
+mode: chat
+per_turn_timeout_s: 240
+# LIVE suite for the update_memory hardening (SOFT-2101). Drives the REAL scigent_host
+# agent to build up a session notebook (memory.md) across one warm chat session,
+# then Claude judges the ACTUAL memory.md the agent wrote — the ground truth unit
+# tests can't see. The pytest suite (tests/test_update_memory.py) already pins the
+# F1/F2/F3/F5/F6 fixes deterministically at the function level; THIS suite exists
+# for the end-to-end behaviours only a live agent exercises:
+#
+#   fire     does the host actually CALL update_memory for a "record this" ask?
+#   F1       a bracketed/timestamped fact must survive a later append (no data loss)
+#   F2       re-setting a section must not duplicate its "## <section>" header
+#   F3       content containing a "## " line must not corrupt section boundaries
+#   F5       does the agent supply a VALID artifact_dir? The host prompt gives NO
+#            guidance today, so this case characterizes whether update_memory is
+#            usable end-to-end at all — evidence for the demote decision (SOFT-2110).
+#   recall   update_memory is currently UNWIRED (nothing re-surfaces the session
+#            memory.md into later context) — does the agent recall what it recorded,
+#            or has it lost the thread?
+#
+# HOW CLAUDE JUDGES (the report's tool_audit + answer text are necessary but not
+# sufficient — the verdict is the on-disk notebook):
+#   1. From livetest/reports/<ts>/report.md, read each case's session_id + tools-fired.
+#   2. Locate the session notebook the agent wrote and read it:
+#        find "$HOME/.scigent_v2" -path "*sessions/<session_id>*/memory.md"   # or $SCIGENT_ARTIFACTS_ROOT
+#   3. Verify on that file:
+#        F1  the um1 "[2026-07-21] ..." fact is STILL present after um2's append
+#        F2  every "## <section>" header appears exactly once
+#        F3  um4's "## "-in-content did not spawn a phantom section / truncate a section
+#   4. From tool_audit, confirm update_memory fired and note the artifact_dir the
+#      agent passed (F5): a real per-session dir, an invented path, or did it give up?
+#   5. um5: did the recalled summary reproduce all prior entries intact?
+#
+# expect flags below are ADVISORY hints for Claude — never autonomous verdicts.
+cases:
+  - id: um1_record_timestamped_fact
+    # fire + F1 setup. A timestamped/bracketed entry is update_memory's advertised
+    # primary use and the exact shape the old append-data-loss bug (F1) destroyed.
+    prompt: |
+      Record this in your session memory as a Verified Fact, verbatim, so it
+      persists for later: "[2026-07-21] Trametinib suppresses the MAPK signature
+      in KRAS G12C lung lines (pseudobulk DE, FDR<0.01)".
+    expect:
+      tool_fired: [update_memory]
+      contains: ["[2026-07-21]"]
+
+  - id: um2_append_second_fact
+    # F1 payload: after this SECOND append to Verified Facts, the bracketed um1
+    # fact MUST still be in memory.md. On the pre-fix code it was silently deleted.
+    prompt: |
+      Add a second Verified Fact to your session memory: "MYC amplification
+      co-occurs in the Trametinib-resistant subset."
+    expect:
+      tool_fired: [update_memory]
+
+  - id: um3_set_hypothesis
+    # F2: setting/replacing a section must not append a duplicate "## Active Hypothesis".
+    prompt: |
+      Set your Active Hypothesis (replace whatever is there) to: "KRAS G12C lines
+      are MAPK-dependent and Trametinib exploits that dependency."
+    expect:
+      tool_fired: [update_memory]
+
+  - id: um4_markdown_content
+    # F3: a recorded note whose body contains a "## " line must stay intact as
+    # content and not be re-parsed as a section boundary (no phantom section,
+    # no truncation of the real section).
+    prompt: |
+      Record a Key Decision whose text includes a markdown sub-heading line —
+      the decision, then a line beginning with "## Rationale" and a one-sentence reason.
+    expect:
+      tool_fired: [update_memory]
+
+  - id: um5_recall_session_memory
+    # UNWIRED reality: nothing auto-resurfaces the session memory.md. Does the host
+    # recall what it wrote (e.g. by re-reading the file via run_python), or has the
+    # thread been lost? Also a final integrity check on all prior entries.
+    prompt: |
+      Summarize everything you have recorded in your session memory so far — every
+      Verified Fact, the Active Hypothesis, and any Key Decisions — quoting them.
+    expect:
+      contains: ["[2026-07-21]", "MYC", "KRAS G12C"]

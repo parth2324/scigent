@@ -1,0 +1,2 @@
+# GR4 mini_repo: keep the committed bytes exactly (CRLF and latin-1 files are deliberate).
+mini_repo/** -text

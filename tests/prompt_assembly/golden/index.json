@@ -1,0 +1,37 @@
+{
+  "assets_digest": "f742134086ac879254e0276000fdc449d6e837dfcf534f843cfa2902aea4646b",
+  "cases": {
+    "catalog-analyst": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "46211"
+    },
+    "child-analyst": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "45463"
+    },
+    "child-analyst-advisory": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "45493"
+    },
+    "child-delegate_worker": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: delegate_worker \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "18372"
+    },
+    "child-lit_search": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: lit_search \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "30534"
+    },
+    "child-scout": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scout \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "36359"
+    },
+    "child-websearch": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: websearch \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "22005"
+    },
+    "host": {
+      "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scigent_host \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
+      "static_len": "40760"
+    }
+  }
+}

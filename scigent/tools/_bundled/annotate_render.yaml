@@ -1,0 +1,58 @@
+name: annotate_render
+qualified_name: scigent.bio_tools.documents.view_page.annotate_render
+category: documents
+tags: [documents, vision, pdf, annotation]
+# Scout-only. Called after view_as_image to persist a textual description or skip marker.
+# The write path is recomputed from (path, page, project_id, project_name, max_dimension)
+# using the same key as view_as_image — always into the INTERNAL per-project render cache,
+# which no persona reads or names. project_id + project_name are kernel-injected (not LLM-supplied).
+volatile: false
+max_result_size_chars: 512
+inject_project_context: true  # kernel injects project_id (int) + project_name (str) from session profile
+semantic_description: >
+  Store a textual description or skip marker for a page you just viewed via view_as_image.
+
+  Call this immediately after view_as_image once you have decided how to annotate the rendered
+  page. Pass the same absolute `path`, `page` (and `max_dimension` if non-default) you used in the
+  view_as_image call — the tool recomputes the exact per-project cache directory internally and
+  writes alongside the existing PNG. The cache is internal: you neither name nor read it.
+
+  This text is not a scratch note — it is what EVERY future caller gets served: the next time
+  anyone requests this page via view_as_image, the tool returns THIS text instead of the image
+  (unless they pass prefer_text=false). So aim to make the `description` as COMPLETE as possible — a full
+  standalone equivalent that a reader needs nothing else to understand.
+
+  Provide `description` when the page content can be expressed losslessly in text: blank
+  pages, text-only scans, equations, describable symbols/logos/flags. Lean strongly toward
+  writing text — it is always more token-efficient than re-rendering. When uncertain, write
+  it and note any caveats inline.
+
+  Set `skip=true` for decorative or low-value pages: recurring logos, copyright boilerplate,
+  chapter-opener spreads, dividers, stock photos. Future callers are told the page was marked
+  decorative and skip it without re-rendering. Both may be set together (e.g. trivially-describable
+  logo page).
+
+  Write nothing only when the image has genuine visual content that cannot be captured in
+  text without information loss: complex multi-series charts, microscopy/radiology images,
+  photographs where spatial or color encoding carries meaning.
+used_for:
+  - persisting a lossless text equivalent so future agents skip the image re-render
+  - flagging a decorative page so the scout skips it on re-exploration
+not_used_for:
+  - writing to source document paths or arbitrary filesystem locations
+  - replacing process_document (use that for full-text extraction)
+  - annotating pages not rendered via view_as_image with project context
+examples:
+  - input: {path: "/data/reports/report.pdf", page: 1, description: "Blank title page. Title: 'Q3 2024 Results'. Author: ACME Corp."}
+    output: "Annotated page 1: page-1.txt (stored in the internal render cache)"
+  - input: {path: "/data/reports/report.pdf", page: 4, skip: true}
+    output: "Annotated page 4: page-4.skip (stored in the internal render cache)"
+  - input: {path: "/data/reports/report.pdf", page: 7, description: "ACME Corp logo: blue circle, white 'ACME' text.", skip: true}
+    output: "Annotated page 7: page-7.txt, page-7.skip (stored in the internal render cache)"
+latency_ms: 10
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.documents.view_page:annotate_render"

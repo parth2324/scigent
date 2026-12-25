@@ -1,0 +1,38 @@
+name: paperclip_read
+qualified_name: scigent.bio_tools.paperclip.paperclip_read
+category: literature
+tags: [literature, full-text, read, section, paperclip]
+semantic_description: >
+  Read the text at a canonical absolute /papers/... path: lines=0 returns the service preview, and
+  a positive lines value performs a bounded head read.
+
+  lines=0 returns the service preview and its structure;
+  a positive lines value performs an explicit bounded head read up to 100000 lines, making real
+  full text and section files reachable without silently inflating context. Read the enclosing
+  section for anything cited; default to Introduction, question-bearing Results, and Discussion,
+  and read Methods only when citing an effect size, comparing designs, or critiquing the work.
+  Section titles may contain punctuation, spaces, and non-ASCII and read normally. A '/' inside a title
+  cannot be addressed as a section file (PaperClip server limitation, SOFT-3382); read
+  /papers/<id>/content.lines and locate the heading instead. Requires PAPERCLIP_API_KEY.
+used_for:
+  - Previewing /papers/<id>/content.lines before choosing an explicit read size
+  - Reading /papers/<id>/sections/<Name>.lines after enumerating sections with paperclip_ls
+  - Reading enough of an enclosing section to catch attribution and result qualifiers before citing
+not_used_for:
+  - Silently loading an unlimited whole document; choose lines explicitly for more than a preview
+  - Defaulting to Methods when no effect-size, design-comparison, or critique question requires it
+  - Searching for papers (use paperclip_search or paperclip_lookup)
+examples:
+  - input:
+      path: "/papers/PMC12520105/sections/Results.lines"
+      lines: 100000
+    output: "{output: '1: Results ...'}"
+    context: "Explicitly read the question-bearing Results section before citing it"
+latency_ms: 6000
+compute_class: local
+requires_credentials: [PAPERCLIP_API_KEY]
+scope_gate_credentials: true
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.paperclip:paperclip_read"

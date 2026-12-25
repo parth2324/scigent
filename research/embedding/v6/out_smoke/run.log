@@ -1,0 +1,22 @@
+20:59:35 STAGE A: smooth init, repulsion 4, all edges
+21:00:13 STAGE A: settled in 350 steps, noun score (all edges) 0.3791
+21:00:13 STAGE B: verbs one at a time (real and shuffled-label control in parallel)
+21:00:25 [1/12] 'all' rows 6 closed: width 132->7 (tol 13) rounds 4 relax 1 D 30 noun 0.3716 | 9s
+21:00:27 [shuffled] [1/12] 'all' rows 6 closed: width 133->9 (tol 13) rounds 5 relax 2 D 32 noun 0.3748 | 11s
+21:00:34 [2/12] 'analyze' rows 12 closed: width 147->12 (tol 15) rounds 4 relax 0 D 30 noun 0.3733 | 9s
+21:00:36 [shuffled] [2/12] 'analyze' rows 12 closed: width 154->11 (tol 15) rounds 4 relax 0 D 32 noun 0.3709 | 10s
+21:00:43 [4/12] 'add' rows 8 closed: width 125->10 (tol 16) rounds 4 relax 0 D 30 noun 0.3707 | 9s
+21:00:46 [shuffled] [4/12] 'add' rows 8 closed: width 141->12 (tol 16) rounds 4 relax 0 D 32 noun 0.3682 | 10s
+21:00:56 [shuffled] [5/12] 'real' rows 7 closed: width 128->11 (tol 17) rounds 4 relax 0 D 32 noun 0.3693 | 10s
+21:01:06 [5/12] 'real' rows 7 partial: width 130->17 (tol 17) rounds 11 relax 2 D 34 noun 0.3706 | 23s
+21:01:09 [shuffled] [6/12] 'some' rows 8 closed: width 145->16 (tol 17) rounds 6 relax 0 D 32 noun 0.3699 | 13s
+21:01:16 [6/12] 'some' rows 8 closed: width 140->16 (tol 17) rounds 4 relax 0 D 34 noun 0.3696 | 10s
+21:01:19 [shuffled] [7/12] 'independent' rows 4 closed: width 121->14 (tol 17) rounds 4 relax 0 D 32 noun 0.3713 | 10s
+21:01:24 [7/12] 'independent' rows 4 closed: width 106->15 (tol 17) rounds 3 relax 0 D 34 noun 0.3725 | 8s
+21:01:29 [shuffled] [9/12] 'for' rows 10 closed: width 147->14 (tol 17) rounds 4 relax 0 D 32 noun 0.3725 | 10s
+21:01:34 [9/12] 'for' rows 10 closed: width 145->14 (tol 17) rounds 4 relax 0 D 34 noun 0.3693 | 11s
+21:01:46 [10/12] 'examine' rows 9 closed: width 131->14 (tol 17) rounds 5 relax 0 D 34 noun 0.3721 | 12s
+21:01:55 [shuffled] [10/12] 'examine' rows 9 partial: width 150->18 (tol 17) rounds 12 relax 1 D 34 noun 0.3712 | 27s
+21:01:56 [12/12] 'between' rows 5 closed: width 130->8 (tol 18) rounds 4 relax 0 D 34 noun 0.3691 | 10s
+21:02:04 [shuffled] [12/12] 'between' rows 5 closed: width 129->12 (tol 18) rounds 4 relax 0 D 34 noun 0.3683 | 9s
+21:02:05 done in 2.5 min

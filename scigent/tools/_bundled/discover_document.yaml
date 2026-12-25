@@ -1,0 +1,81 @@
+name: discover_document
+qualified_name: scigent.bio_tools.documents.discover_document
+category: documents
+tags: [documents, discovery, outline, pdf, docx, pptx, xlsx, html, markdown]
+# The structure probe in front of process_document. It is CHEAP only where the format has a real
+# outline handler: pypdfium bookmarks + text-layer sniff for PDF, openpyxl read-only sheet names for
+# XLSX. docx/pptx/html register no outline (documents/__init__.py:_DISPATCH), so `_outline` falls
+# back to RUNNING THE EXTRACTOR and slicing its markdown on `##` — for those three, discovery costs
+# what the conversion costs. It never runs Docling.
+volatile: false  # content-derived + deterministic — the same bytes always outline to the same JSON
+inject_project_context: true  # discovery is no longer a pure read: it PERSISTS its structure layer to
+                              # library/<project>/<key>/manifest.json, which is what makes a later
+                              # directory call able to report what is already known. That store is
+                              # project-scoped, so it needs the same injection process_document does.
+                              # (This reverses an earlier "pure read, no injection" note — the manifest
+                              # is the whole point of library/ now that it no longer holds markdown.)
+# NO max_result_size_chars override, deliberately: process_document sets 0 because a full document
+# conversion must not be pre-truncated by the 65k cap before the (lossless) k-cache sees it. This
+# tool returns a small JSON blob — a handful of section rows — so the default cap can never bite,
+# and keeping it means an unexpectedly huge outline still gets bounded like every other tool.
+cache_content_key: false  # DELIBERATE, and the opposite call from process_document. The flag makes the
+                          # kernel compute ``library_key(path)`` before every cache lookup, which reads
+                          # and sha256s the WHOLE file (agent.py:6942-6956, _common.py:362-380). That is
+                          # negligible against a ~3 s Docling convert — it is NOT negligible against a
+                          # 0.2–4.2 ms outline probe, where hashing a large PDF costs strictly MORE than
+                          # just recomputing the answer. Content-addressing here would make the cache a
+                          # net loss. The residual staleness window (an in-place edit at the same path,
+                          # inside the k-cache TTL, serving a stale outline) is navigational only:
+                          # process_document IS content-addressed, so a section fetched off a stale id
+                          # is still extracted from the file's CURRENT bytes or errors — never silently
+                          # mixed. Costs nothing to recompute if it ever needs revisiting.
+semantic_description: >
+  Outline a document without converting it: format, size, and section list.
+
+  Returns JSON: `{path, format, supported, needs_vision, total_tokens, sections: [{id, label,
+  tokens}]}`. Pass the ids you want to process_document(path, sections=[...]). Section ids are
+  opaque strings the owning format assigns (page ranges like `p3-7` for PDF, sheet ids like `s3`
+  for XLSX, `##`-heading slices elsewhere); pass them back verbatim, never invent one.
+  `supported: false` means no extractor is registered for that extension — use Read (text) or
+  view_as_image (images).
+  `needs_vision: true` means the file has no usable text layer (a scanned PDF): skip conversion and
+  open the pages with view_as_image.
+  Cheap for PDF and XLSX ONLY, where it reads metadata (~4 ms) against a multi-second convert.
+  DOCX, PPTX and HTML have no such probe: outlining them runs the same extraction process_document
+  would, so probing first buys an extra call and saves nothing — convert those directly.
+  The outline is keyed by path, not by bytes, so an in-place edit can serve a stale outline;
+  process_document re-reads the file itself.
+  Covers ONE file per call; to survey several, issue parallel calls (one per path).
+used_for:
+  - sizing a document and listing its sections before converting any of it
+  - picking the section ids to pass to process_document so extraction stays narrow
+  - detecting a scanned/image-only PDF, which routes to view_as_image instead
+  - confirming an extension has an extractor before spending a heavy call
+  - triaging a directory of PDFs and workbooks (as the scout specialist)
+not_used_for:
+  - reading a document's actual contents (that is process_document, with the ids this returns)
+  - plain text, markdown, JSON, CSV, or source code (use Read with a line cap)
+  - viewing scanned pages, figures, or standalone images (use view_as_image)
+  - DOCX, PPTX or HTML, where outlining costs a full extraction (call process_document directly)
+  - remote documents over http(s) — paths must be on the local filesystem
+examples:
+  - input: {path: "/data/reports/q3.pdf"}
+    output: '{"path": "/data/reports/q3.pdf", "format": "pdf", "ok": true, "supported": true, "needs_vision": false, "total_tokens": 8100, "sections": [{"id": "p1-2", "label": "Abstract; Introduction", "tokens": 900}, {"id": "p3-7", "label": "Methods", "tokens": 3100}]}'
+    context: "Scout probes a born-digital PDF, then converts only p3-7 with process_document."
+  - input: {path: "/data/scan.pdf"}
+    output: '{"path": "/data/scan.pdf", "format": "pdf", "ok": true, "supported": true, "needs_vision": true, "total_tokens": 0, "sections": []}'
+    context: "Empty text layer — a ~2 ms verdict. Skip process_document; open the pages with view_as_image."
+  - input: {path: "/data/notes.zip"}
+    output: '{"path": "/data/notes.zip", "format": "zip", "ok": true, "supported": false, "needs_vision": false, "total_tokens": 0, "sections": []}'
+    context: "No extractor registered for .zip — the verdict alone, without paying for a failed heavy call."
+latency_ms: 10  # measured across the d_epic fixtures: pdf 4.3 ms and xlsx 2.0 ms (real probes), but
+                # docx 6.9 ms against a 6.6 ms process_document convert of the same file — because
+                # docx/pptx/html have no probe and discovery extracts. So this number is the probe
+                # cost on SMALL fixtures, NOT a saving: for those three formats discovery tracks the
+                # conversion cost and scales with the file. The 600:1 win is real for pdf/xlsx only.
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.documents:discover_document"

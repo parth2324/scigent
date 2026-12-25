@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["criteria", "result", "sub_result", "update", "issue", "question"],
+      "description": "What this reply is. criteria: you are stating or revising the acceptance criteria for the work the user asked for; put one criterion per item in info. result: the asked-for work is done or the answer is ready; a quick answer needs no criteria first. sub_result: one part of the work is done and more follows. update: a progress note while work continues. issue: a problem or blocker you hit. question: you need the user's answer before you can go on."
+    },
+    "msg": {
+      "type": "string",
+      "description": "Your complete reply to the user, in Markdown. This is the only text the user sees."
+    },
+    "info": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Items for the system, usually empty. kind=criteria: one acceptance criterion per item. kind=result or sub_result: evidence pointers that show the work (workspace file paths, code region ids, test ids such as tests/test_x.py::test_name). Otherwise leave it empty."
+    }
+  },
+  "required": ["kind", "msg", "info"],
+  "additionalProperties": false
+}

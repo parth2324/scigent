@@ -1,0 +1,36 @@
+name: code_replace
+qualified_name: scigent.code_dev.graph.tools_edit.code_replace
+category: meta
+tags: [code_dev, graph, write]
+semantic_description: >
+  Replace the whole text of one node of the code graph, addressed by id, through the shared edit buffer.
+
+  `id` names a function, method, class, `@global`, `@shell` or a nested def, relative to your
+  active directory. `text` is the complete new text of that node; its indentation is adjusted to
+  where the node sits, and the header may change (a rename: the result's `id` is the new id and
+  `renamed_from` the old one). `expect_gen` is optional and works as in code_edit. Returns
+  {ok: true, id, gen, diff, file_version, flushed} once the change is on disk; an ok result means
+  the change is done, do not repeat it. Refusals: {ok: false, error, hint, id}.
+used_for:
+  - rewriting a function, method or class
+  - renaming a function together with its body
+not_used_for:
+  - a small change inside a node (use code_edit)
+  - adding a new function (use code_insert)
+examples:
+  - input: {id: "src/util.py::add", text: "def add(a: int, b: int) -> int:\n    return a + b\n"}
+    output: '{ok: true, id: "src/util.py::add", gen: "77e0d1aa", diff: "+1 -1", file_version: 5, flushed: true}'
+    context: "Adding type hints"
+  - input: {id: "src/util.py::add", text: "def plus(a, b):\n    return a + b\n"}
+    output: '{ok: true, id: "src/util.py::plus", renamed_from: "src/util.py::add", gen: "...", diff: "+1 -1", file_version: 6, flushed: true}'
+    context: "A rename"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 12000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_edit:code_replace"

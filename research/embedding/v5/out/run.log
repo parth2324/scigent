@@ -1,0 +1,14 @@
+18:55:58 [1/3] 113.7s {'kind': 'layout', 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0, 'steps': 200, 'tag': 'noise', 'seed': 0} :: dev 0.1379 all 0.3416 antNN1 0.003 groups None
+18:55:59 [2/3] 114.1s {'kind': 'layout', 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0, 'steps': 200, 'tag': 'noise', 'seed': 2} :: dev 0.1365 all 0.3419 antNN1 0.001 groups None
+18:55:59 [3/3] 114.6s {'kind': 'layout', 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0, 'steps': 200, 'tag': 'noise', 'seed': 1} :: dev 0.1376 all 0.3419 antNN1 0.003 groups None
+18:55:59 stage A: baseline dev 0.1373, plateau 0.9127%
+18:57:20 [1/1] 79.1s {'kind': 'layout', 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0, 'steps': 200, 'tag': 'levels', 'seed': 0, 'levels': (0.5,)} :: dev 0.1341 all 0.3281 antNN1 0.003 groups [254]
+18:57:20 stage A: round best [0.5] gain -2.37% < plateau (miss 1/2)
+18:58:26 [1/1] 63.2s {'kind': 'layout', 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0, 'steps': 200, 'tag': 'final', 'seed': 0, 'levels': (), 'all_edges': True, 'save': 'C:\\Users\\parth\\Desktop\\S26\\TARA_v2\\ke_lab\\embedding-v5\\out\\noun_D28.npy'} :: dev 0.1754 all 0.3455 antNN1 0.003 groups None
+18:58:26 STAGE B: verbs on C:\Users\parth\Desktop\S26\TARA_v2\ke_lab\embedding-v5\out\noun_D28.npy, levels ()
+18:58:30 [1/5] 2.4s {'kind': 'verbs', 'scheme': 'by_x', 'Q': 1, 'lam': 0.0, 'levels': (), 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0} :: acc 0 noted 0 D None | dev R@10 0.086 test R@10 0.146 sim 0.3455->0.3455
+18:58:31 [2/5] 2.9s {'kind': 'verbs', 'scheme': 'random_stratified', 'Q': 1, 'lam': 0.0, 'levels': (), 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0} :: acc 0 noted 0 D None | dev R@10 0.089 test R@10 0.145 sim 0.3455->0.3455
+20:13:45 [3/5] 4517.0s {'kind': 'verbs', 'scheme': 'random_stratified', 'Q': 4, 'lam': 1.0, 'levels': (), 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0} :: acc 56 noted 39 D 60 | dev R@10 0.137 test R@10 0.182 sim 0.3455->0.3143
+20:32:05 [4/5] 5617.5s {'kind': 'verbs', 'scheme': 'random_stratified', 'Q': 1, 'lam': 1.0, 'levels': (), 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0} :: acc 55 noted 40 D 30 | dev R@10 0.153 test R@10 0.201 sim 0.3455->0.3206
+20:50:34 [5/5] 6726.3s {'kind': 'verbs', 'scheme': 'by_x', 'Q': 1, 'lam': 1.0, 'levels': (), 'pack_c': 0.0, 'ant_w': 1.0, 'neg_c': 4.0} :: acc 50 noted 57 D 32 | dev R@10 0.125 test R@10 0.115 sim 0.3455->0.3205
+20:50:34 done in 116.5 min

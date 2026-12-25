@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Scigent
+Comment=Scientific research agent
+Exec=AppRun %U
+Icon=scigent
+Terminal=false
+Categories=Science;Education;
+StartupNotify=true
+StartupWMClass=scigent
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop Scigent
+Exec=AppRun --stop

@@ -1,0 +1,39 @@
+name: code_edit
+qualified_name: scigent.code_dev.graph.tools_edit.code_edit
+category: meta
+tags: [code_dev, graph, write]
+semantic_description: >
+  Replace text inside one node of the code graph, addressed by id, through the shared edit buffer.
+
+  `id` names a function, method, class, `file.py::@global` (module-level code) or
+  `file.py::Class::@shell` (class header and body outside methods), or a def nested inside one
+  (`file.py::outer/inner`), relative to your active directory. `old` is matched against the node's
+  text as code_open shows it and must occur exactly once in that node (not the file); pass
+  `all: true` to replace every occurrence. `expect_gen` (the gen code_open shows) is optional: if
+  the node changed since, the call is refused as STALE with the current text and gen. Other
+  agents can edit other functions of the same file at the same time. Returns
+  {ok: true, id, gen, diff, file_version, flushed} once the change is on disk; an ok result means
+  the edit is done, do not repeat it. Refusals: {ok: false, error, hint, id}.
+used_for:
+  - changing a few lines of one function, method or class
+  - fixing a bug inside a nested function
+not_used_for:
+  - rewriting a whole function (use code_replace)
+  - the same change across many files (use code_refactor)
+examples:
+  - input: {id: "src/util.py::add", old: "return a + b", new: "return a + b + 0"}
+    output: '{ok: true, id: "src/util.py::add", gen: "3f9a01c2", diff: "+1 -1", file_version: 4, flushed: true}'
+    context: "A one-line fix"
+  - input: {id: "src/util.py::add", old: "a + b", new: "b + a", expect_gen: "0badc0de"}
+    output: '{ok: false, error: "STALE", hint: "...", id: "src/util.py::add", current_text: "...", gen: "3f9a01c2"}'
+    context: "Someone changed the function since it was read"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 12000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_edit:code_edit"

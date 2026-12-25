@@ -1,0 +1,98 @@
+21:07:29 MINI4: 4 scenarios x (real, shuffled), first 24 verbs, noun space C:\Users\parth\Desktop\S26\TARA_v2\ke_lab\embedding-v6\out_smoke\noun.npy
+21:08:10 [weak shuffled] [1/24] all:p18 | rounds 10 relax 3 D 34 noun 0.3749 | 37s
+21:08:10 [weak+Q4] [4/24] all:p19, analyze:p26, if:f0, add:p24 | rounds 10 relax 3 D 34 noun 0.3745 | 37s
+21:08:10 [weak+Q4 shuffled] [4/24] all:p18, analyze:p30, if:f0, add:p28 | rounds 10 relax 3 D 34 noun 0.3741 | 37s
+21:08:12 [weak] [1/24] all:p18 | rounds 11 relax 3 D 34 noun 0.3770 | 39s
+21:08:54 [weak shuffled] [2/24] analyze:p35 | rounds 11 relax 2 D 38 noun 0.3727 | 44s
+21:08:54 [weak+Q4] [8/24] real:p56, some:p33, independent:p30, complex:f0 | rounds 11 relax 2 D 38 noun 0.3721 | 44s
+21:08:55 [weak+Q4 shuffled] [8/24] real:p27, some:p41, independent:p29, complex:f0 | rounds 11 relax 2 D 38 noun 0.3723 | 44s
+21:08:55 [weak] [2/24] analyze:p25 | rounds 11 relax 2 D 38 noun 0.3738 | 43s
+21:09:27 [weak+Q4] [12/24] for:p40, examine:p43, alternative:f0, between:p30 | rounds 8 relax 1 D 40 noun 0.3691 | 32s
+21:09:27 [weak+Q4 shuffled] [12/24] for:p45, examine:p44, alternative:f0, between:p35 | rounds 8 relax 1 D 40 noun 0.3696 | 32s
+21:09:39 [weak shuffled] [4/24] add:p28 | rounds 11 relax 2 D 42 noun 0.3706 | 45s
+21:09:40 [weak] [4/24] add:p26 | rounds 11 relax 2 D 42 noun 0.3703 | 45s
+21:09:59 [weak+Q4 shuffled] [16/24] prove:p32, simple:f0, each:p18, power:c17 | rounds 8 relax 1 D 42 noun 0.3717 | 32s
+21:10:15 [weak+Q4] [16/24] prove:p27, simple:f0, each:p28, power:p31 | rounds 13 relax 1 D 42 noun 0.3695 | 49s
+21:10:21 [weak shuffled] [5/24] real:p28 | rounds 11 relax 2 D 46 noun 0.3697 | 42s
+21:10:39 [weak+Q4 shuffled] [20/24] mean:p40, determine:p50, energy:p44, reduce:p55 | rounds 10 relax 1 D 44 noun 0.3691 | 40s
+21:10:54 [weak+Q4] [20/24] mean:p31, determine:p38, energy:p29, reduce:p40 | rounds 8 relax 1 D 44 noun 0.3691 | 39s
+21:10:56 [weak] [5/24] real:p48 | rounds 18 relax 2 D 46 noun 0.3720 | 76s
+21:11:04 [weak shuffled] [6/24] some:p39 | rounds 8 relax 1 D 48 noun 0.3675 | 43s
+21:11:33 [weak+Q4 shuffled] [24/24] term:p26, significant:p27, assess:p57, response:p54 | rounds 8 relax 1 D 46 noun 0.3661 | 54s
+21:11:51 [weak] [6/24] some:p36 | rounds 8 relax 1 D 48 noun 0.3720 | 55s
+21:12:02 [weak shuffled] [7/24] independent:p32 | rounds 8 relax 1 D 50 noun 0.3718 | 58s
+21:12:13 [Q4] [4/24] all:c6, analyze:c9, if:f0, add:c13 | rounds 5 relax 2 D 32 noun 0.3743 | 27s
+21:12:14 [weak+Q4] [24/24] term:c8, significant:p27, assess:p61, response:p47 | rounds 12 relax 1 D 46 noun 0.3735 | 80s
+21:12:52 [weak] [7/24] independent:p34 | rounds 9 relax 1 D 50 noun 0.3697 | 61s
+21:12:54 [Q4 shuffled] [4/24] all:c9, analyze:c13, if:f0, add:c14 | rounds 6 relax 2 D 32 noun 0.3761 | 31s
+21:13:00 [weak shuffled] [9/24] for:p41 | rounds 8 relax 1 D 52 noun 0.3715 | 58s
+21:13:17 [Q4] [8/24] real:p20, some:c15, independent:c16, complex:f0 | rounds 12 relax 2 D 36 noun 0.3705 | 65s
+21:13:41 [Q4 shuffled] [8/24] real:c8, some:c16, independent:c13, complex:f0 | rounds 8 relax 1 D 34 noun 0.3701 | 46s
+21:13:46 [Q4] [12/24] for:c15, examine:c16, alternative:f0, between:c9 | rounds 5 relax 0 D 36 noun 0.3665 | 29s
+21:13:51 [weak] [9/24] for:p36 | rounds 8 relax 1 D 52 noun 0.3698 | 59s
+21:14:00 [weak shuffled] [10/24] examine:p44 | rounds 8 relax 1 D 54 noun 0.3681 | 59s
+21:14:13 [Q4] [16/24] prove:c10, simple:f0, each:c17, power:c15 | rounds 4 relax 0 D 36 noun 0.3712 | 27s
+21:14:40 [Q4 shuffled] [12/24] for:c13, examine:p20, alternative:f0, between:c10 | rounds 10 relax 1 D 36 noun 0.3685 | 59s
+21:14:47 [Q4] [20/24] mean:c12, determine:c13, energy:c15, reduce:c17 | rounds 6 relax 0 D 36 noun 0.3700 | 34s
+21:15:00 [weak shuffled] [12/24] between:p36 | rounds 8 relax 1 D 56 noun 0.3714 | 61s
+21:15:02 [Q4 shuffled] [16/24] prove:c13, simple:f0, each:c7, power:c12 | rounds 4 relax 0 D 36 noun 0.3672 | 22s
+21:15:17 [weak] [10/24] examine:p41 | rounds 13 relax 1 D 54 noun 0.3704 | 86s
+21:15:32 [Q4] [24/24] term:c18, significant:c8, assess:p44, response:c19 | rounds 10 relax 1 D 38 noun 0.3672 | 44s
+21:15:39 [Q4 shuffled] [20/24] mean:c16, determine:p28, energy:c13, reduce:p21 | rounds 10 relax 1 D 38 noun 0.3696 | 37s
+21:15:41 [weak shuffled] [13/24] prove:p28 | rounds 8 relax 1 D 58 noun 0.3701 | 40s
+21:15:52 [weak shuffled] [15/24] each:c17 | rounds 2 relax 0 D 58 noun 0.3720 | 11s
+21:15:53 [split70] [1/24] all:c5 | rounds 5 relax 2 D 32 noun 0.3750 | 15s
+21:15:58 [weak] [12/24] between:p30 | rounds 9 relax 1 D 56 noun 0.3750 | 41s
+21:16:06 [split70] [2/24] analyze:c7 | rounds 4 relax 0 D 32 noun 0.3710 | 13s
+21:16:11 [split70] [4/24] add:c13 | rounds 1 relax 0 D 32 noun 0.3706 | 5s
+21:16:14 [Q4 shuffled] [24/24] term:c16, significant:c15, assess:c18, response:p20 | rounds 10 relax 1 D 40 noun 0.3684 | 35s
+21:16:21 [split70] [6/24] some:c13 | rounds 3 relax 0 D 32 noun 0.3685 | 10s
+21:16:26 [split70] [7/24] independent:c14 | rounds 1 relax 0 D 32 noun 0.3680 | 5s
+21:16:29 [weak shuffled] [16/24] power:p23 | rounds 8 relax 1 D 60 noun 0.3713 | 38s
+21:16:38 [weak] [13/24] prove:p28 | rounds 9 relax 1 D 58 noun 0.3687 | 40s
+21:16:38 [split70 shuffled] [1/24] all:c8 | rounds 5 relax 2 D 32 noun 0.3750 | 17s
+21:16:40 [split70] [9/24] for:c13 | rounds 4 relax 0 D 32 noun 0.3699 | 14s
+21:16:52 [split70 shuffled] [2/24] analyze:c11 | rounds 4 relax 0 D 32 noun 0.3710 | 14s
+21:16:55 [split70] [10/24] examine:c15 | rounds 4 relax 0 D 32 noun 0.3694 | 14s
+21:17:06 [split70 shuffled] [4/24] add:c9 | rounds 4 relax 0 D 32 noun 0.3688 | 14s
+21:17:08 [weak shuffled] [17/24] mean:p40 | rounds 8 relax 1 D 60 noun 0.3702 | 38s
+21:17:09 [split70] [12/24] between:c9 | rounds 4 relax 0 D 32 noun 0.3684 | 15s
+21:17:14 [split70] [13/24] prove:c15 | rounds 1 relax 0 D 32 noun 0.3708 | 5s
+21:17:17 [split70 shuffled] [5/24] real:c7 | rounds 3 relax 0 D 32 noun 0.3677 | 11s
+21:17:25 [split70] [15/24] each:c18 | rounds 3 relax 0 D 32 noun 0.3697 | 11s
+21:17:33 [split70] [16/24] power:c13 | rounds 2 relax 0 D 32 noun 0.3700 | 8s
+21:17:38 [weak] [15/24] each:p27 | rounds 13 relax 1 D 60 noun 0.3703 | 60s
+21:17:41 [split70 shuffled] [6/24] some:c14 | rounds 7 relax 0 D 32 noun 0.3704 | 24s
+21:17:42 [split70] [18/24] determine:c11 | rounds 2 relax 0 D 32 noun 0.3689 | 8s
+21:17:51 [split70] [19/24] energy:c13 | rounds 2 relax 0 D 32 noun 0.3703 | 9s
+21:17:53 [weak shuffled] [18/24] determine:p47 | rounds 9 relax 1 D 60 noun 0.3697 | 45s
+21:17:56 [split70 shuffled] [9/24] for:c11 | rounds 4 relax 0 D 32 noun 0.3714 | 16s
+21:18:05 [split70 shuffled] [10/24] examine:c16 | rounds 2 relax 0 D 32 noun 0.3714 | 8s
+21:18:12 [split70] [20/24] reduce:c17 | rounds 6 relax 0 D 32 noun 0.3743 | 22s
+21:18:19 [split70 shuffled] [12/24] between:c7 | rounds 4 relax 0 D 32 noun 0.3692 | 15s
+21:18:19 [weak] [16/24] power:p19 | rounds 8 relax 1 D 60 noun 0.3698 | 41s
+21:18:33 [weak shuffled] [19/24] energy:p38 | rounds 8 relax 1 D 60 noun 0.3671 | 40s
+21:18:35 [split70 shuffled] [13/24] prove:c6 | rounds 4 relax 0 D 32 noun 0.3728 | 15s
+21:18:45 [split70 shuffled] [15/24] each:c10 | rounds 2 relax 0 D 32 noun 0.3713 | 10s
+21:19:01 [split70] [23/24] assess:p28 | rounds 13 relax 1 D 34 noun 0.3678 | 48s
+21:19:02 [split70 shuffled] [17/24] mean:c12 | rounds 4 relax 0 D 32 noun 0.3717 | 18s
+21:19:05 [weak] [17/24] mean:p32 | rounds 8 relax 1 D 60 noun 0.3714 | 46s
+21:19:11 [split70 shuffled] [18/24] determine:c17 | rounds 2 relax 0 D 32 noun 0.3710 | 9s
+21:19:16 [split70] [24/24] response:c18 | rounds 4 relax 0 D 34 noun 0.3726 | 16s
+21:19:19 [split70 shuffled] [19/24] energy:c16 | rounds 2 relax 0 D 32 noun 0.3720 | 8s
+21:19:19 [weak shuffled] [20/24] reduce:p46 | rounds 8 relax 1 D 60 noun 0.3717 | 46s
+21:19:31 [split70 shuffled] [20/24] reduce:c14 | rounds 4 relax 0 D 32 noun 0.3665 | 12s
+21:19:51 [weak shuffled] [21/24] term:p27 | rounds 8 relax 1 D 60 noun 0.3683 | 32s
+21:19:52 [split70 shuffled] [23/24] assess:p19 | rounds 8 relax 1 D 34 noun 0.3704 | 21s
+21:19:55 [weak] [18/24] determine:p32 | rounds 12 relax 1 D 60 noun 0.3704 | 50s
+21:20:03 [split70 shuffled] [24/24] response:c11 | rounds 4 relax 0 D 34 noun 0.3677 | 11s
+21:20:18 [weak shuffled] [22/24] significant:p25 | rounds 8 relax 1 D 60 noun 0.3684 | 27s
+21:20:22 [weak] [19/24] energy:p25 | rounds 8 relax 1 D 60 noun 0.3734 | 27s
+21:20:44 [weak shuffled] [23/24] assess:p57 | rounds 8 relax 1 D 60 noun 0.3673 | 26s
+21:20:48 [weak] [20/24] reduce:p39 | rounds 8 relax 1 D 60 noun 0.3698 | 26s
+21:20:55 [weak] [21/24] term:c10 | rounds 2 relax 0 D 60 noun 0.3725 | 8s
+21:21:10 [weak shuffled] [24/24] response:p52 | rounds 8 relax 1 D 60 noun 0.3651 | 26s
+21:21:22 [weak] [22/24] significant:p24 | rounds 9 relax 1 D 60 noun 0.3728 | 27s
+21:21:51 [weak] [23/24] assess:p57 | rounds 11 relax 1 D 60 noun 0.3682 | 29s
+21:22:12 [weak] [24/24] response:p47 | rounds 8 relax 1 D 60 noun 0.3684 | 21s
+21:22:14 MINI4 done

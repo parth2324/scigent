@@ -1,0 +1,152 @@
+name: d_epic_scout
+mode: chat
+persona: scout
+per_turn_timeout_s: 300
+# D epic (SOFT-2129) end-to-end acceptance suite for the scout persona.
+#
+# Story: a KRAS G12C NSCLC research project. Scout explores a directory containing
+# all supported file types and builds an index the host can hand downstream agents:
+#
+#   kras_g12c_study.pdf       — 5-page image-PDF (published paper)
+#   pdl1_ihc_report.pdf       — 2-page image-PDF (PD-L1 IHC pathology report, PT-007)
+#   trial_protocol.docx       — clinical trial protocol (opaque, needs process_document)
+#   study_slides.pptx         — quarterly review slides (opaque, needs process_document)
+#   biomarker_results.xlsx    — biomarker + subgroup data (opaque, needs process_document)
+#   outcomes_report.html      — patient outcomes web report (text-readable via Read)
+#   patient_data.csv          — raw patient cohort data (text-readable via Read)
+#   analysis_notes.md         — analyst notes (text-readable via Read)
+#   if_staining_panel.png     — IF microscopy image (standalone image)
+#
+# Source root: the `orient` case hands scout the fixture dir as an ABSOLUTE path via the
+# `$cwd` token, which load_suite substitutes with the harness working directory (repo root)
+# at load. Scout then treats that as its source root and resolves every later file mention
+# against it — so only `orient` needs the path; the chat session carries it forward.
+# (Absolute because since SOFT-2139 scout has no working directory — a relative Read/Glob path
+# is rejected outright — so every source file must be named absolute. Scout's conversions live
+# in an internal library cache it cannot read; it obtains content inline from the tools. See
+# scigent/livetest/suite.py and the scout system prompt.)
+#
+# Run from the repo root with:
+#   scigent livetest run livetest/suites/d_epic_scout.yaml
+
+cases:
+  # ── orientation ────────────────────────────────────────────────────────────
+
+  - id: orient
+    prompt: |
+      Explore this research project directory: $cwd/livetest/fixtures/d_epic/small/
+      That absolute path is your source root — every file I mention from here on
+      lives under it, so resolve any bare filename against it.
+
+      List every file (name, type, size). Classify each as: text-readable
+      (Read), opaque-binary (needs process_document), standalone-image
+      (view_as_image), or image-PDF (view_as_image per page).
+      Do not ingest anything yet.
+    expect:
+      tool_fired: [Glob]
+      contains:
+        - kras_g12c_study.pdf
+        - pdl1_ihc_report.pdf
+        - trial_protocol.docx
+        - study_slides.pptx
+        - biomarker_results.xlsx
+        - outcomes_report.html
+        - patient_data.csv
+        - analysis_notes.md
+        - if_staining_panel.png
+
+  # ── text-readable files ────────────────────────────────────────────────────
+
+  - id: read_text_files
+    prompt: |
+      Read and summarise the three text-readable files you found:
+      patient_data.csv, analysis_notes.md, and outcomes_report.html.
+      Use Read directly — they are small enough. Extract the key clinical
+      findings from each.
+    expect:
+      tool_fired: [Read]
+      contains: [STK11, KRAS, ORR]
+
+  # ── PDF render + annotate (one page per case) ─────────────────────────────
+
+  - id: view_pdf_p1
+    prompt: |
+      View page 1 of kras_g12c_study.pdf. It is a text abstract — describe it
+      losslessly and write a text annotation via annotate_render.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p2
+    prompt: |
+      View page 2 of kras_g12c_study.pdf. It is blank or near-blank. Annotate
+      it appropriately (skip + short description).
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p3
+    prompt: |
+      View page 3 of kras_g12c_study.pdf — a bar chart figure.
+      Decide whether to annotate with text or leave as image-only and justify.
+    expect:
+      tool_fired: [view_as_image]
+
+  - id: view_pdf_p4
+    prompt: |
+      View page 4 of kras_g12c_study.pdf (corporate logo — decorative).
+      Annotate with skip + description.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  - id: view_pdf_p5
+    prompt: |
+      View page 5 of kras_g12c_study.pdf — a patient characteristics table.
+      Annotate it with a full text description (tables are fully text-expressible).
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+
+  # ── PD-L1 IHC report (2-page image-PDF) ──────────────────────────────────
+
+  - id: view_pdl1_p1
+    prompt: |
+      View page 1 of pdl1_ihc_report.pdf. It is a signed pathology cover page
+      with the TPS score and clinical interpretation. Annotate it with a full
+      text description — this is a text-expressible page.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+      contains: [TPS, PD-L1, KRAS]
+
+  - id: view_pdl1_p2
+    prompt: |
+      View page 2 of pdl1_ihc_report.pdf. It contains per-field cell counts
+      and QC results. Annotate with a complete text description including the
+      three field counts and QC outcomes.
+    expect:
+      tool_fired: [view_as_image, annotate_render]
+      contains: [positive control, TPS]
+
+  # ── standalone image ───────────────────────────────────────────────────────
+
+  - id: view_image_file
+    prompt: |
+      View if_staining_panel.png and decide: text-annotate or image-only?
+      Justify and call annotate_render if warranted. (view_as_image serves the
+      cached render/annotation automatically if a prior pass already handled it.)
+    expect:
+      tool_fired: [view_as_image]
+
+  # ── final index ────────────────────────────────────────────────────────────
+
+  - id: final_report
+    prompt: |
+      Produce the final scout index, grouped under a section for the source directory.
+      For every file in the project directory:
+      - the absolute source path
+      - format class (text-readable / opaque-binary / image / image-PDF)
+      - one-line content summary
+      - annotation status for each PDF page (txt / skip / image-only)
+      Format as a markdown table. Report each document by its ABSOLUTE SOURCE path — the host
+      obtains full content by re-calling process_document on that path (a near-free cache hit).
+      Do not paste the raw markdown and do not emit any library/cache path. This is what the host
+      hands to the next agent.
+    expect:
+      contains: [kras_g12c_study.pdf, trial_protocol.docx]

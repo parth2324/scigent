@@ -1,0 +1,37 @@
+name: code_write_file
+qualified_name: scigent.code_dev.file_tools.code_write_file
+category: meta
+tags: [code_dev, files, write]
+semantic_description: >
+  Write the whole text of a file through the shared edit buffer (creates the file if missing).
+
+  `path` is relative to your active directory or absolute. Only the regions (functions, classes,
+  module-level code) whose text really changes are touched, so other agents editing other regions
+  of the same file are not disturbed. If a region you change was changed by someone else since you
+  last read it with code_read, the write is refused as STALE (re-read, or pass `force: true` to
+  overwrite). Returns {ok: true, path, changed, file_version, flushed} once the change is on disk;
+  an ok result means the write is done, do not repeat it. A `notice` field appears only if the disk
+  write failed or is still pending. Refusals: {ok: false, error, hint, path}.
+used_for:
+  - rewriting a small file or most of a file
+  - creating a file that may or may not exist yet
+not_used_for:
+  - creating a file that must not exist yet (use code_create)
+  - running formatters or code generators (use bash)
+examples:
+  - input: {path: "src/util.py", text: "def add(a, b):\n    return a + b\n"}
+    output: '{ok: true, path: "src/util.py", changed: ["src/util.py::add"], file_version: 3, flushed: true}'
+    context: "Rewriting a small module"
+  - input: {path: "src/util.py", text: "...", force: true}
+    output: '{ok: true, path: "src/util.py", changed: ["src/util.py::@global"], file_version: 5, flushed: true}'
+    context: "Overwriting after a STALE refusal, having re-read the file"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 8000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.file_tools:code_write_file"

@@ -1,0 +1,43 @@
+name: code_open
+qualified_name: scigent.code_dev.graph.tools_read.code_open
+category: meta
+tags: [code_dev, graph, read]
+semantic_description: >
+  Open a directory, file, class, function or method by its id and get its exact current text.
+
+  An id is a path relative to your active directory (`..` allowed), `//path` from the graph
+  root, or an absolute path, optionally followed by symbols: `pkg/mod.py`, `pkg/`,
+  `pkg/mod.py::Class::method`, `pkg/mod.py::@global` (module-level code),
+  `pkg/mod.py::Class::@shell` (class header and attributes), `pkg/mod.py::Class::prop#2`
+  (second definition of the same name), `pkg/mod.py::func/inner` (a def nested inside one).
+  `pkg/mod.py:123` opens the innermost node holding line 123 (tracebacks, search hits).
+  `view`: `auto` (default; a symbol's body, a file's outline, a directory's tree), `body` (a
+  file's whole text), `outline`, `signature`. Bodies are numbered with file lines and show the
+  buffered state, including accepted edits not yet on disk; text longer than `max_lines` ends
+  with a line saying how much is left and the child ids to open. `page` pages a directory tree.
+  The header line names the id, kind, lines, `gen` and scope. Returns text, or
+  {ok: false, error, hint, id}.
+used_for:
+  - reading one function or method by id instead of a whole file
+  - getting a file's outline (every class, function and method with its lines and signature)
+  - jumping from a traceback line to the enclosing function
+not_used_for:
+  - searching text (use code_search)
+  - listing related nodes (use code_rel)
+examples:
+  - input: {id: "pkg/models.py::Derived::value#2"}
+    output: "pkg/models.py::Derived::value#2   method   L30-L32   gen=c509805f   scope: graph root .\ndef value(self, new: int) -> None\n  30 |     @value.setter\n..."
+    context: "Reading the property setter"
+  - input: {id: "pkg/models.py"}
+    output: "pkg/models.py   file   L1-L54   gen=c1b67060   scope: graph root .\n  ::Base   L6-L11   class Base\n..."
+    context: "Outline of a module"
+latency_ms: 10
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_read:code_open"

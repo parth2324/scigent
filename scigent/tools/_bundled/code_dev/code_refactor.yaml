@@ -1,0 +1,41 @@
+name: code_refactor
+qualified_name: scigent.code_dev.graph.tools_edit.code_refactor
+category: meta
+tags: [code_dev, graph, write, refactor]
+semantic_description: >
+  Regex find-and-replace across files through the shared edit buffer: preview first, then apply
+  exactly what was previewed.
+
+  `pattern` is a Python regular expression, `replacement` may use `\1` or `\g<name>`. `scope` is
+  a path, a glob (`src/**/*.py`) or a node id, or a list of them (default: your active
+  directory). `flags` are any of ignorecase, multiline, dotall, word (whole words only). Matching
+  runs on each function, class body and module-level region separately (as code_open shows them),
+  so a match never spans two of them. By default (`dry_run: true`) nothing is written: you get the
+  match count per file and node, a short diff and a `plan_id`. To apply, call again with the same
+  arguments, `dry_run: false` and that `plan_id`; if any matched code changed since the preview the
+  call is refused as STALE (preview again). Applying is all-or-nothing across files. Files outside
+  your directory or that are not text are listed as skipped and never written. `max_matches`
+  (default 500) caps the matches. To only search, use code_search.
+used_for:
+  - renaming a function, variable or import across files
+  - mechanical changes repeated in many places
+not_used_for:
+  - searching without replacing (use code_search)
+  - a change to one function (use code_edit)
+examples:
+  - input: {pattern: "\\bold_name\\(", replacement: "new_name(", scope: "src"}
+    output: '{ok: true, dry_run: true, plan_id: "9c1e0f2ab34d5e67", matches: 6, files: [{path: "src/a.py", matches: 2, regions: {"src/a.py::run": 2}}], diff: "..."}'
+    context: "Previewing a rename"
+  - input: {pattern: "\\bold_name\\(", replacement: "new_name(", scope: "src", dry_run: false, plan_id: "9c1e0f2ab34d5e67"}
+    output: '{ok: true, dry_run: false, applied: 6, files: ["src/a.py", "src/b.py"], changed: ["src/a.py::run", "..."], flushed: true}'
+    context: "Applying the previewed rename"
+latency_ms: 200
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_edit:code_refactor"

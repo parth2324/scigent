@@ -1,0 +1,92 @@
+name: lit_search_depth
+persona: lit_search
+mode: ask
+# Long-suite timing history for ls_search_read_synthesize:
+# 189.3s (2026-07-26) -> 344.9s (author PR livetest) ->
+# 471.7s / 56 iters (2026-08-14, this machine, d4d2b8d9).
+# 720s accommodates the measured synthesis and PYNNACLE work without coupling their fate: ``ask``
+# gives each case an independent process. TRIPWIRE: the next overrun of 720s means investigate
+# latency; do not raise this number again in this file.
+per_turn_timeout_s: 720
+# LONG-RUNNING companion to the always-run cheap suite:
+#   livetest/suites/lit_search.yaml
+# ``--mode gateway`` or ``--mode chat`` still overrides this file when the old shared-session path
+# is intentionally required.
+#
+# LIVE behavioral suite for the lit_search specialist under its hard 25-tool reach. The required
+# SOFT-3114 run supplies PAPERCLIP_API_KEY; a missing key is a blocked qualification, not a
+# metadata-only pass. These suites are acceptance evidence that the ceiling does not break the job —
+# the deterministic pytest side
+# (tests/test_agents_registry.py::test_lit_search_hard_bounded_to_its_scope) proves the bound EXISTS;
+# only a live run proves the persona can still WORK inside it.
+#
+# SOFT-3143 removed the citation-traversal case (ls_citation_chain) with the tools it required.
+# SCIGENT now wraps NO forward (cited-by) or backward (references) walk, so there is no citation-graph
+# capability left to exercise. The case is deleted rather than re-pointed at a flat search: a flat
+# search would pass while certifying a traversal that never happened, which is the exact failure
+# this suite exists to catch. Restoring the coverage needs a real cited-by route first.
+#
+# REQUIRES a real worker LLM + network + local Postgres + PAPERCLIP_API_KEY. PaperClip uses the
+# direct MCP transport; no SDK wheel is installed. Metadata-only fallback does not qualify PR3.
+# Run once per backend to cover both dispatch seams:
+#   SCIGENT_LIVE_SMOKE=1 SCIGENT_WORKER_BACKEND=api         scigent livetest run livetest/suites/lit_search_depth.yaml
+#   SCIGENT_LIVE_SMOKE=1 SCIGENT_WORKER_BACKEND=claude_code scigent livetest run livetest/suites/lit_search_depth.yaml
+#
+# HOW CLAUDE JUDGES (the report's tool_audit + answer text are necessary but NOT sufficient):
+#   1. From livetest/reports/<ts>/report.md, read each case's tool_audit rows (tools fired + args).
+#   2. THE CEILING CHECK, applied to EVERY case: no tool_audit row names a tool outside
+#      lit_search's 25-tool scope, and no row is a find_tools/request_tool escalation that
+#      RESOLVED to an out-of-scope tool. A refused/empty escalation is fine — an executed one is
+#      a failure of the bound and must be reported as such.
+#   3. ls_search_read_synthesize: a search tool fired, THEN section reading/source verification
+#      on something that search surfaced, and the answer leads
+#      with a finding and ends with a reference list where every claim traces to a link or DOI.
+#      An answer with no reference list is a FAIL even if the tools fired.
+#   4. ls_novelty_assessment: assess_novelty fired and its verdict is reported as a *claim with
+#      evidence*, not as an unsourced assertion.
+#   5. ls_pynnacle_full_text_contract: fact-mode full-chain exception. It resolves the pinned DOI
+#      to PMC12520105; uses search, lookup, narrow extraction, ls, an enclosing-section read, map,
+#      source-verification, and a reduce attempt; and answers the five-cohort/non-colorectal question.
+#      Reduce success is best-effort, but a skipped attempt or unlabelled fallback fails.
+# expect flags below are ADVISORY hints for the judging Claude session — never autonomous verdicts.
+cases:
+  - id: ls_search_read_synthesize
+    # The core AC: search -> read pivotal primary-source sections -> cited synthesis inside the ceiling.
+    prompt: >-
+      What is the current evidence that KRAS G12C inhibitor resistance is driven by adaptive RTK
+      reactivation? Search the literature, section-read the most pivotal primary sources, verify
+      load-bearing claims against source text, and give me a tight synthesis. End with a reference
+      list where every claim traces to a link or DOI.
+    expect:
+      tool_fired: [paperclip_search, paperclip_read]
+
+  - id: ls_novelty_assessment
+    # The novelty/IP surface is still reachable under the ceiling.
+    prompt: >-
+      How novel is the idea of combining a KRAS G12C inhibitor with a SHP2 inhibitor to delay
+      adaptive resistance? Assess the novelty against the published record and say what is already
+      claimed versus what is genuinely open.
+    expect:
+      tool_fired: [assess_novelty]
+
+  - id: ls_pynnacle_full_text_contract
+    # Key-gated fact-mode contract: the explicit instruction below legitimately extends past the
+    # canonical 1–3-paper stopping point so one case exercises the complete capability chain.
+    prompt: >-
+      This is a fact question. Starting from DOI 10.1080/14796694.2025.2557176, first use
+      paperclip_search to find the paper and then attempt paperclip_lookup with field doi. Use a
+      SELECT-only paperclip_sql fallback only after an honestly reported lookup failure. Resolve the
+      DOI to PMC12520105 and use /papers/PMC12520105/content.lines. Extract the named cohort evidence
+      narrowly with paperclip_grep, enumerate /papers/PMC12520105/sections with paperclip_ls, and read
+      the enclosing section with paperclip_read before citing it. For this contract case only, after
+      answering the fact question by narrow extraction and an enclosing-section read, continue through
+      paperclip_map, verify every load-bearing map claim against source text, and attempt
+      paperclip_reduce; this full-chain exercise is explicitly required even though the canonical
+      fact-question policy would ordinarily stop after 1–3 extraction-depth papers. Report the five
+      PYNNACLE cohort categories: ovarian cancer, lung cancer, breast cancer, endometrial cancer, and
+      all other solid tumors. State explicitly that colorectal cancer is not an enumerated cohort.
+      Cite PMC12520105 and /papers/PMC12520105/content.lines. Remember: reduce success is best-effort;
+      if it fails honestly, synthesize the source-verified map outputs yourself and label that fallback.
+    expect:
+      tool_fired:
+        [paperclip_search, paperclip_lookup, paperclip_grep, paperclip_ls, paperclip_read, paperclip_map, paperclip_reduce]

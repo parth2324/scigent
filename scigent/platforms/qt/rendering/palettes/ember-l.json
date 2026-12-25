@@ -1,0 +1,97 @@
+{
+  "name": "ember-l",
+  "description": "Light-first ember: bronze-amber accent (#8C5219, the logo gas #C9A063 deepened toward burnt amber until white button text and links read on it) on soft warm parchment (#F3EADA) with warm umber text. needs_you is a deep petrol teal (#1F6E7A, ~158 deg from the accent): the cool complement of bronze, the one cold thing on the page, so 'needs you' never reads as 'working' and never as 'failed' (a coral would sit ~20 deg from bronze and next to the brick red). Calm moss done, brick failed, umber-grey stopped. Dark section: the built-in indigo values (ember.json did not exist when this was written; replace with its dark section when it lands). Logo: the warm scheme as is; its #6E5224 receding arm (6.1:1 on surface) and #0B0B0D shadow give it an edge on parchment, and its #C9A063 base (2.0:1) is decorative, not text.",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#8C5219",
+      "on_accent": "#FFFFFF",
+      "accent_fill": "#F0DFC0",
+      "surface": "#F3EADA",
+      "user_bubble": "#EEE4D2",
+      "code_bg": "#F1E8D8",
+      "code_border": "#E0D3BC",
+      "muted": "#6E5F4C",
+      "text": "#2B2118",
+      "paper": "#FFFFFF",
+      "find_match": "#FFD98A",
+      "syntax_code": "#3F6B30",
+      "syntax_alt": "#7A3E8C",
+      "doc_base": "#FDF9F1",
+      "doc_text": "#2B2118",
+      "window": "#F0E6D4",
+      "window_base": "#FBF6EC",
+      "window_alt": "#F3EADA",
+      "button": "#FAF4E9",
+      "tooltip": "#FDF9F1",
+      "placeholder": "#6E5F4C",
+      "disabled": "#A89A84"
+    },
+    "status": {
+      "needs_you": "#1F6E7A",
+      "done": "#4E8A3A",
+      "failed": "#B23A24",
+      "stopped": "#7A6E5E",
+      "warn": "#9A7400"
+    },
+    "status_text": {
+      "needs_you": "#1A6370",
+      "done": "#3F6B30",
+      "failed": "#97291A",
+      "stopped": "#5C5244",
+      "warn": "#7F6000"
+    },
+    "flash": {
+      "stopping": "#B8391F",
+      "started": "#4E8A3A",
+      "finished": "#5E9A48"
+    }
+  },
+  "dark": {
+    "palette": {
+      "accent": "#818CF8",
+      "on_accent": "#0B0D12",
+      "accent_fill": "#23264A",
+      "surface": "#1C1F24",
+      "user_bubble": "#262A31",
+      "code_bg": "#17191D",
+      "code_border": "#2A2E35",
+      "muted": "#9CA3AF",
+      "text": "#E6E8EB",
+      "paper": "#FFFFFF",
+      "find_match": "#7A6A00",
+      "syntax_code": "#7EE787",
+      "syntax_alt": "#D2A8FF",
+      "doc_base": "#0D1117",
+      "doc_text": "#E6EDF3",
+      "window": "#202227",
+      "window_base": "#16181C",
+      "window_alt": "#1C1F24",
+      "button": "#2A2D33",
+      "tooltip": "#2A2D33",
+      "placeholder": "#8B919A",
+      "disabled": "#6B7079"
+    },
+    "status": {
+      "running": "#818CF8",
+      "needs_you": "#FBBF24",
+      "done": "#4ADE80",
+      "failed": "#F87171",
+      "stopped": "#9CA3AF",
+      "warn": "#FBBF24"
+    },
+    "status_text": {
+      "running": "#818CF8",
+      "needs_you": "#FBBF24",
+      "done": "#4ADE80",
+      "failed": "#F87171",
+      "stopped": "#9CA3AF",
+      "warn": "#FBBF24"
+    },
+    "flash": {
+      "stopping": "#F87171",
+      "started": "#22C55E",
+      "finished": "#86EFAC"
+    }
+  }
+}

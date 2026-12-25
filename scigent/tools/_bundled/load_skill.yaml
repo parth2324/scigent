@@ -1,0 +1,48 @@
+name: load_skill
+qualified_name: scigent.bio_tools.skills_runtime.load_skill
+category: meta
+tags: [skills, meta, recipes]
+# SOFT-2287: the four example skill names that used to close this description were REMOVED,
+# not reworded. This text is copied verbatim into the model-facing ToolSpec, and until this
+# ticket only `scigent_host` held the tool — with `skill_scope: ["*"]`, so every example was
+# loadable by the only persona that could read it. Granting `load_skill` to bounded
+# specialists turned that hardcoded roster into four names NEITHER of them may load: it
+# disclosed out-of-scope skills and recommended calls guaranteed to be refused — the
+# dead-end-instruction antipattern SOFT-2286 removed, and the exact defect this ticket
+# exists to close. The L6 skills index is already per-persona and correct by construction,
+# so it is the only roster the model should be pointed at.
+semantic_description: >
+  Load the full body of a registered skill by name.
+
+  The skill index in the
+  system prompt advertises the skill names + 1-line descriptions available to
+  YOU; call this tool with one of those names to pull the actual procedural
+  recipe when you need it. A name outside your own index is refused.
+used_for:
+  - retrieving a procedural recipe when planning an analysis
+  - fetching detailed parameter guidance for a specific workflow
+  - looking up cross-validation procedures
+not_used_for:
+  - reference-card content (already always-loaded in L3)
+  - executing the skill (this just returns the body — you act on it)
+examples:
+  - input: {name: "literature_search"}
+    output: "Returns the full markdown body of the literature-search playbook"
+    context: "User asked for a structured literature review"
+  - input: {name: "red_team_hypothesis"}
+    output: "Returns the red-team hypothesis procedure body"
+    context: "Need the adversarial-review steps before committing to a hypothesis"
+latency_ms: 50
+compute_class: local
+# SOFT-2286: UNCACHEABLE for AUTHORIZATION, not because the result is time-sensitive.
+# A cache HIT is served without calling spec.func at all ("HIT: skip execution entirely
+# (spec.func is NOT called)", ScigentAgent._invoke_tool), and the cache key is
+# sha256([uid, pid, tool_name, params]) — no role, no persona. So a body warmed by one
+# persona could be replayed by any other in the same partition, stepping straight around the
+# SkillScope check inside the tool. Reverting this re-opens the bypass even though the
+# in-tool filter still looks correct. Cost is negligible: a body is a local file read.
+volatile: true
+always_available: true
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.skills_runtime:load_skill"

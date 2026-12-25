@@ -1,0 +1,43 @@
+name: ledger
+qualified_name: scigent.tools.ledger_tools.ledger
+category: meta
+tags: [ledger, session_state, compaction, planning]
+semantic_description: >
+  Read and write THIS session's ledger: a small downward graph of nodes (goals at the top) that is
+  kept across context compaction. After a compaction the ledger's titles and structure are shown
+  again in a <session-ledger> block; full details stay here and are fetched with op=get.
+
+  Each node has a kind (goal, question, decision, fact, result, artifact, note), a status (active,
+  resolved, superseded), a title (at most 200 characters), an optional detail (at most 8000), and an
+  optional parent node. Nodes are addressed by the 10-hex id shown as [kind <node_id>]. As the ledger
+  grows, older steps are folded into [group <node_id>] nodes that summarize them, shown as
+  "(+n folded)"; `get` on a group lists its folded nodes in order, and `update` on a group renames it.
+
+  Operations: `view` renders the whole ledger (titles and structure) with its revision; `get`
+  renders one node and its subtree with full detail (node_id); `add` creates a node (kind, title,
+  optional detail and parent_id) and returns its node_id; `update` edits a node's title and/or
+  detail (node_id); `resolve` marks a node resolved (node_id); `supersede` replaces a node with a
+  new one (node_id, title, optional kind and detail) under the same parent and marks the old one
+  superseded. A parent cannot be changed after creation. Every result has `ok`; refusals carry a
+  stable `error` code and a `hint`.
+used_for:
+  - reading this session's ledger after a compaction, or a node's full detail by id
+  - adding, editing, resolving, or superseding a ledger node
+not_used_for:
+  - durable project facts or user preferences across sessions (use memory)
+examples:
+  - input: {op: "add", kind: "decision", title: "Use the batch-corrected matrix for all DE tests", parent_id: "0a1b2c3d4e"}
+    output: "{ok: true, node_id: '9f8e7d6c5b', node: {node_id: '9f8e7d6c5b', parent_id: '0a1b2c3d4e', kind: 'decision', status: 'active', title: '...'}}"
+    context: "Add a decision under an existing goal"
+  - input: {op: "get", node_id: "0a1b2c3d4e"}
+    output: "{ok: true, revision: 7, node: '<ledger-ref ...>...</ledger-ref>'}"
+    context: "Fetch one node and its subtree with full detail"
+model_example_count: 0
+latency_ms: 30
+compute_class: local
+volatile: true  # per-session ledger state; the tool-result cache key carries no session
+requires_credentials: []
+always_available: true
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.tools.ledger_tools:ledger"

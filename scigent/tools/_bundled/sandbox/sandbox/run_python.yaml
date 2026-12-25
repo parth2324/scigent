@@ -1,0 +1,48 @@
+name: run_python
+qualified_name: scigent.bio_tools.code.sandbox.run_python
+category: sandbox
+tags: [sandbox, execution, python, persistent, analysis, figures]
+semantic_description: >
+  Run Python in a persistent namespace; `ARTIFACT_DIR` (resolved
+  artifact-directory string) and `OUTPUT_DIR` (its `Path` alias) are
+  pre-seeded for saving outputs.
+
+  Execute Python code in that namespace: variables set in one call are
+  available in subsequent calls. Use for multi-step analyses where data
+  (AnnData, DataFrames) must persist across tool calls. Supports matplotlib figure
+  capture. Both stdout and stderr are returned. Use either variable directly
+  when saving outputs (for example, `plt.savefig(OUTPUT_DIR / "volcano.png",
+  dpi=300)`) rather than reading a root env var or hardcoding a path. In the
+  Claude Code worker's Bash surface, which is granted to the same analyst
+  personas, the resolved leaf is exported as `$ARTIFACT_DIR`.
+  timeout is in seconds, clamped to 1-600. A run that exceeds its timeout
+  leaves the persistent namespace unchanged (its work is discarded) but its
+  thread cannot be forcibly killed, so avoid unbounded loops / long
+  C-extension calls; move heavy work to run_script instead.
+used_for:
+  - Running iterative analyses where intermediate results (DataFrames, AnnData objects)
+    must persist between tool invocations
+  - Executing multi-step workflows with matplotlib figure generation
+  - Inspecting and transforming data loaded by previous tool calls
+not_used_for:
+  - Stateless one-shot computations where a dedicated tool already exists
+  - Long-running or memory-heavy work that must be independently stoppable (use run_script)
+examples:
+  - input:
+      code: "import pandas as pd\ndf = pd.DataFrame({'gene': ['KRAS', 'TP53'], 'lfc': [1.2, -0.8]})\nprint(df)"
+      timeout: 60
+    output: "   gene   lfc\n0  KRAS   1.2\n1   TP53  -0.8"
+    context: "Basic DataFrame construction and display in a persistent namespace"
+  - input:
+      code: "print(df.describe())"
+    output: "count    2.000000\nmean     0.200000\n..."
+    context: "Second call reusing 'df' defined in the previous call"
+latency_ms: 500
+compute_class: local
+volatile: true  # arbitrary code exec over a persistent, mutable namespace — non-deterministic + side-effectful; and its failure return is stdout-first ("<stdout>\nERROR:\n<traceback>") so the leading-marker gate can't catch a transient error. Must bypass the tool-result cache (epic k / SOFT-1721).
+# SOFT-1964/2110: de-floored — a code-execution surface should not be a global always-available
+# tool. It's advertised only to personas that list it in their tool_scope, and stays keyword-discoverable + request_tool-reachable for others.
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.code.sandbox:run_python"

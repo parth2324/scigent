@@ -1,0 +1,151 @@
+name: package-macos
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "branding/icons/**"
+      - "branding/svg/**"
+      - ".github/workflows/package-*.yml"
+      - "pyproject.toml"
+      - "scigent/platforms/qt/**"
+      - "scigent/session_host/**"
+      - "scigent/share/**"
+      - "scigent/state/**"
+      - "alembic/**"
+
+concurrency:
+  group: package-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple Silicon only by default; add `macos-15-intel` for an x86_64 build (OPEN_QUESTIONS.md).
+        runner: [macos-14]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      # Optional: a token that can read private git deps pinned in pyproject [tool.uv.sources].
+      DEPS_TOKEN: ${{ secrets.PACKAGING_DEPS_TOKEN }}
+      HAS_MACOS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Private git dependencies ([tool.uv.sources])
+        if: ${{ env.DEPS_TOKEN != '' }}
+        run: git config --global url."https://x-access-token:${DEPS_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Cache PostgreSQL + pgvector build
+        uses: actions/cache@v4
+        with:
+          path: packaging/build/macos/pgsql-*
+          key: pg-macos-${{ runner.arch }}-${{ hashFiles('packaging/versions.env', 'packaging/postgres/*') }}
+
+      # Optional Developer ID signing + notarization: only when the secrets exist (forks/PRs get
+      # an ad-hoc-signed build). See packaging/OPEN_QUESTIONS.md "Signing".
+      - name: Import signing certificate
+        if: ${{ env.HAS_MACOS_CERT == 'true' }}
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/sign.keychain-db"; KP="$(uuidgen)"
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          echo "MACOS_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+          if [ -n "$APPLE_ID" ]; then
+            xcrun notarytool store-credentials scigent-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "MACOS_NOTARY_PROFILE=scigent-notary" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build .app + .dmg
+        run: bash packaging/macos/build_macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scigent-macos-${{ runner.arch }}
+          path: packaging/build/macos/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+      # docs/PACKAGING_ICONS.md section 4: CFBundleIconFile -> the committed brand .icns.
+      - name: Icons
+        run: |
+          R=packaging/build/macos/Scigent.app/Contents/Resources
+          test -f "$R/scigent.icns"
+          [ "$(shasum -a 256 < "$R/scigent.icns")" = "$(shasum -a 256 < branding/icons/scigent.icns)" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' packaging/build/macos/Scigent.app/Contents/Info.plist)" = "scigent" ]
+
+      # Through Contents/MacOS/Scigent (the compiled stub that embeds the bundled CPython). Headless
+      # boot-and-exit: initdb -> postgres -> alembic -> scigent.session_host.smoke -> postgres stop.
+      - name: Smoke test (headless)
+        # continue-on-error until its first green run: the Postgres -> alembic -> session_host.smoke
+        # success path has never run on a runner yet (packaging/OPEN_QUESTIONS.md). Make it blocking
+        # once a run is green.
+        continue-on-error: true
+        run: packaging/build/macos/Scigent.app/Contents/MacOS/Scigent --smoke-test --data-dir "$RUNNER_TEMP/scigent-smoke"
+
+      - name: Qt smoke (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          RES=packaging/build/macos/Scigent.app/Contents/Resources
+          "$RES/python/bin/python3" -s -E packaging/qt_smoke.py --bundle-root "$RES"
+
+      # Blocking: through the compiled stub (embedded CPython on the AppKit main thread), not the bare
+      # bundled python3, up to a MainWindow with the scripted FakeCore (no DB).
+      - name: UI smoke through the app stub (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build/macos/Scigent.app/Contents/MacOS/Scigent --ui-smoke --fake-core --data-dir "$RUNNER_TEMP/scigent-fake-smoke"
+
+      - name: Launcher tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          RES=packaging/build/macos/Scigent.app/Contents/Resources
+          uv pip install --python "$RES/python/bin/python3" --target "$RUNNER_TEMP/testdeps" "pytest>=8" "pytest-qt>=4.4"
+          PYTHONPATH="$RUNNER_TEMP/testdeps:$PWD/$RES/app" "$RES/python/bin/python3" -s -m pytest packaging/launcher/tests -q -p no:cacheprovider
+
+      # Full desktop stack through the stub; non-blocking until its first green run (OPEN_QUESTIONS.md).
+      - name: UI smoke (qt, full stack)
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build/macos/Scigent.app/Contents/MacOS/Scigent --ui-smoke --data-dir "$RUNNER_TEMP/scigent-ui-smoke"
+
+      # always(): the non-blocking full-stack smoke never fails the job; its logs are what is needed.
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scigent-macos-smoke-logs
+          path: |
+            ${{ runner.temp }}/scigent-smoke/logs
+            ${{ runner.temp }}/scigent-ui-smoke/logs
+            ${{ runner.temp }}/scigent-fake-smoke/logs
+          if-no-files-found: ignore

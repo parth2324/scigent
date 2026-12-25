@@ -1,0 +1,56 @@
+name: process_document
+qualified_name: scigent.bio_tools.documents.process_document
+category: documents
+tags: [documents, extraction, pdf, docx, pptx, xlsx, html, markdown]
+# Converts ONE document per call to markdown. project_id + project_name are kernel-injected
+# (inject_project_context) and scope the durable library/ conversion cache to the project.
+volatile: false  # content-addressed + durable — the same bytes reconvert to the same markdown
+max_result_size_chars: 0  # CRITICAL (spec §6.1): disable the 65k pre-cache cap — it is LOSSY and
+                          # would silently truncate real documents before the k-cache (which is
+                          # lossless and bounds what the model sees via the top stub) ever sees them.
+inject_project_context: true  # kernel injects project_id (int) + project_name (str) from the session profile
+cache_content_key: true  # SOFT-2139: kernel injects content_key=<sha of the file> BEFORE the cache lookup so
+                         # the k-cache key is content-addressed — identical bytes HIT (skip Docling), an in-place
+                         # edit at the same path MISSES → re-extract. The tool reuses content_key as its library key.
+semantic_description: >
+  Convert a binary or structured document to clean, drill-able markdown so you can read and
+  reason over its contents.
+
+  REQUIRED `sections`: ids from discover_document (`["p3-7"]`, `["s2","s5"]`) convert only those
+  parts — for a PDF, only those pages. `["*"]` means the whole document.
+
+  Routes by extension to a dedicated extractor: PDF (vendored Docling
+  layout + tables), DOCX/PPTX/XLSX (native OOXML parsers), and HTML (bs4 + markdownify). The
+  result comes back as a single markdown string under a `# ==== File: … ====` delimiter and is
+  auto-collapsed by the tool-result cache into a browsable stub tree — expand only the sections
+  you need with expand_tool_result. Converts ONE file per call: to process several files, issue
+  parallel calls (one per path) so a slow or corrupt file never blocks its siblings.
+  Scanned/image PDFs and embedded figures come back as ⟨needs-vision: <ref>⟩ markers — open those
+  with view_as_image. Conversions persist losslessly to a durable per-project library/ folder and
+  are reused across turns/sessions; an oversized whole-document read is served but not stored, so
+  it reconverts next time. Naming sections keeps the result durable.
+used_for:
+  - reading the contents of a PDF, DOCX, PPTX, XLSX, or HTML document
+  - converting opaque binary documents (slide decks, spreadsheets, reports) to markdown for analysis
+  - indexing/exploring the documents in a directory (spawned as the scout specialist)
+not_used_for:
+  - reading plain text, markdown, JSON, CSV, or source code (use Read with a line cap first)
+  - viewing scanned PDF pages, figures, or standalone images (use view_as_image)
+  - fetching remote documents over http(s) (paths must be on the local filesystem)
+examples:
+  - input: {path: "/data/reports/q3.pdf", sections: ["p3-7"]}
+    output: "# ==== File: /data/reports/q3.pdf (pdf, ~3100 tokens) ====\n\n## Methods\n…"
+    context: "discover_document reported p3-7 as Methods; only those pages are converted."
+  - input: {path: "/data/decks/pitch.pptx", sections: ["*"]}
+    output: "# ==== File: /data/decks/pitch.pptx (pptx, ~2200 tokens) ====\n\n## Slide 1\n…⟨needs-vision: slide3-img1.png — slide 3⟩"
+    context: "A small deck read whole; embedded diagrams surface as needs-vision markers for view_as_image."
+  - input: {path: "/data/huge.xlsx", sections: ["s2"]}
+    output: "# ==== File: /data/huge.xlsx (xlsx, ~14 tokens) ====\n\n## Notes\n…"
+    context: "discover_document listed s1 Measurements (~2.5M tokens) and s2 Notes; only s2 is wanted."
+latency_ms: 3000
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.documents:process_document"

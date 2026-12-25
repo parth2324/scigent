@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Scigent</string>
+  <key>CFBundleDisplayName</key><string>Scigent</string>
+  <key>CFBundleIdentifier</key><string>bio.tahoe.scigent</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleExecutable</key><string>Scigent</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>@MIN_MACOS@</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+  <key>CFBundleIconFile</key><string>scigent</string>
+  <!-- A regular app: Dock icon, menu bar with Quit (Qt's Cocoa integration), Cmd+Q -> clean shutdown. -->
+  <key>LSUIElement</key><false/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <!-- Follow the system Dark Mode (the Qt UI's palette follows QStyleHints.colorScheme live). -->
+  <key>NSRequiresAquaSystemAppearance</key><false/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>

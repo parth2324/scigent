@@ -1,0 +1,31 @@
+name: code_delete
+qualified_name: scigent.code_dev.graph.tools_edit.code_delete
+category: meta
+tags: [code_dev, graph, write]
+semantic_description: >
+  Delete one function, method, class or nested def of the code graph, addressed by id, through the
+  shared edit buffer.
+
+  `id` is relative to your active directory. Module-level code (`@global`) and class bodies
+  (`@shell`) cannot be deleted as a whole; change them with code_edit. `expect_gen` is optional and
+  works as in code_edit. Returns {ok: true, id, deleted, diff, file_version, flushed} once the
+  change is on disk; an ok result means the node is gone, do not repeat it. Refusals:
+  {ok: false, error, hint, id}.
+used_for:
+  - removing dead code
+not_used_for:
+  - deleting a file (use bash)
+examples:
+  - input: {id: "src/util.py::old_helper"}
+    output: '{ok: true, id: "src/util.py::old_helper", deleted: true, diff: "+0 -3", file_version: 8, flushed: true}'
+    context: "Removing an unused function"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 8000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_edit:code_delete"

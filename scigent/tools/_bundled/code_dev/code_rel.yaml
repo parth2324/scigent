@@ -1,0 +1,39 @@
+name: code_rel
+qualified_name: scigent.code_dev.graph.tools_read.code_rel
+category: meta
+tags: [code_dev, graph, read]
+semantic_description: >
+  List the nodes related to an id, as a tree grouped by file.
+
+  `id` uses the same spelling as code_open. `rel`: `parent` (the containing class, file or
+  directory), `importers` (files that import this file or external module, with the import
+  lines), `children` (what a directory, file or class contains), `siblings` (the other children
+  of the same parent), `imports` (what this file imports, with lines; `ext:` marks modules outside
+  the repository). A symbol's imports and importers are its file's. `depth` (1-3) expands one
+  more level per step. At most 40 rows per page; a `+N more (page=k)` line gives the next page.
+  Call sites are not tracked: to find callers, use code_search. Returns text, or
+  {ok: false, error, hint, id}.
+used_for:
+  - finding which files import a module before changing it
+  - walking up from a method to its class and file
+  - listing a class's methods or a directory's files
+not_used_for:
+  - finding callers of a function (use code_search)
+  - reading code (use code_open)
+examples:
+  - input: {id: "pkg/helpers.py", rel: "importers"}
+    output: "importers of pkg/helpers.py  (depth 1, scope: graph root ., 2 results)\n├─ pkg/__init__.py  L5\n└─ pkg/core/engine.py  L6"
+    context: "Who depends on a module"
+  - input: {id: "pkg/models.py::Derived", rel: "children"}
+    output: "children of pkg/models.py::Derived  (depth 1, scope: graph root ., 6 results)\n└─ pkg/models.py\n   ├─ ::Derived::@shell\n..."
+    context: "Members of a class"
+latency_ms: 10
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_read:code_rel"

@@ -1,0 +1,434 @@
+### code_open ('.',)
+./   dir   scope: graph root ..
+├─ core/
+├─ __init__.py
+├─ api.py
+├─ broken.py
+│  ├─ ::fine_before
+│  ├─ ::broken
+│  └─ ::fine_after
+├─ consumer.py
+│  └─ ::build
+├─ crlf_mod.py
+│  ├─ ::Window
+│  └─ ::make_window
+├─ helpers.py
+│  ├─ ::traced
+│  ├─ ::slugify
+│  ├─ ::_private
+│  └─ ::Timer
+├─ legacy_latin1.py
+│  └─ ::greet
+├─ models.py
+│  ├─ ::Base
+│  ├─ ::Mixin
+│  ├─ ::Derived
+│  ├─ ::Leaf
+│  └─ ::Registry
+└─ undecodable.py
+### code_open ('..',)
+../   dir   scope: graph root ..
+├─ minipkg/
+├─ scripts/
+└─ README.md
+   └─ ::layout
+### code_open ('core',)
+core/   dir   scope: graph root ..
+├─ __init__.py
+└─ engine.py
+   ├─ ::Engine
+   └─ ::run_engine
+### code_open ('models.py',)
+models.py   file   L1-L54   gen=c1b67060   scope: graph root ..
+  ::@global   L1-L49
+  ::Base   L6-L11   class Base
+  ::Base::@shell   L6-L9   class Base
+    ::Base::__init__   L7-L8   def __init__(self, name: str) -> None
+    ::Base::describe   L10-L11   def describe(self) -> str
+  ::Mixin   L14-L16   class Mixin
+  ::Mixin::@shell   L14-L14   class Mixin
+    ::Mixin::describe   L15-L16   def describe(self) -> str
+  ::Derived   L19-L42   class Derived(Mixin, Base)   # MRO: Derived, Mixin, Base, object.
+  ::Derived::@shell   L19-L37   class Derived(Mixin, Base)   # MRO: Derived, Mixin, Base, object.
+    ::Derived::__init__   L22-L24   def __init__(self, name: str, value: int = 0) -> None
+    ::Derived::value   L26-L28   def value(self) -> int
+    ::Derived::value#2   L30-L32   def value(self, new: int) -> None
+    ::Derived::make   L34-L36   def make(name: str) -> "Derived"
+    ::Derived::Meta   L38-L42   class Meta
+    ::Derived::Meta::@shell   L38-L42   class Meta
+        ::Derived::Meta::@shell/label   L41-L42   def label(self) -> str
+  ::Leaf   L45-L47   class Leaf(Derived)
+  ::Leaf::@shell   L45-L45   class Leaf(Derived)
+    ::Leaf::describe   L46-L47   def describe(self) -> str
+  ::Registry   L50-L54   class Registry(OrderedDict)   # External base class (stdlib).
+  ::Registry::@shell   L50-L52   class Registry(OrderedDict)   # External base class (stdlib).
+    ::Registry::register   L53-L54   def register(self, key: str, value: object) -> None
+@global body:
+   1 | """A class hierarchy: diamond MRO through in-repo bases, super(), a property setter (#2)."""
+   2 | 
+   3 | from collections import OrderedDict
+   4 | 
+   5 | 
+  12 | 
+  13 | 
+  17 | 
+  18 | 
+  43 | 
+  44 | 
+  48 | 
+  49 | 
+### code_open ('models.py', 'body', 12)
+models.py   file   L1-L54   gen=c1b67060   scope: graph root ..
+   1 | """A class hierarchy: diamond MRO through in-repo bases, super(), a property setter (#2)."""
+   2 | 
+   3 | from collections import OrderedDict
+   4 | 
+   5 | 
+   6 | class Base:
+   7 |     def __init__(self, name: str) -> None:
+   8 |         self.name = name
+   9 | 
+  10 |     def describe(self) -> str:
+  11 |         return f"base:{self.name}"
+  12 | 
+… 42 more lines; open a child id or pass max_lines
+children:
+  models.py::Base
+  models.py::Mixin
+  models.py::Derived
+  models.py::Leaf
+  models.py::Registry
+### code_open ('models.py', 'signature')
+models.py   file   L1-L54   gen=c1b67060   scope: graph root ..
+  ::@global   L1-L49
+  ::Base   L6-L11   class Base
+  ::Base::@shell   L6-L9   class Base
+    ::Base::__init__   L7-L8   def __init__(self, name: str) -> None
+    ::Base::describe   L10-L11   def describe(self) -> str
+  ::Mixin   L14-L16   class Mixin
+  ::Mixin::@shell   L14-L14   class Mixin
+    ::Mixin::describe   L15-L16   def describe(self) -> str
+  ::Derived   L19-L42   class Derived(Mixin, Base)   # MRO: Derived, Mixin, Base, object.
+  ::Derived::@shell   L19-L37   class Derived(Mixin, Base)   # MRO: Derived, Mixin, Base, object.
+    ::Derived::__init__   L22-L24   def __init__(self, name: str, value: int = 0) -> None
+    ::Derived::value   L26-L28   def value(self) -> int
+    ::Derived::value#2   L30-L32   def value(self, new: int) -> None
+    ::Derived::make   L34-L36   def make(name: str) -> "Derived"
+    ::Derived::Meta   L38-L42   class Meta
+    ::Derived::Meta::@shell   L38-L42   class Meta
+        ::Derived::Meta::@shell/label   L41-L42   def label(self) -> str
+  ::Leaf   L45-L47   class Leaf(Derived)
+  ::Leaf::@shell   L45-L45   class Leaf(Derived)
+    ::Leaf::describe   L46-L47   def describe(self) -> str
+  ::Registry   L50-L54   class Registry(OrderedDict)   # External base class (stdlib).
+  ::Registry::@shell   L50-L52   class Registry(OrderedDict)   # External base class (stdlib).
+    ::Registry::register   L53-L54   def register(self, key: str, value: object) -> None
+### code_open ('models.py::@global',)
+models.py::@global   global   L1-L49   gen=a157519a   scope: graph root ..
+   1 | """A class hierarchy: diamond MRO through in-repo bases, super(), a property setter (#2)."""
+   2 | 
+   3 | from collections import OrderedDict
+   4 | 
+   5 | 
+  12 | 
+  13 | 
+  17 | 
+  18 | 
+  43 | 
+  44 | 
+  48 | 
+  49 | 
+### code_open ('models.py::Derived',)
+models.py::Derived   class   L19-L42   gen=9bcb13cb   scope: graph root ..
+class Derived(Mixin, Base)
+  19 | class Derived(Mixin, Base):
+  20 |     """MRO: Derived, Mixin, Base, object."""
+  21 | 
+  22 |     def __init__(self, name: str, value: int = 0) -> None:
+  23 |         super().__init__(name)
+  24 |         self._value = value
+  25 | 
+  26 |     @property
+  27 |     def value(self) -> int:
+  28 |         return self._value
+  29 | 
+  30 |     @value.setter
+  31 |     def value(self, new: int) -> None:
+  32 |         self._value = new
+  33 | 
+  34 |     @staticmethod
+  35 |     def make(name: str) -> "Derived":
+  36 |         return Derived(name)
+  37 | 
+  38 |     class Meta:
+  39 |         ordering = ("name",)
+  40 | 
+  41 |         def label(self) -> str:
+  42 |             return "meta"
+### code_open ('models.py::Derived', 'outline')
+models.py::Derived   class   L19-L42   gen=9bcb13cb   scope: graph root ..
+  ::Derived::@shell   L19-L37   class Derived(Mixin, Base)   # MRO: Derived, Mixin, Base, object.
+    ::Derived::__init__   L22-L24   def __init__(self, name: str, value: int = 0) -> None
+    ::Derived::value   L26-L28   def value(self) -> int
+    ::Derived::value#2   L30-L32   def value(self, new: int) -> None
+    ::Derived::make   L34-L36   def make(name: str) -> "Derived"
+    ::Derived::Meta   L38-L42   class Meta
+    ::Derived::Meta::@shell   L38-L42   class Meta
+        ::Derived::Meta::@shell/label   L41-L42   def label(self) -> str
+### code_open ('models.py::Derived', 'signature')
+models.py::Derived   class   L19-L42   gen=9bcb13cb   scope: graph root ..
+class Derived(Mixin, Base)
+# MRO: Derived, Mixin, Base, object.
+### code_open ('models.py::Derived', 'auto', 5)
+models.py::Derived   class   L19-L42   gen=9bcb13cb   scope: graph root ..
+class Derived(Mixin, Base)
+  19 | class Derived(Mixin, Base):
+  20 |     """MRO: Derived, Mixin, Base, object."""
+  21 | 
+  22 |     def __init__(self, name: str, value: int = 0) -> None:
+  23 |         super().__init__(name)
+… 19 more lines; open a child id or pass max_lines
+children:
+  models.py::Derived::@shell
+  models.py::Derived::__init__
+  models.py::Derived::value
+  models.py::Derived::value#2
+  models.py::Derived::make
+  models.py::Derived::Meta
+### code_open ('models.py::Derived::@shell',)
+models.py::Derived::@shell   shell   L19-L37   gen=db589959   scope: graph root ..
+class Derived(Mixin, Base)
+  19 | class Derived(Mixin, Base):
+  20 |     """MRO: Derived, Mixin, Base, object."""
+  21 | 
+  25 | 
+  29 | 
+  33 | 
+  37 | 
+### code_open ('models.py::Derived::value#2',)
+models.py::Derived::value#2   method   L30-L32   gen=c509805f   scope: graph root ..
+def value(self, new: int) -> None
+  30 |     @value.setter
+  31 |     def value(self, new: int) -> None:
+  32 |         self._value = new
+### code_open ('models.py::Derived::Meta::@shell/label',)
+models.py::Derived::Meta::@shell/label   nested   L41-L42   gen=4343605e   scope: graph root ..
+def label(self) -> str
+  41 |         def label(self) -> str:
+  42 |             return "meta"
+### code_open ('models.py:41',)
+models.py::Derived::Meta::@shell/label   nested   L41-L42   gen=4343605e   scope: graph root ..
+def label(self) -> str
+  41 |         def label(self) -> str:
+  42 |             return "meta"
+### code_open ('models.py:2',)
+models.py::@global   global   L1-L49   gen=a157519a   scope: graph root ..
+   1 | """A class hierarchy: diamond MRO through in-repo bases, super(), a property setter (#2)."""
+   2 | 
+   3 | from collections import OrderedDict
+   4 | 
+   5 | 
+  12 | 
+  13 | 
+  17 | 
+  18 | 
+  43 | 
+  44 | 
+  48 | 
+  49 | 
+### code_open ('//minipkg/helpers.py::slugify',)
+helpers.py::slugify   function   L29-L31   gen=447af795   scope: graph root ..
+def slugify(text: str) -> str
+  29 | @_memo
+  30 | def slugify(text: str) -> str:
+  31 |     return _SLUG.sub("-", text.lower()).strip("-")
+### code_open ('../README.md',)
+../README.md   file   L1-L23   gen=8582dda6   scope: graph root ..
+  ::@global   L1-L6
+  ::layout   L7-L10
+    ::layout::re-exports   L11-L19
+    ::layout::encodings   L20-L23
+@global body:
+   1 | ---
+   2 | title: mini_repo
+   3 | ---
+   4 | 
+   5 | GR4 fixture repository for the code-dev graph tests. Not a real project.
+### code_open ('../README.md::layout::encodings',)
+../README.md::layout::encodings   global   L20-L23   gen=539db2de   scope: graph root ..
+  20 | ## Encodings
+  21 | 
+  22 | `crlf_mod.py` uses CRLF line endings; `legacy_latin1.py` is latin-1 with a coding cookie;
+  23 | `undecodable.py` is not valid UTF-8 and has no cookie.
+### code_open ('crlf_mod.py::Window::push',)
+crlf_mod.py::Window::push   method   L7-L8   gen=697e9541   scope: graph root ..
+def push(self, item: int) -> None
+   7 |     def push(self, item: int) -> None:
+   8 |         self.items = [*getattr(self, 'items', []), item][-self.size :]
+### code_open ('broken.py',)
+broken.py   file   L1-L15   gen=a7274d47   scope: graph root ..
+  ::@global   L1-L13
+  ::fine_before   L6-L7
+  ::broken   L10-L11
+  ::fine_after   L14-L15
+@global body:
+   1 | """Does not parse: the graph must still cut it and keep the regions around the break."""
+   2 | 
+   3 | import os
+   4 | 
+   5 | 
+   6 | 
+   7 | 
+   8 | 
+### code_open ('undecodable.py',)
+undecodable.py   file   scope: graph root ..
+not cut into regions (undecodable); read it with code_read
+### code_open ('legacy_latin1.py::greet',)
+legacy_latin1.py::greet   function   L7-L8   gen=5ad841d0   scope: graph root ..
+def greet(name: str) -> str
+   7 | def greet(name: str) -> str:
+   8 |     return f"{GREETING}, {name} §"
+### code_open ('ext:json',)
+ext:json is an external module (an import target only); it cannot be opened
+### code_open ('models.py::Derivd',)
+no node with id models.py::Derivd; nearest: models.py::Derived, models.py::Derived::Meta, models.py::Derived::make, models.py::Derived::value, models.py::Derived::@shell
+### code_open ('nowhere.py',)
+no node with id nowhere.py; nearest: helpers.py, models.py, broken.py, consumer.py, api.py
+### code_rel ('models.py::Derived', 'children', 1)
+children of models.py::Derived  (depth 1, scope: graph root .., 6 results)
+└─ models.py
+   ├─ ::Derived::@shell
+   ├─ ::Derived::Meta
+   ├─ ::Derived::__init__
+   ├─ ::Derived::make
+   ├─ ::Derived::value
+   └─ ::Derived::value#2
+### code_rel ('models.py::Derived', 'children', 2)
+children of models.py::Derived  (depth 2, scope: graph root .., 6 results)
+└─ models.py
+   ├─ ::Derived::@shell
+   ├─ ::Derived::Meta
+   │  └─ models.py::Derived::Meta::@shell
+   ├─ ::Derived::__init__
+   ├─ ::Derived::make
+   ├─ ::Derived::value
+   └─ ::Derived::value#2
+### code_rel ('models.py::Derived::value', 'parent', 1)
+parent of models.py::Derived::value  (depth 1, scope: graph root .., 1 result)
+└─ models.py
+   └─ ::Derived
+### code_rel ('models.py::Derived::value', 'parent', 3)
+parent of models.py::Derived::value  (depth 3, scope: graph root .., 3 results)
+├─ ./
+└─ models.py
+   └─ ::Derived
+### code_rel ('models.py::Derived::value', 'siblings', 1)
+siblings of models.py::Derived::value  (depth 1, scope: graph root .., 5 results)
+└─ models.py
+   ├─ ::Derived::@shell
+   ├─ ::Derived::Meta
+   ├─ ::Derived::__init__
+   ├─ ::Derived::make
+   └─ ::Derived::value#2
+### code_rel ('core/', 'children', 1)
+children of core/  (depth 1, scope: graph root .., 2 results)
+├─ core/__init__.py
+└─ core/engine.py
+### code_rel ('..', 'children', 2)
+children of ../  (depth 2, scope: graph root .., 3 results)
+├─ ./
+│  ├─ __init__.py
+│  ├─ api.py
+│  ├─ broken.py
+│  ├─ consumer.py
+│  ├─ core/
+│  ├─ crlf_mod.py
+│  ├─ helpers.py
+│  ├─ legacy_latin1.py
+│  ├─ models.py
+│  └─ undecodable.py
+├─ ../README.md
+│  ├─ ../README.md::@global
+│  └─ ../README.md::layout
+└─ ../scripts/
+   └─ ../scripts/tool.py
+### code_rel ('__init__.py', 'imports', 1)
+imports of __init__.py  (depth 1, scope: graph root .., 3 results)
+├─ api.py  L4
+├─ helpers.py  L5
+└─ models.py  L3,L6
+### code_rel ('__init__.py', 'imports', 2)
+imports of __init__.py  (depth 2, scope: graph root .., 3 results)
+├─ api.py  L4
+│  └─ core/__init__.py  L3
+├─ helpers.py  L5
+│  ├─ ext:functools  L3,L12
+│  ├─ ext:re  L4
+│  └─ ext:time  L5
+└─ models.py  L3,L6
+   └─ ext:collections  L3
+### code_rel ('models.py::Base', 'imports', 1)
+imports of models.py  (depth 1, scope: graph root .., 1 result)
+└─ ext:collections  L3
+### code_rel ('helpers.py', 'importers', 1)
+importers of helpers.py  (depth 1, scope: graph root .., 3 results)
+├─ __init__.py  L5
+├─ consumer.py  L6
+└─ core/engine.py  L6
+### code_rel ('helpers.py', 'importers', 2)
+importers of helpers.py  (depth 2, scope: graph root .., 3 results)
+├─ __init__.py  L5
+│  ├─ consumer.py  L5
+│  └─ ../scripts/tool.py  L6
+├─ consumer.py  L6
+└─ core/engine.py  L6
+   ├─ consumer.py  L3
+   └─ core/__init__.py  L1
+### code_rel ('ext:json', 'importers', 1)
+importers of ext:json  (depth 1, scope: graph root .., 1 result)
+└─ core/engine.py  L3
+### code_rel ('ext:json', 'children', 1)
+children of ext:json  (depth 1, scope: graph root .., 0 results)
+(none)
+### code_rel ('models.py::Nope', 'parent', 1)
+no node with id models.py::Nope; nearest: models.py::Base, models.py::Leaf, models.py::Mixin, models.py::@global, models.py::Derived
+### code_find ('describe', 'any')
+matches for "describe"  (kind any, 3 results)   scope: graph root ..
+  models.py::Base::describe   method   def describe(self) -> str
+  models.py::Leaf::describe   method   def describe(self) -> str
+  models.py::Mixin::describe   method   def describe(self) -> str
+### code_find ('Derived::value', 'any')
+matches for "Derived::value"  (kind any, 2 results)   scope: graph root ..
+  models.py::Derived::value   method   def value(self) -> int
+  models.py::Derived::value#2   method   def value(self, new: int) -> None
+### code_find ('models.value', 'any')
+matches for "models.value"  (kind any, 2 results)   scope: graph root ..
+  models.py::Derived::value   method   def value(self) -> int
+  models.py::Derived::value#2   method   def value(self, new: int) -> None
+### code_find ('derived', 'any')
+matches for "derived"  (kind any, 1 result)   scope: graph root ..
+  models.py::Derived   class   class Derived(Mixin, Base)
+### code_find ('engine', 'any')
+matches for "engine"  (kind any, 3 results)   scope: graph root ..
+  core/engine.py   file
+  core/engine.py::Engine   class   class Engine
+  core/engine.py::run_engine   function   def run_engine(prompt: str, root: str = ".") -> str
+### code_find ('engine', 'file')
+matches for "engine"  (kind file, 1 result)   scope: graph root ..
+  core/engine.py   file
+### code_find ('core/engine.py', 'any')
+matches for "core/engine.py"  (kind any, 1 result)   scope: graph root ..
+  core/engine.py   file
+### code_find ('value', 'method')
+matches for "value"  (kind method, 2 results)   scope: graph root ..
+  models.py::Derived::value   method   def value(self) -> int
+  models.py::Derived::value#2   method   def value(self, new: int) -> None
+### code_find ('run', 'any')
+matches for "run"  (kind any, 2 results)   scope: graph root ..
+  core/engine.py::Engine::run   method   def run(self, prompt: str) -> str
+  core/engine.py::run_engine   function   def run_engine(prompt: str, root: str = ".") -> str
+### code_find ('label', 'function')
+matches for "label"  (kind function, 1 result)   scope: graph root ..
+  models.py::Derived::Meta::@shell/label   nested   def label(self) -> str
+### code_find ('nope', 'any')
+no node named "nope" (kind any); try a shorter name or code_search

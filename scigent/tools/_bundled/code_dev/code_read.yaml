@@ -1,0 +1,36 @@
+name: code_read
+qualified_name: scigent.code_dev.file_tools.code_read
+category: meta
+tags: [code_dev, files, read]
+semantic_description: >
+  Read a text file with line numbers.
+
+  `path` is relative to your active directory (`..` allowed) or absolute. The result always shows
+  the buffered state: your accepted edits and other agents' accepted edits appear even before they
+  reach disk. `offset` is the first line to show (1-based) and `limit` the number of lines (at most
+  2000); a long file ends with a line telling you the next offset. Returns a header line
+  `# <path> (lines a-b of N)` and then the numbered lines, or {ok: false, error, hint, path} when the
+  read is refused.
+used_for:
+  - reading a source file before changing it
+  - reading the next part of a long file with offset
+not_used_for:
+  - listing a directory (use list_dir)
+  - finding where a name is used (use code_search)
+examples:
+  - input: {path: "src/app.py"}
+    output: "# src/app.py (lines 1-42 of 42)\n     1\timport os\n..."
+    context: "Reading a small module"
+  - input: {path: "big.py", offset: 2001}
+    output: "# big.py (lines 2001-3100 of 3100)\n  2001\t..."
+    context: "Continuing a long file"
+latency_ms: 5
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.file_tools:code_read"

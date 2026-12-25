@@ -1,0 +1,49 @@
+name: delegate_parallel
+qualified_name: scigent.delegation.spawn.delegate_parallel
+category: meta
+tags: [delegation, meta, sub_experiment, parallel]
+volatile: true  # spawns child Minds concurrently — side-effectful, non-deterministic; must bypass the tool-result cache (epic k / SOFT-1721)
+# SOFT-2291: call-mechanics ONLY. Deciding WHICH tracks to run in parallel versus sequence is
+# delegation policy and is authored once, in the scigent_host L2 identity prompt ("Plan dependencies").
+semantic_description: >
+  Start SEVERAL sub-tasks CONCURRENTLY in the background; it returns handles IMMEDIATELY, not
+  results, and each child reports back on a later turn.
+
+  Pass briefs=[{task, persona?, tool_allowlist?, active_dir?}, ...]; each brief spawns a scoped child
+  Mind like delegate_task (active_dir as there), and all of them run in parallel. Returns IMMEDIATELY with handles, not results:
+  {ok, background, n_launched, tasks:[{brief_index, background_task_id, status:"running"}],
+  n_refused, refusals:[...]}. Each child delivers its own brief done-notice into a later turn as it
+  finishes, exactly like delegate_task; the full output of any child is retrieved with
+  get_delegation_result(child_session_id=...). So keep talking to the user after calling this — do
+  NOT expect the findings in this tool's return value, and do not re-run a brief just because its
+  result is not here yet. A malformed brief (unknown persona / bad tool_allowlist) comes back at
+  once in refusals. A delegated child holds delegate_parallel only while it is below the delegation
+  depth cap; there the call waits for its children and returns their results instead of handles.
+  Concurrency is bounded by the session's background-delegation pool; briefs beyond it queue and
+  still run. All the children of one call share ONE wall-clock ceiling,
+  max_delegation_tree_s (default 180 min), and each brief's max_iterations (like delegate_task's,
+  default 64) is clamped to [8, 120].
+# `used_for` is retrieval signal as well as prose (see scigent/tools/registry.py) — applicability, not
+# a routing decision.
+used_for:
+  - concurrent multi-brief execution / parallel fan-out
+  - running the same kind of query across several conditions at once
+  - orchestrating several specialist personas concurrently
+not_used_for:
+  - work that needs the parent's conversation history (children don't get it)
+examples:
+  - input:
+      briefs:
+        - task: "Find 5 recent papers on KRAS G12C resistance mechanisms."
+          persona: "lit_search"
+        - task: "Find the official release notes for sotorasib's most recent label update and summarize the changes."
+          persona: "websearch"
+    output: "{ok, background:true, n_launched:2, tasks:[{brief_index:0, background_task_id:'a1b2…', status:'running'}, {brief_index:1, background_task_id:'c3d4…', status:'running'}], n_refused:0, refusals:[]}"
+    context: "Two independent sub-experiments fanned out from the host session; each reports back on a later turn"
+latency_ms: 60000
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:delegate_parallel"

@@ -1,0 +1,38 @@
+name: launch_campaign
+qualified_name: scigent.schedulers.api.launch_campaign
+category: schedulers
+tags: [campaign, autonomous, multi_iteration, mcts_lite]
+volatile: true  # launches an autonomous multi-child campaign — side-effectful, non-deterministic; must bypass the tool-result cache (epic k / SOFT-1721)
+semantic_description: >
+  Run a sequential autonomous campaign on a hypothesis: N child Minds each
+  explore a sub-question. Returns campaign_id, per-iteration summaries, and cost.
+
+  The campaign spawns
+  N child Minds (default 3, max 10), each exploring a focused sub-question
+  derived from the hypothesis and prior-iteration summaries. Returns the
+  campaign_id, per-iteration summaries, and aggregate cost. Use when the user
+  asks for autonomous multi-step exploration ("go deep on KRAS reversal for 5
+  iterations"). Cost is capped via cost_cap_usd (default $5). The full MCTS
+  with UCB1 selection + parallel workers lands later — this is the open-loop
+  sequential MVP.
+used_for:
+  - autonomous multi-iteration hypothesis exploration
+  - generating a structured campaign report from a single user prompt
+  - night-time / unattended runs
+not_used_for:
+  - single tool calls (call the tool directly)
+  - workflows requiring user input between steps (use hypothesis_pipeline skill)
+examples:
+  - input:
+      hypothesis: "Sotorasib induces a reproducible MAPK-suppression signature across all KRAS G12C lung lines that reverses with MEKi co-treatment."
+      iterations: 5
+      cost_cap_usd: 3.0
+    output: "{ok, campaign_id, iterations_completed, total_cost_usd, aggregate_summary}"
+    context: "Autonomous campaign — explores DE, dose-response, cross-line concordance"
+latency_ms: 90000
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.schedulers.api:launch_campaign"

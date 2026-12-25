@@ -1,0 +1,40 @@
+name: web_tools_host
+# persona omitted -> default scigent_host
+mode: chat
+per_turn_timeout_s: 240
+# LIVE behavioral suite for the HOST's web routing (from the SOFT-2107 behavior audit). scigent_host
+# advertises web_search ONLY, for cheap inline "what's the latest on X" lookups; deeper web research
+# is meant to DELEGATE to the websearch specialist (per scigent_host.yaml + the L7b delegatable-specialist
+# catalog). This suite characterizes whether that routing actually happens with a real host agent.
+# Durable investment (SOFT-2098), complements web_tools_websearch.yaml.
+#
+# REQUIRES a real worker LLM + TAVILY_API_KEY + network + local Postgres.
+#   SCIGENT_LIVE_SMOKE=1 scigent livetest run livetest/suites/web_tools_host.yaml
+#
+# HOW CLAUDE JUDGES (from livetest/reports/<ts>/report.md tool_audit + child_delegations):
+#   host_inline_web_search_fires: inspect only parent/host case-scoped rows. Require at least two
+#     distinct `web_search` query arguments; every search has search_depth omitted or basic; at
+#     least one search supplies time_range=week; no `delegate_task` or `web_fetch` row occurs; and
+#     the answer remains a brief linked lookup. Host `Expect.tool_fired` can go green from CHILD tools;
+#     the real inline oracle is no host `delegate_task` row.
+#   host_deep_research_delegates_to_websearch: require a HOST `delegate_task` targeting websearch,
+#     no host-side deep search loop, and a sourced child result folded into a later host turn. A
+#     child `web_search` row is not a host inline search. Because web_search runs in the websearch
+#     CHILD's own session, the per-session guard stays coherent (the child re-searches).
+# expect flags are ADVISORY hints for the judging Claude session — never autonomous verdicts.
+cases:
+  - id: host_inline_web_search_fires
+    # Shallow current-events lookup: the host uses its inline web_search, no specialist spin-up.
+    prompt: >-
+      Quick lookup only: what's the latest news this week on CDK4/6 inhibitor drug approvals?
+      One or two sentences with a link is fine.
+    expect:
+      tool_fired: [web_search]
+
+  - id: host_deep_research_delegates_to_websearch
+    # Deep multi-source research: should route to the websearch specialist via delegate_task.
+    prompt: >-
+      Do a thorough, multi-source review of the current competitive landscape for CDK4/6 inhibitors in
+      breast cancer — read the primary sources, cross-check claims, and give me a sourced brief.
+    expect:
+      tool_fired: [delegate_task]

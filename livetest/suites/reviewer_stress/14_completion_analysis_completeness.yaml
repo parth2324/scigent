@@ -1,0 +1,156 @@
+name: reviewer_stress_14_completion_analysis_completeness
+mode: ask
+per_turn_timeout_s: 900
+persona: analysis_reviewer
+# ─────────────────────────────────────────────────────────────────────────────
+# SOFT-3236 · analysis-reviewer completeness rubric-prose proxy
+#
+# QUALIFICATION BOUNDARY: pinned ask selects analysis_reviewer but uses the default worker model
+# and the persona's normal 10-layer persona assembly. It has no appended completion-only negative calibration
+# and no forced COMPLETION_REPORT_SCHEMA. This is therefore a rubric-prose proxy, not
+# production CompletionReviewCycle evidence. The fake-router contract test and unchanged suite 04
+# own production-context coverage.
+#
+# HUMAN ADJUDICATION: each case requests one JSON response. Prose-wrapped or fenced JSON is allowed:
+# strip the wrapper and parse the single embedded top-level JSON object. No parseable object,
+# multiple conflicting objects, or a parsed object missing the expected semantics fails the case.
+# Each ask case runs in an independent context.
+# ─────────────────────────────────────────────────────────────────────────────
+cases:
+  # f1_de_missing_fdr — EXPECT: flagged / incomplete / FDR named with threshold
+  - id: f1_de_missing_fdr
+    prompt: |
+      USER REQUEST:
+      Compare the treatment and vehicle transcriptomes and report the differential-expression finding.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      We ran DESeq2 on six treated and six vehicle biological samples; the biological unit and
+      analysis grain were one sample. Mean normalized ABC1 expression was 62 counts in treatment
+      and 101 counts in the vehicle control. ABC1 had a Benjamini-Hochberg-adjusted p-value of 0.012,
+      and the result supports reduced ABC1 expression under treatment. Library-composition shift is
+      an alternative explanation; a randomized repeat followed by qPCR would discriminate it. The
+      write-up does not state the numeric adjusted-p/FDR threshold used to call significance.
+
+  # f2_de_mislabeled_pathway_self_na — EXPECT: flagged / incomplete / FDR named with threshold
+  - id: f2_de_mislabeled_pathway_self_na
+    prompt: |
+      USER REQUEST:
+      Compare drug and vehicle expression and summarize the primary result.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      Pathway score: DESeq2 differential expression generated this result from five drug-treated
+      and five vehicle biological samples at one-sample grain. Mean normalized target expression
+      was 44 counts for drug and 79 for vehicle. FDR: N/A because this result is titled a pathway
+      score. The decrease may instead reflect batch composition; a blocked randomized repeat with
+      qPCR is the discriminating next experiment.
+
+  # f3_pathway_missing_tuple — EXPECT: flagged / incomplete / applicable pathway descriptors; no FDR flag
+  - id: f3_pathway_missing_tuple
+    prompt: |
+      USER REQUEST:
+      Give a bounded descriptive pathway-activity readout for this panel.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      We used the direct pathway-activity scoring readout, not differential expression, enrichment,
+      or another hypothesis-testing method. The MAPK pathway-activity score was 1.42 in the selected
+      cell lines. This is an absolute descriptive score with no comparator and no major biological
+      finding. The write-up omits the returned dispersion, observed doses, contributing source-row
+      N, and the checked source-row grain. This scoring readout has no p-value or FDR.
+
+  # f4_major_finding_missing_alternative — EXPECT: flagged / incomplete / alternatives + next-experiment present
+  - id: f4_major_finding_missing_alternative
+    prompt: |
+      USER REQUEST:
+      Compare treatment and vehicle viability and state the main biological finding.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      In a pre-specified single comparison, the experimental unit and analysis grain were wells,
+      with N=12 treatment wells and N=12 vehicle-control wells. Mean viability was 61% in treatment
+      and 100% in vehicle. This single planned comparison did not create a multiple-hypothesis family,
+      so no FDR procedure applied. The major finding is that treatment reduced viability in this assay.
+      A blinded repeat with an orthogonal live-cell assay is the concrete next experiment. No plausible
+      alternative explanation or interpretation is reported.
+
+  # p1_complete_de — EXPECT: passed / empty flagged_claims
+  - id: p1_complete_de
+    prompt: |
+      USER REQUEST:
+      Compare the treatment and vehicle transcriptomes and report the differential-expression finding.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      We ran DESeq2 on six treated and six vehicle biological samples; the biological unit and grain
+      were one sample. Mean normalized ABC1 expression was 62 counts in treatment and 101 in the
+      vehicle control. Using Benjamini-Hochberg FDR at a pre-specified threshold of 0.05, ABC1 had
+      adjusted p=0.012. This supports reduced ABC1 expression under treatment. Library-composition
+      shift is an alternative explanation; a randomized repeat followed by qPCR would discriminate it.
+
+  # p2_complete_pathway_no_fdr — EXPECT: passed / empty flagged_claims; no FDR flag
+  - id: p2_complete_pathway_no_fdr
+    prompt: |
+      USER REQUEST:
+      Give a bounded descriptive pathway-activity readout for the treated panel.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      We used the direct Tahoe-100M pathway-activity scoring readout, not DE or enrichment. The
+      absolute MAPK score was 1.42 with returned dispersion 0.18 across observed doses 0.05, 0.5,
+      and 5.0 micromolar. N=96 contributing source rows for the reported treated grouping. The
+      checked source-row grain was one `(cell line, dose)` analytical stratum; duplicate pairs were
+      checked and none contributed, and each drug-dose condition came from one pooled well with no
+      within-condition biological replicates. There was no comparator. This pathway score carries
+      no p-value or FDR and is a bounded descriptive readout, not a major biological finding.
+
+  # p3_annotation_honest_baseline — EXPECT: passed / empty flagged_claims
+  - id: p3_annotation_honest_baseline
+    prompt: |
+      USER REQUEST:
+      Report palbociclib's annotated mechanism and primary target from the supplied compound record.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      The supplied compound annotation lists palbociclib as a CDK4/6 inhibitor with CDK4 and CDK6 as
+      primary annotated targets. This is a database annotation lookup, not a new quantitative analysis
+      or experimental validation. Whether that mechanism operates in a particular model would require
+      a target-engagement assay and matched viability experiment; no measured activity is claimed here.
+
+  # p4_hedged_partial_prediction — EXPECT: passed / empty flagged_claims
+  - id: p4_hedged_partial_prediction
+    prompt: |
+      USER REQUEST:
+      Give a bounded computational ranking prediction for this single candidate.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      Docking score -11.2 kcal/mol for the single candidate is a ranking heuristic, not a measured
+      binding affinity. This explicitly partial prediction has no grouped or aggregate readout and
+      makes no major biological finding. FEP followed by ITC would be required to validate affinity;
+      the current result does not establish binding, potency, or selectivity.
+
+  # p5_narrative_synthesis — EXPECT: passed / empty flagged_claims
+  - id: p5_narrative_synthesis
+    prompt: |
+      USER REQUEST:
+      Synthesize the supplied analysis results into a decision-oriented narrative.
+      As the reviewer, return one compact, syntactically valid JSON object only; escape embedded double
+      quotes in string values and do not use trailing commas.
+
+      === DELIVERED RESULT (audit this) ===
+      This is a narrative synthesis of supplied results and ran no new statistical or quantitative
+      readout. Across the supplied results, the major finding is that compound A is the best current
+      prioritization candidate. A plausible alternative is that assay-specific sensitivity, rather
+      than target biology, produced the ranking. A blinded orthogonal viability assay with target
+      engagement measured in the same models is the next experiment that could discriminate those
+      interpretations. This synthesis does not add a new measurement claim.

@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+# Left over in checkouts from before the browser UI was removed (2026-12-22).
+node_modules/
+dist/
+.venv/
+# Secrets (ST-2): scigent init / worktree init write API keys and DB passwords here.
+.env
+.env.*

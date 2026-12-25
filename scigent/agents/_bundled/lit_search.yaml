@@ -1,0 +1,60 @@
+name: lit_search
+slash: null
+display_description: >-
+  Literature & IP scout — runs focused literature and novelty searches across the scientific record
+  and returns citation-grounded answers; read-only.
+description: >
+  Literature & IP scout. Runs a focused literature / novelty search across the
+  scientific record and returns a typed, citation-grounded result. Read-only — its tool set
+  is its authorization boundary.
+reviewer_scope_evidence: >-
+  Read-only literature search specialist; returns citation-grounded retrieval results.
+version: 1.0.0
+tags: [specialist, literature, scout]
+is_review_agent: false
+review_completion: true    # SOFT-2707: Class-B review of the completed deliverable
+completion_review_rubric: literature_reviewer   # SOFT-2707: retrieval deliverable → citation-grounding rubric, not the experiment-report bar
+model: claude-opus-5
+system_prompt_path: prompts/lit_search.system_prompt.md
+capability_profile: retrieval  # SOFT-2400: reads text written by strangers online — discovery is itself a disclosure channel
+tool_scope:
+  - web_search
+  - assess_novelty
+  - paperclip_search
+  - paperclip_lookup
+  - paperclip_grep
+  - paperclip_read
+  - paperclip_map
+  - paperclip_sql
+  - paperclip_ask_image
+  - paperclip_scan
+  - paperclip_ls
+  - paperclip_reduce
+  - paperclip_results
+  # ordered / mixed batches of the calls above (each call gated as a direct one)
+  - batch
+tool_reachable:                # HARD - mirrors tool_scope; it ingests untrusted paper/web text and
+                               # its own prompt states its tools ARE its authorization boundary.
+                               # Was ["*"]: 25 advertised, the whole registry reachable (SOFT-2346).
+                               # SOFT-3143 retired the five metadata tools of the removed
+                               # literature provider: 29 -> 24. SOFT-3194 added web_search: 24 -> 25.
+                               # Minimal harness dropped the 12 bio database/registry tools: 25 -> 13.
+  - web_search
+  - assess_novelty
+  - paperclip_search
+  - paperclip_lookup
+  - paperclip_grep
+  - paperclip_read
+  - paperclip_map
+  - paperclip_sql
+  - paperclip_ask_image
+  - paperclip_scan
+  - paperclip_ls
+  - paperclip_reduce
+  - paperclip_results
+  - batch
+tool_catalog: none
+skill_scope: [rds_split_check]
+skill_embed: [rds_split_check]
+review_gates: []
+requires_clarify: false

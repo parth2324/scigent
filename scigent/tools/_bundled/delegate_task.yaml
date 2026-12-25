@@ -1,0 +1,62 @@
+name: delegate_task
+qualified_name: scigent.delegation.spawn.delegate_task
+category: meta
+tags: [delegation, meta, sub_experiment]
+volatile: true  # spawns a child Mind — a side-effectful, non-deterministic action; must never be deduped from the tool-result cache (epic k / SOFT-1721)
+# SOFT-2291: call-mechanics ONLY. Delegation POLICY — when to delegate, choosing a specialist over
+# an ad-hoc worker, integrate-don't-paste — is authored once, in the
+# scigent_host L2 identity prompt. What stays here is what a caller cannot derive from the schema:
+# parameter precedence, clamps, return shape, and the
+# capability limit that makes the two scoping modes genuinely different.
+semantic_description: >
+  Spawn a focused child Mind to solve a sub-task. NON-BLOCKING by default: it returns a handle at
+  once and the child reports back on a later turn.
+
+  Two scoping modes for REGISTRY tools:
+  persona=<name> seeds the child from the full registry by that named specialist's own scope and
+  identity, so it can hold registry tools you do not; tool_allowlist narrows YOUR OWN registry tools
+  to a subset for an unnamed worker. Kernel builtins are resolved separately, from the child's own
+  capability profile — so an ad-hoc child may hold builtins its parent does not. persona takes
+  precedence over tool_allowlist when both are given; with neither, the child inherits your tool list
+  minus the delegation tools. A child gets delegate_task itself only while it is below the
+  delegation depth cap, and its own delegations run inline (never in the background).
+  By DEFAULT the call is NON-BLOCKING: it returns a handle immediately ({ok, background,
+  background_task_id, status:"running"}) and the child runs on its own; a BRIEF done-notice (one-line
+  gist + child_session_id) is folded into your next turn, and get_delegation_result(child_session_id=...)
+  returns that child's full synthesis — so you stay free to keep working with the user. Pass
+  background=false ONLY when the very next step hard-depends on the child's result: that runs the child
+  INLINE and returns its full text + tool calls in this call's return value, but blocks you until
+  it finishes. Validation (persona / allowlist) happens
+  before either return, so a malformed delegation errors immediately rather than silently later.
+  ``max_iterations`` (default 64) is silently clamped to
+  the range [8, 120] — values below 8 floor to 8, above 120 clamp down to 120.
+  A terminal result's text is the child's own final message; ok=false marks an error or stopped exit.
+  The immediate background status=running acknowledgement is nonterminal.
+
+  active_dir (code sessions only): the child's starting directory, relative to your current
+  directory or absolute. Omitted, the child starts in your current directory. It must be that
+  directory, a subfolder of it, or a folder you already hold access to; anything else is refused
+  at once, before a child exists.
+# `used_for` is retrieval signal as well as prose — scigent/tools/registry.py folds it into the
+# find_tools/request_tool haystack — so it states APPLICABILITY, not a routing decision.
+used_for:
+  - running a focused sub-experiment with a clean context
+  - keeping the parent transcript readable when an analysis is verbose
+  # For SEVERAL independent analyses at once, use delegate_parallel (h4) instead of N delegate_task calls.
+not_used_for:
+  - anything that needs the parent's conversation history (children don't get it)
+examples:
+  - input:
+      task_brief: "Find the 5 most-cited papers since 2020 on trametinib resistance mechanisms and report each one's central mechanistic claim with its citation."
+      persona: "lit_search"
+      max_iterations: 64
+      background: false
+    output: "{ok, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?, stop_reason?, partial_result?}"
+    context: "Foreground (background=false) sub-experiment; the child's final text comes back inline"
+latency_ms: 30000
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:delegate_task"

@@ -1,0 +1,95 @@
+{
+  "name": "gold",
+  "description": "Dark-first gold, matched to the black-hole logo. Accent #D2A862 is the logo base gas #C9A063 nudged a touch brighter so links read on the near-black surfaces; buttons carry warm near-black text. Surfaces are warm-neutral near-blacks in the family of the render's #0B0B0D shadow, text is a warm off-white. needs_you is a cool periwinkle blue (the complement of gold, about 190 degrees away) so 'needs you' never reads as 'working' and never fights the failed red; done is a calm sage, failed a soft brick-coral. Light scheme: deep old-gold #8A6420 on warm paper, the same role mapping (blue needs_you).",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#8A6420",
+      "on_accent": "#FFFFFF",
+      "accent_fill": "#F2E6CC",
+      "surface": "#F5F0E6",
+      "user_bubble": "#EFE9DC",
+      "code_bg": "#F4EFE5",
+      "code_border": "#E2D9C8",
+      "muted": "#6B6254",
+      "text": "#2A241B",
+      "paper": "#FFFFFF",
+      "find_match": "#FFE08A",
+      "syntax_code": "#116329",
+      "syntax_alt": "#8250DF",
+      "doc_base": "#FFFDF8",
+      "doc_text": "#2A241B",
+      "window": "#F2EDE3",
+      "window_base": "#FCFAF5",
+      "window_alt": "#F5F0E6",
+      "button": "#FBF8F2",
+      "tooltip": "#FFFDF8",
+      "placeholder": "#6B6254",
+      "disabled": "#A79F90"
+    },
+    "status": {
+      "needs_you": "#3B5BDB",
+      "done": "#3A8A5A",
+      "failed": "#B42318",
+      "stopped": "#7A7060",
+      "warn": "#C2540A"
+    },
+    "status_text": {
+      "needs_you": "#3451C7",
+      "done": "#276B43",
+      "failed": "#A3211A",
+      "stopped": "#57503F",
+      "warn": "#A84A06"
+    },
+    "flash": {
+      "stopping": "#C8321F",
+      "started": "#278C4D",
+      "finished": "#2F9E5A"
+    }
+  },
+  "dark": {
+    "palette": {
+      "accent": "#D2A862",
+      "on_accent": "#15110A",
+      "accent_fill": "#2E2618",
+      "surface": "#1A1815",
+      "user_bubble": "#24211C",
+      "code_bg": "#151412",
+      "code_border": "#2C2924",
+      "muted": "#A39A8C",
+      "text": "#ECE5D8",
+      "paper": "#FFFFFF",
+      "find_match": "#6E5314",
+      "syntax_code": "#9FD49A",
+      "syntax_alt": "#C7B2F0",
+      "doc_base": "#100F0D",
+      "doc_text": "#ECE5D8",
+      "window": "#1E1C19",
+      "window_base": "#131210",
+      "window_alt": "#1A1815",
+      "button": "#292620",
+      "tooltip": "#292620",
+      "placeholder": "#8C8476",
+      "disabled": "#675F53"
+    },
+    "status": {
+      "needs_you": "#8FA8F5",
+      "done": "#7FC79A",
+      "failed": "#EE8B7E",
+      "stopped": "#A39A8C",
+      "warn": "#F08436"
+    },
+    "status_text": {
+      "needs_you": "#9BB2F7",
+      "done": "#8ACFA4",
+      "failed": "#F0968A",
+      "stopped": "#A39A8C",
+      "warn": "#F29550"
+    },
+    "flash": {
+      "stopping": "#EE8B7E",
+      "started": "#5CC48A",
+      "finished": "#9ADBB0"
+    }
+  }
+}

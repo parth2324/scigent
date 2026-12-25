@@ -1,0 +1,24 @@
+name: get_variables
+qualified_name: scigent.bio_tools.code.sandbox.get_variables
+category: sandbox
+tags: [sandbox, introspection, namespace, variables, state]
+semantic_description: >
+  List all variables currently in the sandbox namespace with their
+  types and shapes. Useful for inspecting state between code executions.
+used_for:
+  - Checking which DataFrames, AnnData objects, or other variables are loaded
+    before writing further analysis code
+  - Debugging unexpected namespace state after a series of run_python calls
+not_used_for:
+  - Retrieving the actual values of variables — use run_python with print() for that
+examples:
+  - input: {}
+    output: "Current namespace variables:\n  df: DataFrame len=100\n  adata: AnnData shape=(5000, 2000)"
+    context: "Inspect namespace after loading a dataset with run_python"
+latency_ms: 500
+compute_class: local
+volatile: true  # reflects live sandbox namespace state, which mutates across run_python calls — a cached hit would serve a stale namespace snapshot; must bypass the tool-result cache (epic k / SOFT-1721).
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.code.sandbox:get_variables"

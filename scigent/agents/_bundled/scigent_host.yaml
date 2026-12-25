@@ -1,0 +1,60 @@
+name: scigent_host
+slash: null
+display_description: >-
+  Interactive computational-biology orchestrator — clarifies the question, plans the work, keeps the
+  session ledger, and delegates analysis to specialists.
+description: >-
+  Default Scigent persona — orchestrator scope, scientific tone, all gates on.
+reviewer_scope_evidence: >-
+  Interactive orchestrator that clarifies, plans, keeps the session ledger, and delegates specialist
+  work; not the default executor for specialist analysis.
+version: 1.5.0
+tags: [host, default]
+is_review_agent: false
+root_selectable: true                # a user may start a root session as this persona (ROOT_PERSONAS)
+model: claude-opus-5
+system_prompt_path: null
+capability_profile: orchestrator     # SOFT-3574/3579: bounded glue exec + host-owned LITE batch collection
+# SOFT-1530: the host is an ORCHESTRATOR — scoped to orchestration + meta + sandbox + cheap
+# data-peek tools (~4.3K tok), NOT all 186 (~48K). Heavy bench work is delegated to specialists;
+# any other tool stays reachable on demand via find_tools/request_tool (tool_reachable defaults
+# to ["*"]).
+# SOFT-3574 restores run_python only for short synchronous glue/recovery over exact files or captured
+# values already in hand. SOFT-3579 grants run_script for one authored, killable, admitted
+# batch-collection file through typed adapters. Claim-bearing specialist analysis still routes to a
+# delegated specialist; sandbox companions get_variables/clear_state remain outside tool_scope.
+tool_scope:
+  - delegate_task
+  - delegate_parallel          # h4: fan out several independent sub-tasks at once (host-only)
+  - check_delegations          # SOFT-1514: poll your delegated sub-tasks (status/cost/outcome)
+  - get_delegation_result      # SOFT-1514: retrieve a finished delegation's FULL result text
+  - read_delegation_evidence   # SOFT-3573: page a descendant's transcript, tool audit, or artifact metadata
+  - resume_delegation          # SOFT-2139: continue an INTERRUPTED delegate from its partial work
+  - stop_delegation            # SOFT-3071: ask a delegate to stop (cooperative — reports stopping vs stopped)
+  - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)
+  - list_background_activity   # SOFT-3307: one-call index of delegates + local scripts
+  - memory
+  - load_skill
+  - run_python              # SOFT-3574: short synchronous glue/recovery over files already in hand
+  - run_script              # SOFT-3579: one authored file for the narrow host-owned LITE batch-collection route
+  - skill_manage
+  - skill_promote
+  - update_memory
+  - web_search             # basic inline web lookup; deeper web research → delegate(websearch)
+  # SOFT-2861: in-chat Linear filing (/feedback). ACTIVATED here: before SOFT-2785, SOFT-2646
+  # measured the prepended retrieval floor crowding this operation out; the host also renders no L7 out-of-scope catalog (its prompt is
+  # byte-stable), so the explicit grant remains the activation contract. The bundled report_issue
+  # skill can only NAME the
+  # tool; load_skill does not consult required_tools, so it cannot make it callable.
+  - linear_file_issue      # SOFT-2861: file a bug/feature request into Linear (Tarabot Feedback)
+  - batch                  # ordered / mixed batches of the advertised tools above (each call gated as a direct one)
+# SOFT-2346: SOFT reach, and a RECORDED decision (SOFT-1964/2110) rather than an inherited
+# default. The host is a thin orchestrator: shedding a tool from tool_scope above lowers how
+# often it is advertised while find_tools/request_tool still reach it on demand. The mitigation
+# for that openness is SOFT-2344 (gate escalation like advertisement), NOT a hard bound here --
+# which would break livetest/suites/sandbox.yaml. Every other persona hard-mirrors its scope.
+tool_reachable: ["*"]
+skill_scope: ["*"]
+skill_embed: []
+review_gates: [pre_exec]
+requires_clarify: false

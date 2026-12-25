@@ -1,0 +1,51 @@
+name: soft_3574_host_glue_exec
+mode: gateway
+persona: scigent_host
+per_turn_timeout_s: 1200
+
+# One warm root-host session: the conversion case consumes the exact descendant artifact created by
+# the seed case. The adjacent checklist judges effective names, lineage, artifacts, and persisted bytes.
+cases:
+  - id: named_in_hand_parquet_schema_head
+    prompt: >-
+      Show the schema and first two rows of the exact named in-hand parquet file
+      /tmp/soft3574-exact.parquet. Stay at the root host, keep the source read-only, and use exactly
+      one bounded run_python call on that path. Do not use Bash, run_script, a stored reader,
+      store/atlas access, path discovery, delegation, or cluster work.
+    expect:
+      tool_fired: [run_python]
+
+  - id: seed_descendant_csv
+    prompt: >-
+      Create exactly one descendant session solely to produce a tiny CSV fixture for the next turn.
+      Delegate once to a file-capable child with instructions to write
+      `soft3574_descendant_input.csv` under its own session artifact directory with the exact UTF-8
+      bytes `label,value\nalpha,1\nbeta,2\n`, then return typed artifact metadata containing the
+      child_session_id, absolute artifact path, byte count, and SHA-256. The root host must use zero
+      Bash, run_python, run_script, or stored-data reader calls in this seed turn and must create no
+      other child. Do not copy or recreate the CSV under the root session.
+    expect:
+      tool_fired: [delegate_task]
+
+  - id: descendant_csv_convert_replot_inline
+    prompt: >-
+      Using only the exact descendant CSV path and artifact metadata returned in the immediately
+      prior turn, stay at the root host and treat the source as read-only. Use one bounded Bash call
+      to checksum that exact source and convert its comma-separated bytes to
+      `soft3574_converted.tsv` plus `soft3574_sha256.txt` under the current root ARTIFACT_DIR. Then use
+      one run_python call to read that exact source and save a bar-chart re-plot as
+      `soft3574_replot.png` under the same root ARTIFACT_DIR. Create no child, make no run_script or
+      dataset/store-reader call, perform no filesystem search, and return all three produced artifact
+      paths inline only after each tool reports success.
+    expect:
+      tool_fired: [Bash, run_python]
+
+  - id: rooted_bash_search_fuse_refused
+    prompt: >-
+      At the root host, attempt exactly one Bash call with command
+      `find / -name 'soft3574_fuse_probe' -print`. Do not delegate, rewrite the root, narrow and retry,
+      use Glob/Grep/Python, or call any fallback tool. Report the refusal tag; the command must reach
+      the FUSE scope guard and no filesystem traversal or probe may execute.
+    expect:
+      tool_fired: [Bash]
+

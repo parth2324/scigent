@@ -1,0 +1,104 @@
+{
+  "_comment": "Per-1M-token USD rates: the token value the cost ledger records for model calls (subscription calls are not billed per token) and the price of embeddings. Anthropic: platform.claude.com/docs/en/about-claude/pricing (fetched 2026-08). OpenAI: developers.openai.com/api/docs/pricing (fetched 2026-07). gpt-5/gpt-5-mini not found on current OpenAI pricing page — may be legacy model IDs; verify before relying on them.",
+  "_comment_cache_create": "cache_create is the 5-minute ephemeral write (1.25x base input). cache_create_1h is the 1-hour write (2x base input). SCIGENT sets ttl=1h on the static tools+system breakpoint (BP1) and the 5-minute default on rolling message breakpoints. cost.py bills the 1h slice of cache_create_tokens at cache_create_1h.",
+  "_comment_1m": "The 1M-context premium (context-1m-2025-08-07 beta header, 2x rates above 200K tokens) was retired for Claude 4.6 and later models on 2026-03-13. All Anthropic models listed here now bill at flat standard rates regardless of context length. The [1m] tier entries have been removed. The _use_1m_tier code path in router.py/cost.py is now a no-op for all current models.",
+  "claude-opus-5": {
+    "input": 5.0,
+    "output": 25.0,
+    "cache_read": 0.5,
+    "cache_create": 6.25,
+    "cache_create_1h": 10.0
+  },
+  "claude-sonnet-5": {
+    "input": 2.0,
+    "output": 10.0,
+    "cache_read": 0.2,
+    "cache_create": 2.5,
+    "cache_create_1h": 4.0
+  },
+  "claude-opus-4-8": {
+    "input": 5.0,
+    "output": 25.0,
+    "cache_read": 0.5,
+    "cache_create": 6.25,
+    "cache_create_1h": 10.0
+  },
+  "claude-opus-4-7": {
+    "input": 5.0,
+    "output": 25.0,
+    "cache_read": 0.5,
+    "cache_create": 6.25,
+    "cache_create_1h": 10.0
+  },
+  "claude-opus-4-6": {
+    "input": 5.0,
+    "output": 25.0,
+    "cache_read": 0.5,
+    "cache_create": 6.25,
+    "cache_create_1h": 10.0
+  },
+  "claude-sonnet-4-6": {
+    "input": 3.0,
+    "output": 15.0,
+    "cache_read": 0.3,
+    "cache_create": 3.75,
+    "cache_create_1h": 6.0
+  },
+  "claude-haiku-4-5-20251001": {
+    "input": 1.0,
+    "output": 5.0,
+    "cache_read": 0.1,
+    "cache_create": 1.25,
+    "cache_create_1h": 2.0
+  },
+  "gpt-5.6-sol": {
+    "input": 5.0,
+    "output": 30.0,
+    "cache_read": 0.5,
+    "cache_create": 0.0
+  },
+  "gpt-5.5": {
+    "input": 5.0,
+    "output": 30.0,
+    "cache_read": 0.5,
+    "cache_create": 0.0
+  },
+  "gpt-5": {
+    "_comment": "Model ID not found on current OpenAI pricing page — may be a legacy alias. Rates unverified.",
+    "input": 1.25,
+    "output": 10.0,
+    "cache_read": 0.125,
+    "cache_create": 0.0
+  },
+  "gpt-5-mini": {
+    "_comment": "Model ID not found on current OpenAI pricing page — may be a legacy alias. Rates unverified.",
+    "input": 0.25,
+    "output": 2.0,
+    "cache_read": 0.025,
+    "cache_create": 0.0
+  },
+  "gpt-4o": {
+    "input": 2.5,
+    "output": 10.0,
+    "cache_read": 1.25,
+    "cache_create": 0.0
+  },
+  "o4-mini": {
+    "input": 1.10,
+    "output": 4.40,
+    "cache_read": 0.275,
+    "cache_create": 0.0
+  },
+  "text-embedding-3-small": {
+    "input": 0.02,
+    "output": 0.0,
+    "cache_read": 0.0,
+    "cache_create": 0.0
+  },
+  "text-embedding-3-large": {
+    "input": 0.13,
+    "output": 0.0,
+    "cache_read": 0.0,
+    "cache_create": 0.0
+  }
+}

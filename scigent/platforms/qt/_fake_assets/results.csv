@@ -1,0 +1,4 @@
+condition,o2_pct,lactate_mM,sd
+normoxia,21,1.9,0.2
+hypoxia,1,4.0,0.4
+severe,0.5,4.6,0.5

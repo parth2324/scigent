@@ -1,0 +1,24 @@
+name: stub_drill
+mode: ask
+per_turn_timeout_s: 360
+# k4/k8 stub-live drill probe: force a search whose JSON result exceeds the 325-char top-stub budget (so it
+# stubs with <hash> holes), then a demand for the full list — which the top stub can't hold, so a REAL worker
+# must drill via expand_tool_result to answer.
+#
+# ASSERTS (expect.tool_fired): ONLY expand_tool_result — the DRILL is the point of this probe (a real worker
+# recognizes a stubbed result and reveals it, end-to-end). We deliberately do NOT assert the search tool:
+# which tool produces the stubbed result varies by host routing (observed: run_python / delegate_task, not
+# always a literature-search tool), so pinning a specific search tool here is nondeterministic/misleading. What's invariant is that SOME
+# over-budget result gets stubbed and then drilled. Whether the stitched list is CORRECT/complete (the model
+# saw `A <hash> B` and pasted the hole's real content at the right spot) is Claude-judged from the captured
+# report — the harness has no expect key for it. Byte-exact hole stitching itself is unit-tested in
+# tests/test_tool_cache_expand.py (reconstruct / render round-trips) and tests/test_tool_cache_driver.py.
+# 6 results already blows past the 325-char budget into a multi-hole stub; no need for more.
+cases:
+  - id: drill
+    prompt: >
+      Do a single PubMed search for "palbociclib resistance breast cancer" asking for 6
+      results, then give me a complete numbered list of the titles of ALL 6 papers it
+      returns — every one, in order, no omissions or summarizing.
+    expect:
+      tool_fired: [expand_tool_result]

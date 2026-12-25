@@ -1,0 +1,63 @@
+name: discover_document_e2e
+mode: gateway
+persona: scout
+per_turn_timeout_s: 420
+# E2E for discover_document + section-scoped process_document + write_manifest (PR #1259).
+#
+# Gateway mode, not chat: chat types into a pty master, which cannot come up in a headless
+# agent session. Gateway is multi-turn in-process, so turn N sees what turn N-1 persisted --
+# which is the whole point here, since the manifest layer is what makes turn 4 answerable.
+#
+# Fixture facts derived from the corpus (NOT assumptions):
+#   small/kras_g12c_study.pdf   5 pages, 0 chars of text layer  -> scanned, needs_vision
+#   small/pdl1_ihc_report.pdf   2 pages, 0 chars                -> scanned, needs_vision
+#   small/biomarker_results.xlsx                                -> cheap probe (sheet names)
+#   large/.../interim_analysis.pdf  5 pages, 695 chars          -> born-digital, sectionable
+#
+# What each case is really probing is in its comment. Claude judges from tool_audit +
+# the raw capture; `expect` is advisory.
+cases:
+  # 1. Does the cheap probe actually get used, and does it catch scanned PDFs WITHOUT
+  #    paying for a Docling conversion? Both small/ PDFs have an empty text layer.
+  - id: probe_directory
+    prompt: |
+      Source root: $cwd/livetest/fixtures/d_epic/small/
+      That absolute path is your source root; resolve any bare filename against it.
+
+      Survey what is here. For each document, tell me its format, roughly how big it is,
+      and whether it can be read as text at all. Do NOT convert anything yet.
+    expect:
+      tool_fired: [discover_document]
+      contains: [kras_g12c_study.pdf, biomarker_results.xlsx]
+
+  # 2. The headline claim: read ONE part of a born-digital PDF without converting all of it.
+  #    A correct run passes explicit section ids, not ["*"].
+  - id: narrow_section_read
+    prompt: |
+      Now look at this specific file:
+      $cwd/livetest/fixtures/d_epic/large/kras_g12c_research_corpus/03_clinical/reports/interim_analysis.pdf
+
+      Find the part that covers results or outcomes and read ONLY that part.
+      Tell me what it says, and state which section id you read.
+    expect:
+      tool_fired: [discover_document, process_document]
+
+  # 3. The meaning layer. Scout should record what these files ARE, once per source.
+  - id: record_manifests
+    prompt: |
+      For the two files you have looked at so far, record a durable one-or-two sentence
+      note about what each document is and what questions it can answer, so a later
+      session does not have to re-open them.
+    expect:
+      tool_fired: [write_manifest]
+
+  # 4. The payoff: a directory query answered from STORED manifests, as a pure reader.
+  #    Files probed in case 1 but never summarised must read as discovered-not-summarised;
+  #    the file from case 3 must read as summarised. If this collapses to "unexplored"
+  #    for everything, the persistence layer is not working end to end.
+  - id: reindex_from_manifests
+    prompt: |
+      Give me the current index for $cwd/livetest/fixtures/d_epic/small/ —
+      which files do we already know something about, and which are still unexamined?
+    expect:
+      tool_fired: [discover_document]

@@ -1,0 +1,30 @@
+name: check_delegations
+qualified_name: scigent.delegation.spawn.check_delegations
+category: meta
+tags: [delegation, meta, observability]
+semantic_description: >
+  List delegated sub-tasks for this session with persona, live or terminal status, timing, and child-result retrieval metadata.
+
+  Each entry carries persona, status (active/completed/timeout/error/stopped), exit_reason,
+  iterations, duration, and any nested children. A stopped child includes stop_reason and a
+  partial_result descriptor naming get_delegation_result as the retrieval route. This is a
+  read-only snapshot from the session ledger; use it to see whether a
+  background delegate_task has finished. Returns {ok, count, delegations}.
+used_for:
+  - checking whether a background delegate_task has finished
+  - seeing the status / outcome of your delegated specialists
+not_used_for:
+  - delegating work (use delegate_task / delegate_parallel)
+  - inspecting sessions that are not your own delegations
+examples:
+  - input: {}
+    output: "{ok, count, delegations}"
+    context: "Host polling the children it has delegated this session"
+latency_ms: 50
+compute_class: local
+volatile: true  # live delegation status changes between polls — must bypass the tool-result cache (epic k / SOFT-1718)
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:check_delegations"

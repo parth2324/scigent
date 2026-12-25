@@ -1,0 +1,50 @@
+name: batch
+qualified_name: scigent.tools.batch.batch
+category: meta
+tags: [meta, batch, ordered, parallel]
+volatile: true  # a composite that runs OTHER tools: never cached under its own identity (each call keeps its own cache policy)
+semantic_description: >
+  Run several of your scigent tool calls as ONE ordered batch: steps run in order, and a parallel
+  group's calls run at the same time.
+
+  Pass steps=[...]; each step is either one call {tool, args} or a parallel group
+  {parallel: [{tool, args}, ...]}. Steps run strictly in order; a parallel group's calls run
+  concurrently and the batch waits for the whole group before the next step. Use it when calls must
+  happen in a fixed order (write, then build, then test) or when an ordered sequence mixes in a
+  concurrent group. For a handful of independent calls you can still just call the tools side by
+  side. Arguments are fixed when you send the batch: a step cannot use an earlier step's result.
+  on_error: "stop" (default; the remaining steps are skipped) or "continue". Each call is checked
+  and run exactly as if you had called that tool directly (same permissions, user asks and limits),
+  so a denied call is an error step. Only your own scigent tools can be batched (tool = its name,
+  e.g. "code_read"); built-in tools such as Read or Bash, unknown names, and a nested batch reject
+  the whole batch before anything runs. At most 32 calls per batch. Returns {n_ok, n_error,
+  n_skipped, results:[{step, call?, tool, status: ok|error|skipped, result}]} in batch order, each
+  result being the tool's normal result.
+used_for:
+  - an ordered sequence of tool calls (edit, then run the build, then run the tests)
+  - an ordered sequence that includes a group of independent calls run concurrently
+not_used_for:
+  - chaining a call on an earlier call's result (arguments are fixed when the batch is sent)
+  - built-in tools such as Read, Write or Bash
+examples:
+  - input:
+      steps:
+        - tool: code_edit
+          args: {id: "r12", text: "..."}
+        - parallel:
+            - tool: code_search
+              args: {query: "old_name"}
+            - tool: code_find
+              args: {name: "new_name"}
+        - tool: bash
+          args: {command: "pytest -q tests/test_x.py"}
+      on_error: stop
+    output: "{n_ok:4, n_error:0, n_skipped:0, results:[{step:1, tool:'code_edit', status:'ok', result:'...'}, {step:2, call:1, tool:'code_search', status:'ok', result:'...'}, {step:2, call:2, tool:'code_find', status:'ok', result:'...'}, {step:3, tool:'bash', status:'ok', result:'...'}]}"
+    context: "An edit, two concurrent lookups, then the tests, in that order"
+latency_ms: 1000
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.tools.batch:batch"

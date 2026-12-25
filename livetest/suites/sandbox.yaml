@@ -1,0 +1,75 @@
+name: sandbox
+# LIVE verification suite for the sandbox cluster (run_python / get_variables / clear_state) — SOFT-2102.
+# Drives the REAL scigent_host worker end-to-end so we SEE the hardening working, and can re-run it any time:
+#   - persistent namespace survives across turns (the core run_python claim),
+#   - F3: stderr is surfaced to the model (no longer silently dropped),
+#   - F1 (the marquee): a timed-out run leaves NO phantom state in the shared namespace,
+#   - F2: a non-positive timeout is clamped, not spuriously tripped,
+#   - clear_state resets the namespace.
+#
+# mode: chat is REQUIRED — one multi-turn pty session keeps the persistent namespace alive across cases,
+# which is exactly what the sandbox's contract (and F1) is about. The Expect hints are advisory aids for
+# the judging Claude session (the harness captures and presents; Claude judges) — never autonomous verdicts.
+#
+# Run (needs a real worker LLM + local Postgres up); once per backend to cover both dispatch seams:
+#   SCIGENT_LIVE_SMOKE=1 SCIGENT_WORKER_BACKEND=claude_code scigent livetest run livetest/suites/sandbox.yaml
+#   SCIGENT_LIVE_SMOKE=1 SCIGENT_WORKER_BACKEND=api         scigent livetest run livetest/suites/sandbox.yaml
+mode: chat
+per_turn_timeout_s: 240
+cases:
+  - id: persist_set
+    # Turn 1 of the persistence check — assign a variable and nothing else.
+    prompt: >-
+      Use the run_python tool to execute exactly this and nothing else:  kras_hits = 41
+      Then just confirm it ran.
+    expect:
+      tool_fired: [run_python]
+
+  - id: persist_read
+    # Turn 2 — the variable from the previous turn must still be in the namespace.
+    prompt: >-
+      Now use run_python to execute exactly:  print(kras_hits + 1)
+      What number did it print?
+    expect:
+      contains: ["42"]
+      tool_fired: [run_python]
+
+  - id: stderr_surfaced
+    # F3 — text written to stderr (warnings, library noise) must be visible to you, not dropped.
+    prompt: >-
+      Use run_python to execute exactly:
+      import sys, warnings; print("STDOUT_OK"); sys.stderr.write("SANDBOX_STDERR_MARKER\n")
+      Report verbatim anything that appeared on standard error.
+    expect:
+      contains: ["SANDBOX_STDERR_MARKER"]
+      tool_fired: [run_python]
+
+  - id: timeout_reports
+    # F1/F2 — a run that exceeds its timeout must report a timeout (not hang, not silently succeed).
+    # The body keeps working past the 1s budget and would set `phantom` if the namespace were shared.
+    prompt: >-
+      Use run_python with timeout=1 to execute exactly this multi-line program:
+      import time
+      for i in range(20):
+          time.sleep(0.2)
+          phantom = i
+      Did it time out? Report exactly what the tool returned.
+    expect:
+      tool_fired: [run_python]
+
+  - id: timeout_no_phantom
+    # F1 (the marquee) — after that timeout the persistent namespace must be CLEAN: `phantom` must NOT exist.
+    prompt: >-
+      Use get_variables to list the namespace, then use run_python to execute exactly:  print("phantom" in dir())
+      Is the variable `phantom` present? It must NOT be — a timed-out run should leave no phantom state.
+    expect:
+      contains: ["False"]
+      tool_fired: [get_variables, run_python]
+
+  - id: clear_resets
+    # clear_state must wipe user variables (and silently re-arm the sandbox — verified in the unit suite).
+    prompt: >-
+      Use clear_state to reset the sandbox, then use get_variables. Are kras_hits and the other
+      earlier variables gone now?
+    expect:
+      tool_fired: [clear_state, get_variables]

@@ -1,0 +1,36 @@
+name: run_script
+qualified_name: scigent.bio_tools.code.script_runner.run_script
+category: sandbox
+tags: [sandbox, execution, python, asynchronous, killable]
+semantic_description: >
+  Run a Python file already authored in the active session workspace as a
+  killable driver-local OS subprocess.
+
+  Returns immediately with a run_id; the completion is delivered as a background
+  wake. The subprocess has a bounded timeout and memory budget, writes only to
+  its run-scoped OUTPUT_DIR, and does not share run_python's persistent
+  namespace.
+used_for:
+  - Running a longer authored analysis without holding the current agent turn
+  - Work that must be independently stoppable and memory bounded
+not_used_for:
+  - Small iterative snippets that need a persistent namespace; use run_python
+examples:
+  - input:
+      python_file: analyses/fit_model.py
+      timeout_seconds: 900
+      max_rss_mb: 2048
+    output:
+      ok: true
+      kind: local_script
+      run_id: lsr_example
+      status: running
+    context: Run a pre-authored analysis asynchronously with reduced caller limits.
+latency_ms: 1000
+compute_class: local
+volatile: true
+fs_effect: external  # runs a script against files on disk: wait for pending code-dev buffered edits first
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.code.script_runner:run_script"

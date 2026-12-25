@@ -1,0 +1,152 @@
+name: package-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "branding/icons/**"
+      - "branding/svg/**"
+      - ".github/workflows/package-*.yml"
+      - "pyproject.toml"
+      - "scigent/platforms/qt/**"
+      - "scigent/session_host/**"
+      - "scigent/share/**"
+      - "scigent/state/**"
+      - "alembic/**"
+
+concurrency:
+  group: package-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      # Optional: a token that can read private git deps pinned in pyproject [tool.uv.sources].
+      DEPS_TOKEN: ${{ secrets.PACKAGING_DEPS_TOKEN }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Private git dependencies ([tool.uv.sources])
+        if: ${{ env.DEPS_TOKEN != '' }}
+        run: git config --global url."https://x-access-token:${env:DEPS_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      # cl.exe + nmake.exe + rc.exe on PATH for the pgvector build and the Scigent.exe stub.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Inno Setup
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Cache PostgreSQL + pgvector build
+        uses: actions/cache@v4
+        with:
+          path: packaging/build/windows/pgsql-*
+          key: pg-windows-${{ runner.arch }}-${{ hashFiles('packaging/versions.env', 'packaging/postgres/*') }}
+
+      - name: Build zip + installer
+        run: ./packaging/windows/build_windows.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scigent-windows-x64
+          path: |
+            packaging/build/windows/*.zip
+            packaging/build/windows/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+      # docs/PACKAGING_ICONS.md section 4: the exe resource, shortcuts and installer use the brand .ico.
+      - name: Icons
+        run: |
+          $ico = "packaging/build/windows/Scigent/scigent.ico"
+          if (-not (Test-Path $ico)) { throw "missing $ico" }
+          $want = (Get-FileHash branding/icons/scigent.ico -Algorithm SHA256).Hash
+          if ((Get-FileHash $ico -Algorithm SHA256).Hash -ne $want) { throw "scigent.ico differs from branding/icons/scigent.ico" }
+          if ((Get-FileHash packaging/build/windows/Scigent/icons/scigent.ico -Algorithm SHA256).Hash -ne $want) { throw "bundle icons/scigent.ico differs" }
+
+      # Non-blocking until the app imports on Windows: scigent/bio_tools/code/script_supervisor.py
+      # binds os.killpg as a default argument (POSIX-only) and scigent/gateway/runner.py imports it
+      # during gateway init. See packaging/OPEN_QUESTIONS.md "Required app changes".
+      # Headless boot-and-exit: initdb -> postgres -> alembic -> scigent.session_host.smoke -> stop.
+      - name: Smoke test (headless)
+        continue-on-error: true
+        run: |
+          & packaging/build/windows/Scigent/python/python.exe -s -E packaging/build/windows/Scigent/launcher/launch.py --smoke-test --data-dir "$env:RUNNER_TEMP\scigent-smoke"
+          exit $LASTEXITCODE
+
+      # Blocking: needs no database and no gateway import (FakeCore).
+      - name: Qt smoke (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & packaging/build/windows/Scigent/python/python.exe -s -E packaging/qt_smoke.py --bundle-root packaging/build/windows/Scigent
+          exit $LASTEXITCODE
+
+      - name: Scigent.exe stub
+        run: |
+          $exe = Get-Item packaging/build/windows/Scigent/Scigent.exe
+          if ($exe.VersionInfo.ProductName -ne "Scigent") { throw "Scigent.exe has no version resource" }
+          # GUI subsystem: Start-Process waits for the stub, which waits for pythonw and forwards its exit code.
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--dry-run", "--data-dir", "$env:RUNNER_TEMP\stub-dry" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Scigent.exe --dry-run exited $($p.ExitCode)" }
+
+      # Blocking: Scigent.exe -> pythonw -> launcher -> Qt -> MainWindow with the scripted FakeCore
+      # (no DB). --dry-run above never loads Qt; this does, through the shipped entry point.
+      - name: UI smoke through Scigent.exe (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = Get-Item packaging/build/windows/Scigent/Scigent.exe
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--ui-smoke", "--fake-core", "--data-dir", "$env:RUNNER_TEMP\scigent-fake-smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Scigent.exe --ui-smoke --fake-core exited $($p.ExitCode)" }
+
+      - name: Launcher tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          uv pip install --python packaging/build/windows/Scigent/python/python.exe --target "$env:RUNNER_TEMP\testdeps" "pytest>=8" "pytest-qt>=4.4"
+          $env:PYTHONPATH = "$env:RUNNER_TEMP\testdeps;$PWD\packaging\build\windows\Scigent\app"
+          & packaging/build/windows/Scigent/python/python.exe -s -m pytest packaging/launcher/tests -q -p no:cacheprovider
+          exit $LASTEXITCODE
+
+      # Full desktop stack (postgres -> migrations -> in-process RealCore -> MainWindow); non-blocking
+      # like the headless smoke above, for the same reason (OPEN_QUESTIONS.md).
+      - name: UI smoke (qt, full stack)
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & packaging/build/windows/Scigent/python/python.exe -s -E packaging/build/windows/Scigent/launcher/launch.py --ui-smoke --data-dir "$env:RUNNER_TEMP\scigent-ui-smoke"
+          exit $LASTEXITCODE
+
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scigent-windows-smoke-logs
+          path: |
+            ${{ runner.temp }}/scigent-smoke/logs
+            ${{ runner.temp }}/scigent-ui-smoke/logs
+            ${{ runner.temp }}/scigent-fake-smoke/logs
+          if-no-files-found: ignore

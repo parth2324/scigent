@@ -1,0 +1,22 @@
+name: report_reviewer
+slash: null                        # not user-invokable; the default completion-review rubric
+display_description: >-
+  Experiment-report auditor — checks a synthesized report against its evidence, flagging claims it
+  does not support and a verdict or grade it does not justify.
+description: >
+  Independent auditor of the synthesized experiment report. Flags claims not
+  supported by the evidence and checks the verdict/grade are justified. Pure text dialog.
+reviewer_scope_evidence: >-
+  Text-only experiment-report auditor; checks evidence support and verdict/grade justification,
+  and calls no tools.
+version: 1.0.0
+tags: [reviewer, report, methodology]
+is_review_agent: true
+system_prompt_path: prompts/report_reviewer.md
+capability_profile: inert          # SOFT-2400: prompt-only; no production path gives it tools
+tool_scope: []
+tool_reachable: []                 # HARD - prompt container; review/completion_cycle.py borrows this
+                                   # prompt via system_prompt_for() and never builds an agent (SOFT-2346).
+skill_scope: []
+review_gates: []
+requires_clarify: false

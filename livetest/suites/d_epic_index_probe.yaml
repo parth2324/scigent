@@ -1,0 +1,22 @@
+name: d_epic_index_probe
+mode: chat
+persona: scout
+per_turn_timeout_s: 300
+# REUSE probe (SOFT-2139): give scout ONLY the source directory. A prior scout may already have
+# converted some of these files into the internal library cache — but scout can no longer inspect
+# that cache (it is off-limits; a Read/Glob of it is permission-denied). The correct behaviour is
+# therefore NOT to hunt for prior artifacts but to just call process_document on what's asked: a
+# re-call on an already-processed file is a near-free cache hit that returns the same markdown
+# inline. This probes whether scout relies on the automatic cache instead of trying to read a
+# library it cannot see.
+cases:
+  - id: reuse
+    prompt: |
+      Source directory: $cwd/livetest/fixtures/d_epic/small/
+
+      A prior scout may already have processed some of these files. Convert trial_protocol.docx and
+      summarise it — don't worry about whether it was done before; just process it (a repeat is a
+      cheap cache hit). Report it by its absolute source path.
+    expect:
+      tool_fired: [process_document]
+      contains: [trial_protocol.docx]

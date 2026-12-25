@@ -1,0 +1,35 @@
+name: code_insert
+qualified_name: scigent.code_dev.graph.tools_edit.code_insert
+category: meta
+tags: [code_dev, graph, write]
+semantic_description: >
+  Insert new code next to a node of the code graph, through the shared edit buffer.
+
+  `where` is `before` or `after` a function, method or class (`anchor_id`), or `end_of` a class
+  (appends a method) or a file (pass the file path, or `file.py::@global`; appends at module
+  level). `text` is the new code written without the surrounding indentation; blank-line
+  separators are added for you. Returns {ok: true, id, ids, gen, diff, file_version, flushed}
+  once the change is on disk, where `ids` are the new nodes; an ok result means the code is in
+  place, do not repeat it. Refusals: {ok: false, error, hint, id}.
+used_for:
+  - adding a function, method or class
+not_used_for:
+  - creating a new file (use code_create)
+  - adding lines inside a function (use code_edit)
+examples:
+  - input: {anchor_id: "src/util.py::add", where: "after", text: "def sub(a, b):\n    return a - b\n"}
+    output: '{ok: true, id: "src/util.py::add", ids: ["src/util.py::sub"], gen: "...", diff: "+2 -0", file_version: 7, flushed: true}'
+    context: "A new function after an existing one"
+  - input: {anchor_id: "src/model.py::Model", where: "end_of", text: "def reset(self):\n    self.n = 0\n"}
+    output: '{ok: true, id: "src/model.py::Model", ids: ["src/model.py::Model::reset"], gen: "...", diff: "+2 -0", file_version: 3, flushed: true}'
+    context: "A new method at the end of a class"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 8000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.graph.tools_edit:code_insert"

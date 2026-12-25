@@ -1,0 +1,99 @@
+{
+  "name": "indigo",
+  "description": "Baseline: the built-in indigo palette, value for value (loading it changes nothing).",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#4F46E5",
+      "on_accent": "#FFFFFF",
+      "accent_fill": "#EEF0FD",
+      "surface": "#F6F7F9",
+      "user_bubble": "#F1F3F5",
+      "code_bg": "#F4F4F5",
+      "code_border": "#E4E4E7",
+      "muted": "#6B7280",
+      "text": "#1F2328",
+      "paper": "#FFFFFF",
+      "find_match": "#FFF3A0",
+      "syntax_code": "#116329",
+      "syntax_alt": "#8250DF",
+      "doc_base": "#FFFFFF",
+      "doc_text": "#1F2328",
+      "window": "#F3F3F3",
+      "window_base": "#FFFFFF",
+      "window_alt": "#F6F7F9",
+      "button": "#FBFBFB",
+      "tooltip": "#FFFFFF",
+      "placeholder": "#6B7280",
+      "disabled": "#A0A4AB"
+    },
+    "status": {
+      "running": "#4F46E5",
+      "needs_you": "#D97706",
+      "done": "#16A34A",
+      "failed": "#DC2626",
+      "stopped": "#6B7280",
+      "warn": "#D97706"
+    },
+    "status_text": {
+      "running": "#4F46E5",
+      "needs_you": "#B45309",
+      "done": "#15803D",
+      "failed": "#B91C1C",
+      "stopped": "#4B5563",
+      "warn": "#B45309"
+    },
+    "flash": {
+      "stopping": "#DC2626",
+      "started": "#16A34A",
+      "finished": "#22C55E"
+    }
+  },
+  "dark": {
+    "palette": {
+      "accent": "#818CF8",
+      "on_accent": "#0B0D12",
+      "accent_fill": "#23264A",
+      "surface": "#1C1F24",
+      "user_bubble": "#262A31",
+      "code_bg": "#17191D",
+      "code_border": "#2A2E35",
+      "muted": "#9CA3AF",
+      "text": "#E6E8EB",
+      "paper": "#FFFFFF",
+      "find_match": "#7A6A00",
+      "syntax_code": "#7EE787",
+      "syntax_alt": "#D2A8FF",
+      "doc_base": "#0D1117",
+      "doc_text": "#E6EDF3",
+      "window": "#202227",
+      "window_base": "#16181C",
+      "window_alt": "#1C1F24",
+      "button": "#2A2D33",
+      "tooltip": "#2A2D33",
+      "placeholder": "#8B919A",
+      "disabled": "#6B7079"
+    },
+    "status": {
+      "running": "#818CF8",
+      "needs_you": "#FBBF24",
+      "done": "#4ADE80",
+      "failed": "#F87171",
+      "stopped": "#9CA3AF",
+      "warn": "#FBBF24"
+    },
+    "status_text": {
+      "running": "#818CF8",
+      "needs_you": "#FBBF24",
+      "done": "#4ADE80",
+      "failed": "#F87171",
+      "stopped": "#9CA3AF",
+      "warn": "#FBBF24"
+    },
+    "flash": {
+      "stopping": "#F87171",
+      "started": "#22C55E",
+      "finished": "#86EFAC"
+    }
+  }
+}

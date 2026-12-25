@@ -1,0 +1,32 @@
+name: code_create
+qualified_name: scigent.code_dev.file_tools.code_create
+category: meta
+tags: [code_dev, files, write]
+semantic_description: >
+  Create a new file through the shared edit buffer; refused if the file already exists.
+
+  `path` is relative to your active directory or absolute; missing parent directories are
+  created. Returns {ok: true, path, changed, file_version, flushed} once the file is on disk; an ok
+  result means the file exists, do not repeat it. The `notice` field works as in code_write_file.
+  Refusals: {ok: false, error, hint, path}.
+used_for:
+  - adding a new module, test or config file
+not_used_for:
+  - changing an existing file (use code_write_file)
+examples:
+  - input: {path: "tests/test_util.py", text: "from util import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n"}
+    output: '{ok: true, path: "tests/test_util.py", changed: ["tests/test_util.py::@global", "tests/test_util.py::test_add"], file_version: 1, flushed: true}'
+    context: "Adding a test file"
+  - input: {path: "src/util.py", text: "..."}
+    output: '{ok: false, error: "STALE", hint: "the file already exists; ...", path: "src/util.py"}'
+    context: "The file is already there"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 8000
+fs_effect: buffered  # written through the region buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.file_tools:code_create"

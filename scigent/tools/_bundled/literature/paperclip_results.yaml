@@ -1,0 +1,30 @@
+name: paperclip_results
+qualified_name: scigent.bio_tools.paperclip.paperclip_results
+category: literature
+tags: [literature, results, search-results, map-results, paperclip]
+semantic_description: >
+  Retrieve an s_* saved search result or the complete per-paper answers from an m_* map result.
+
+  Only direct retrieval by id is exposed; listing, export, import, and save options are unavailable.
+  Requires PAPERCLIP_API_KEY.
+used_for:
+  - Retrieving a saved search query and its papers by s_* id
+  - Retrieving the complete per-paper answers after paperclip_map returns an m_* id
+not_used_for:
+  - Listing all saved results
+  - Saving, exporting, or importing service-side files or bundles
+  - Searching for papers (use paperclip_search)
+  - Synthesizing map results (use paperclip_reduce)
+examples:
+  - input:
+      result_id: "m_4a2b61f6"
+    output: "{output: 'Complete per-paper map answers...'}"
+    context: "Retrieve every answer after a per-paper screen"
+latency_ms: 5000
+compute_class: local
+requires_credentials: [PAPERCLIP_API_KEY]
+scope_gate_credentials: true
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.paperclip:paperclip_results"

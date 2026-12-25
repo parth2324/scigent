@@ -1,0 +1,25 @@
+name: skill_promote
+qualified_name: scigent.bio_tools.skills_runtime.skill_promote
+category: meta
+tags: [skills, authoring, meta, self-improvement]
+volatile: true  # mutates skill state (promotes a draft to active) — must bypass the tool-result cache (epic k / SOFT-1721)
+semantic_description: >
+  Promote a draft skill (authored via skill_manage status='draft') to active so
+  it becomes visible in the skill index and loadable.
+
+  Re-scans the file before
+  promoting. Use after reviewing a proposed draft skill.
+used_for:
+  - approving a proposed draft skill so it goes live
+not_used_for:
+  - creating a skill (use skill_manage)
+examples:
+  - input: {name: my-qc-recipe}
+    output: '{"ok": true, "name": "my-qc-recipe", "status": "active"}'
+    context: "Approving a previously drafted skill"
+latency_ms: 20
+compute_class: local
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.skills_runtime:skill_promote"

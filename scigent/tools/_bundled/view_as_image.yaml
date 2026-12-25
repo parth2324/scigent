@@ -1,0 +1,55 @@
+name: view_as_image
+qualified_name: scigent.bio_tools.documents.view_page.view_as_image
+category: documents
+tags: [documents, vision, pdf]
+# API-backend only: the image-block passthrough that makes this useful lives in
+# _invoke_tool (D10, SOFT-2164). The claude_code subprocess worker never hits that
+# path. The scout persona (D8) uses backend: anthropic, so this is viable there.
+volatile: true  # renders on every call — non-deterministic; must bypass the tool-result cache
+image_result: true  # returns Anthropic image content-block(s) passed through raw by D10 (SOFT-2164)
+max_result_size_chars: 0  # image-block results are already cap-exempt (D10), but text error returns must not be truncated either
+inject_project_context: true  # kernel injects project_id (int) + project_name (str) from the session profile
+semantic_description: >
+  Render a PDF page or page range, or open an image file, so you can actually *see* figures,
+  scans, diagrams, and charts. Returns one image block per page/file.
+
+  Use it for any visual material that text extraction cannot capture; the image blocks are passed
+  directly to the model.
+  Use `page=N` (1-based) for a single PDF page, or `pages="1-3"` for a range (up to 5 pages per
+  call — returns multiple image blocks). For image files (.png/.jpg/.jpeg/.gif/.webp) omit page/pages.
+  Use this to open ⟨needs-vision: <path> — <where>⟩ markers emitted by process_document,
+  or to inspect any standalone image file.
+  Always pass an absolute `path` (there is no working directory to resolve a relative one against).
+  PDF rendering scales to a max long-edge of ~1568 px by default (Anthropic recommended).
+  Rendered PNGs are cached automatically in a durable per-project cache and reused on subsequent
+  calls, so subsequent passes skip re-rendering entirely — the cache is internal (you neither name
+  nor read it; you just call the tool and a repeat is a near-free cache hit).
+  Annotation-first: if a prior pass stored a text equivalent for a page (via annotate_render), this
+  returns THAT complete-as-possible TEXT instead of the image, so you read it first and decide —
+  set prefer_text=false only when the text is insufficient and you genuinely need to see the pixels.
+used_for:
+  - opening ⟨needs-vision⟩ markers emitted by process_document (scanned PDF pages, embedded figures)
+  - inspecting a PDF page directly to understand a figure, table, or diagram
+  - viewing a standalone image file (png, jpg, jpeg, gif, webp)
+  - confirming visual content in a document the text extractor could not render
+not_used_for:
+  - extracting text from PDFs or documents (use process_document instead)
+  - opening non-image, non-PDF file types (.docx, .xlsx, .txt, etc.)
+  - rendering more than 5 pages at once (split into multiple calls)
+examples:
+  - input: {path: "/data/reports/report.pdf", page: 3}
+    output: "[image block — PNG of page 3]"
+    context: "process_document emitted ⟨needs-vision: /data/reports/report.pdf — page 3⟩"
+  - input: {path: "/data/figures/figure.png"}
+    output: "[image block — PNG of the image file]"
+    context: "Scout needs to see a standalone figure in the source directory"
+  - input: {path: "/data/decks/slides.pdf", pages: "1-3"}
+    output: "[3 image blocks — pages 1–3 as PNGs]"
+    context: "User wants to see the first three slides"
+latency_ms: 500
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.documents.view_page:view_as_image"

@@ -1,0 +1,93 @@
+name: memory
+qualified_name: scigent.bio_tools.memory
+category: meta
+tags: [memory, recall, facts, remember, preferences, lifecycle]
+semantic_description: |
+  Store durable project facts and standing preferences across sessions.
+  Use the project store (scope='project') for facts and USER.md (scope='user') for each standing
+  preference; search/list recalls them across sessions. Proactively save preferences about
+  tone, format, language, workflow, and what to avoid in the moment they are stated. Corrections and
+  frustrations are standing directives. Also save durable conventions, constraints, environment
+  details, and project decisions. Skip raw dumps, trivial rediscoverable facts, and per-turn state.
+
+  TRANSIENT-STATE RULE: Never store mutable task or lifecycle state as a project fact, including whether a task, step, attempt, job, or session is planned, queued, dispatched, running, blocked, failed, completed, or done; read current state from its authoritative subsystem instead.
+  AUTHORITY-REPAIR RULE: When an authoritative source contradicts a recalled project fact, copy its [pN] handle verbatim into id; supersede it only with a corrected durable replacement, or retract it when it is stale or no longer true and no durable replacement belongs in memory.
+  DELEGATED-SOURCE RULE: project add/supersede writes grounded in delegated children list their
+  ids in `source_child_session_ids`.
+
+  SCIENTIFIC LEADS (scope='project', category='lead') are unresolved durable scientific questions, not findings, conclusions, tasks, promises, plan steps, or work-status records.
+    • CAPTURE AT THE EVENT: When a lead is deliberately parked or a deeper-work offer is declined, add it immediately when the memory call is legal; do not wait for wrap-up, and do not write an unanswered offer merely because it was offered.
+    • DURABLE BODY — use exactly: `Question: <durable scientific question ending with ?> Why it matters: <evidence or reasoning that made it material>. Reopen if: <specific new evidence or condition that would justify pursuing it>.`
+    • QUESTION, NOT STATUS OR FINDING: The fact body contains none of the host-only dispositions (`open`, `parked-with-reopening-evidence`, `consolidated`, `dead`), no TODO or task/step status, no `Finding:` or conclusion, and no declarative claim that the proposed relationship is established.
+    • UPDATE, DON'T ABANDON: Search for the visible [pN] handle and supersede in place when the question, basis, or reopening evidence changes; never add-and-leave a sibling. Retract the lead when it is resolved, or once the session ledger tracks the question as an active question.
+
+  Actions: `add` needs content (scope defaults to project); `supersede` needs content, scope, and the
+  received complete `[p<id>]`/`[u<id>]` handle; `retract` needs that handle; `confirm` reinforces one user
+  preference; `pin`/`unpin` take a project `[p<id>]` handle; `search` needs query and returns project
+  matches; `list` requires project/user scope.
+  PROJECT MEMORY IN THE PROMPT: each session's system prompt carries project facts under a small
+  budget: pinned facts first, then facts most often superseded or re-added, then the newest. Pin only a
+  fact every future session needs; unpin it once it stops being one.
+  Never invent an id or extract its digits. User categories are identity, preference, constraint,
+  or glossary (invalid values become preference); project categories are free labels. Every result
+  has `ok`; failures include `error`.
+used_for:
+  - recording a standing user preference or directive (add, scope='user')
+  - capturing a user correction or frustration as a durable directive in the moment (add, scope='user')
+  - replacing an existing preference with updated content (supersede, scope='user', id)
+  - forgetting a standing preference the user no longer wants (retract, scope='user', id)
+  - reinforcing a standing preference the user restates without replacing it (confirm, id)
+  - remembering a project convention, quirk, or decision for future sessions (add, scope='project')
+  - updating a stored project fact when it changes (supersede, scope='project', id)
+  - forgetting a stale or wrong project fact (retract, scope='project', id)
+  - keeping a project fact in every session's system prompt (pin, id), or releasing it (unpin, id)
+  - recalling project facts relevant to the current turn (search)
+  - browsing project facts or user prefs to find an id (list, scope='project'|'user')
+not_used_for:
+  - per-turn task progress or completed-work logs (ephemeral, not memory)
+  - large raw data dumps (store artifacts elsewhere)
+  - authoring reusable procedures (use skill_manage)
+examples:
+  - input: {action: "add", content: "Answer concisely and skip the preamble", category: "preference", scope: "user"}
+    output: '{"ok": true, "routed": "user_prefs", "accepted": true, "added": ["[u3] Answer concisely and skip the preamble (2026-07-27 21:13:30)"]}'
+    context: "Record a standing directive the moment the user states it (scope='user')"
+  - input: {action: "supersede", content: "Prefers polars over pandas for all data work", category: "preference", scope: "user", id: "[u12]"}
+    output: '{"ok": true, "routed": "user_prefs", "accepted": true, "added": ["[u13] Prefers polars over pandas (2026-07-27 21:13:30)"], "retracted": ["[u12] prefers pandas (2026-07-26 10:00:00)"]}'
+    context: "Replace an existing user pref — USER.md showed `[u12] prefers pandas`; supersede retires it and stores the new row"
+  - input: {action: "retract", id: "[u12]", scope: "user"}
+    output: '{"ok": true, "routed": "user_prefs", "action": "retract", "accepted": true, "retracted": ["[u12] prefers pandas (2026-07-26 10:00:00)"]}'
+    context: "Forget a standing preference the user no longer wants"
+  - input: {action: "confirm", id: "[u7]"}
+    output: '{"ok": true, "routed": "user_prefs", "action": "confirm", "accepted": true, "confirmed": ["[u7] Answer concisely and skip the preamble (2026-07-27 21:13:30)"]}'
+    context: "Reinforce a standing preference the user just restated, without adding a duplicate"
+  - input: {action: "add", content: "This project standardizes on polars, not pandas", category: "project"}
+    output: '{"ok": true, "id": "[p1]", "deduped": false}'
+    context: "Record a project decision (scope='project', the default)"
+  - input: {action: "add", content: "An incorporated analysis supports this durable result", category: "biology", source_child_session_ids: ["child-session-id"]}
+    output: '{"ok": true, "id": "[p2]", "deduped": false}'
+    context: "Ground a project fact in a server-validated incorporated delegated Result"
+  - input: {action: "supersede", scope: "project", id: "[p1]", content: "This project uses polars, but keeps pandas for a few legacy notebooks"}
+    output: '{"ok": true, "id": "[p1]", "action": "supersede"}'
+    context: "Update a project fact in place by its id"
+  - input: {action: "search", query: "polars pandas project", k: 5}
+    output: '{"ok": true, "count": 1, "results": [{"content": "[p1] This project standardizes on polars, not pandas", "category": "project", "scope": "project", "score": 0.42}]}'
+    context: "Recall by reusing the fact's words; the [p<id>] prefix in content is the id for future actions"
+  - input: {action: "pin", id: "[p1]"}
+    output: '{"ok": true, "id": "[p1]", "action": "pin", "pinned": true}'
+    context: "Keep a project fact every future session needs in the system prompt"
+  - input: {action: "retract", scope: "project", id: "[p1]"}
+    output: '{"ok": true, "id": "[p1]", "action": "retract"}'
+    context: "Forget a project fact you own, by its id"
+  - input: {action: "list", scope: "project", k: 50}
+    output: '{"ok": true, "count": 1, "results": [{"content": "[p1] This project standardizes on polars, not pandas", "category": "project", "scope": "project"}]}'
+    context: "Browse project facts; the [p<id>] prefix in content is the id for supersede/retract"
+  - input: {action: "list", scope: "user"}
+    output: '{"ok": true, "count": 1, "results": [{"content": "[u3] Answer concisely and skip the preamble", "category": "preference", "scope": "user"}]}'
+    context: "Browse active user preferences — the [u<id>] prefix in content is the id for supersede/retract/confirm"
+latency_ms: 50
+compute_class: local
+volatile: true
+always_available: true
+mcp_server: infra
+version: "2.4.0"
+impl: "scigent.bio_tools.memory:memory"

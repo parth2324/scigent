@@ -1,0 +1,36 @@
+name: paperclip_grep
+qualified_name: scigent.bio_tools.paperclip.paperclip_grep
+category: literature
+tags: [literature, grep, regex, full-text, extraction, paperclip]
+semantic_description: >
+  Extract lines matching one pre-nameable pattern from a canonical absolute PaperClip paper path.
+
+  Patterns are extended regex (ERE) by default — alternation, +, ?, () and {} work as written; set
+  extended=false for basic regex.
+
+  Use a pre-nameable narrow pattern for extraction; a hit is a lead, not a finding, so read its
+  enclosing section before citing, and retry synonyms after a zero match. Requires
+  PAPERCLIP_API_KEY.
+used_for:
+  - Finding a named drug, dose, endpoint, cohort, gene, or numerical claim in indexed full text
+  - Pinning a load-bearing number after broad screening or section reading
+  - Retrying aliases and synonyms when an initial pattern has zero matches
+not_used_for:
+  - Treating a matched line as citation-ready evidence without its enclosing section
+  - Mechanism, novelty, critique, or consensus questions without a pre-nameable pattern
+  - Reading a complete argument-bearing section (use paperclip_ls then paperclip_read)
+examples:
+  - input:
+      pattern: "cohort|tumou?r type"
+      path: "/papers/PMC12520105/content.lines"
+      ignore_case: true
+    output: "{output: '42: Five cohorts enrolled...'}"
+    context: "An alternation matches with no flag — grep is extended regex by default"
+latency_ms: 5000
+compute_class: local
+requires_credentials: [PAPERCLIP_API_KEY]
+scope_gate_credentials: true
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.paperclip:paperclip_grep"

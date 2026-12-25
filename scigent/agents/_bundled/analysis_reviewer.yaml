@@ -1,0 +1,26 @@
+name: analysis_reviewer
+slash: null                        # not user-invokable; borrowed by the completion-review cycle
+display_description: >-
+  Computational-analysis completion auditor — reviews a drug-discovery or omics deliverable for
+  claim discipline, so predictions are not read as measured fact.
+description: >
+  Independent auditor of a computational-analysis deliverable (drug discovery, omics,
+  single-cell, variance). Audits the result's INTERNAL discipline on the text it presents — model
+  predictions labeled as predictions (not measured fact), numbers carrying their stated confidence,
+  no clinical/causal over-reach — WITHOUT demanding the raw artifact bundle (which the completion
+  cycle does not have; that is the exit gate's job). Sibling of report_reviewer, recalibrated for
+  stand-alone completion review (SOFT-2707). Pure text dialog.
+reviewer_scope_evidence: >-
+  Text-only completion auditor for computational-analysis deliverables; reviews internal
+  methodological discipline and claims, and calls no tools.
+version: 1.0.0
+tags: [reviewer, analysis, methodology]
+is_review_agent: true
+system_prompt_path: prompts/analysis_reviewer.md
+capability_profile: inert          # prompt-only; no production path gives it tools
+tool_scope: []
+tool_reachable: []                 # HARD - prompt container; the completion cycle borrows this prompt
+                                   # via system_prompt_for() and never builds an agent.
+skill_scope: []
+review_gates: []
+requires_clarify: false

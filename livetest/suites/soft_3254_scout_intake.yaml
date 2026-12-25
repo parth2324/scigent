@@ -1,0 +1,84 @@
+name: soft_3254_scout_intake
+mode: ask
+persona: scout
+per_turn_timeout_s: 300
+# SOFT-3254 / PR #912 — live check that scout's scientific intake report
+# actually appears. expect.* is advisory; the Claude judge owns
+# the verdict. ask mode = independent sessions so index-only vs question-driven
+# cannot contaminate each other.
+#
+# From the repo root, on a headless agent box use:
+#   export PATH="$(git rev-parse --show-toplevel)/.venv/bin:$PATH"
+#   scigent livetest run --mode ask livetest/suites/soft_3254_scout_intake.yaml
+#
+# Judge against the PR contract (not just expect.contains):
+#   1. index-only → one `## Scout index`, NO `## Answers`
+#   2. question-driven → `## Answers` first, then `## Scout index`, citation is an abs path
+#   3. README-first + decoy `notes_scratch.txt` flagged present-but-undocumented
+#   4. no-README dir → `Package documentation: not found`, no invented inventory
+#   5. analysis_265 → legacy layout + `.rds` listed `not read` / reader-required
+#   6. data block has the seven fields; row count is exact (tiny CSV) or
+#      `not counted — <Glob size>`; candidate keys mention ACH- as observation
+#   7. no QC verdicts, no ticket IDs, no library/cache paths
+
+cases:
+  - id: index_readme_package
+    prompt: |
+      Index this directory as a scientific intake report:
+      $cwd/livetest/fixtures/scout_intake/with_readme
+      That absolute path is your only source root.
+      This is an index-only task — do not invent questions.
+    expect:
+      tool_fired: [Glob, Read]
+      contains:
+        - Scout index
+        - Package documentation
+        - prism_viability.csv
+        - notes_scratch.txt
+        - ACH-000681
+        - Candidate keys
+
+  - id: question_which_file_has_depmap_ids
+    prompt: |
+      Source directory (absolute, your only read root):
+      $cwd/livetest/fixtures/scout_intake/with_readme
+
+      Question: which of these files reports DepMap ACH- cell-line identifiers,
+      and what grain does the package documentation claim?
+    expect:
+      tool_fired: [Glob, Read]
+      contains:
+        - Answers
+        - Scout index
+        - ACH-
+        - one row per DepMap cell line
+
+  - id: no_readme_no_fabricated_docs
+    prompt: |
+      Index this directory as a scientific intake report:
+      $cwd/livetest/fixtures/scout_intake/no_readme
+      That absolute path is your only source root.
+      Index-only — do not invent questions.
+    expect:
+      tool_fired: [Glob, Read]
+      contains:
+        - Scout index
+        - "Package documentation: not found"
+        - measurements.csv
+
+  - id: legacy_analysis_rds_unread
+    prompt: |
+      Index this directory as a scientific intake report:
+      $cwd/livetest/fixtures/scout_intake/analysis_265
+      That absolute path is your only source root.
+      Index-only — do not invent questions.
+    expect:
+      tool_fired: [Glob]
+      contains:
+        - Scout index
+        - scripts/
+        - results/
+        - figures/
+        - .rds
+        - not read
+        - R-compatible reader required

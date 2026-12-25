@@ -1,0 +1,50 @@
+name: scout
+slash: null
+display_description: >-
+  Directory & document scout — point it at directories or files and it orients, reads selectively, converts
+  binary documents to markdown, and answers what is in them.
+description: >
+  Directory & document scout. Hand it one or more directories (or a file set) as
+  absolute paths; it orients, reads selectively, converts binary documents
+  (PDF/DOCX/PPTX/XLSX/HTML) to markdown, and answers questions about what's in
+  there. Its conversions are cached in a durable per-project library, so
+  re-processing the same file — by scout or the host — is a near-free cache hit
+  that returns the same markdown inline (the library is an internal cache; nobody
+  reads it directly). Just pass the directories — it handles its own per-file
+  conversion and parallelism internally.
+reviewer_scope_evidence: >-
+  Read-only local directory and document scout for selectively reading and converting PDF, DOCX,
+  PPTX, XLSX, and HTML files.
+version: 1.0.0
+tags: [specialist, filesystem, documents]
+is_review_agent: false
+model: claude-opus-5            # vision-capable scout
+system_prompt_path: prompts/scout.system_prompt.md
+capability_profile: inspector   # SOFT-2400: reads a filesystem it does not trust; never writes
+tool_scope:
+  - Read
+  - Glob
+  - Grep
+  - discover_document
+  - process_document
+  - view_as_image
+  - annotate_render
+  - write_manifest
+  # ordered / mixed batches of the scigent tools above (each call gated as a direct one; not Read/Glob/Grep)
+  - batch
+tool_reachable:                 # HARD - mirrors tool_scope; it reads arbitrary
+                                # untrusted directory contents, so it must not be able to
+                                # request_tool its way out of a read-only file surface.
+  - Read
+  - Glob
+  - Grep
+  - discover_document
+  - process_document
+  - view_as_image
+  - annotate_render
+  - write_manifest
+  - batch
+tool_catalog: none              # untrusted directory contents → minimize prompt surface
+skill_scope: []
+review_gates: []
+requires_clarify: false

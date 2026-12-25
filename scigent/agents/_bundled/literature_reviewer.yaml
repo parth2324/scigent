@@ -1,0 +1,24 @@
+name: literature_reviewer
+slash: null                        # not user-invokable; borrowed by the completion-review cycle
+display_description: >-
+  Literature-review auditor — checks that a retrieval deliverable's claims are grounded in the
+  records it retrieved, flagging fabricated or mismatched citations.
+description: >
+  Independent auditor of a LITERATURE-REVIEW / retrieval deliverable. Flags claims
+  not grounded in the records the specialist retrieved (fabricated/mismatched citations, over-claims,
+  unhedged causation, internal contradictions) while REWARDING honest, correctly-hedged partial
+  answers. Sibling of report_reviewer, recalibrated for retrieval (SOFT-2707). Pure text dialog.
+reviewer_scope_evidence: >-
+  Text-only completion auditor for literature/retrieval deliverables; checks citation grounding,
+  hedging, and contradictions, and calls no tools.
+version: 1.0.0
+tags: [reviewer, literature, retrieval]
+is_review_agent: true
+system_prompt_path: prompts/literature_reviewer.md
+capability_profile: inert          # prompt-only; no production path gives it tools
+tool_scope: []
+tool_reachable: []                 # HARD - prompt container; the completion cycle borrows this prompt
+                                   # via system_prompt_for() and never builds an agent.
+skill_scope: []
+review_gates: []
+requires_clarify: false

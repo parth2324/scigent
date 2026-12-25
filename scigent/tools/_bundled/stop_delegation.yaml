@@ -1,0 +1,48 @@
+name: stop_delegation
+qualified_name: scigent.delegation.spawn.stop_delegation
+category: meta
+tags: [delegation, meta, control]
+semantic_description: >
+  Stop a sub-task you delegated AND get its work back. Pass the child_session_id from
+  delegate_task or check_delegations.
+
+  This does not merely signal: it cancels the child's live
+  background runs, aborts its in-flight model call, sets its cancel flag, and then gives it ONE
+  bounded final turn — with heavy tools withdrawn, so it cannot start anything new —
+  to report its partial findings. Use it instead of abandoning a child: abandoning leaves its
+  background work running and its findings unread. Returns {ok, stopped, stop_requested, state, status,
+  text, inflight_io_aborted, resumable, note} — `text` is the child's partial work so far, and
+  `degraded` appears when a teardown step could not be attempted.
+  `state` has THREE non-final values and one final one: "stopping" (signalled, its own work has not
+  returned yet), "winding_down" (its work returned and the final report turn is RUNNING NOW),
+  "unreachable" (no such live child here — nothing was signalled), "stopped" (nothing of it is
+  running). Do NOT tell the user the child is stopped while state is "stopping" or "winding_down" —
+  something is still running in both. For "winding_down", say it is finishing up / handing back its
+  findings, then poll get_delegation_result for the hand-back. Calling this twice is safe: the second
+  call never starts a second wind-down turn.
+used_for:
+  - stopping a background delegate_task that is no longer wanted, without stranding its work
+  - halting a child that is going down the wrong path but may have useful partial findings
+  - cancelling the background runs a delegated child left executing
+not_used_for:
+  - reading a child's result (use get_delegation_result)
+  - continuing an interrupted child (use resume_delegation)
+  - stopping your own session
+examples:
+  - input: {child_session_id: "sess_abc123"}
+    output: '{ok: true, stopped: false, stop_requested: true, state: "winding_down", text: "...partial...", note: "..."}'
+    context: "Host halting a background specialist: its background run is cancelled and it gets one turn to hand back findings — report it as finishing up, NOT as stopped"
+  - input: {child_session_id: "sess_live77"}
+    output: '{ok: true, stopped: false, state: "stopping", note: "cooperative ... not yet stopped"}'
+    context: "Child is inside an un-interruptible local computation, so it has not returned yet"
+  - input: {child_session_id: "sess_done99"}
+    output: '{ok: true, stopped: true, state: "stopped", note: "already finished — nothing was running to stop"}'
+    context: "Stop arriving after the child had already completed"
+latency_ms: 500  # SOFT-3118: the run-cancel step may make one remote call; the wind-down turn is async
+compute_class: local
+volatile: true  # live stop state changes between calls — must bypass the tool-result cache (epic k / SOFT-1718)
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.1.0"  # SOFT-3118: the verb now hands work back (cancel runs + wind-down turn)
+impl: "scigent.delegation.spawn:stop_delegation"

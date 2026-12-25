@@ -1,0 +1,53 @@
+name: write_manifest
+qualified_name: scigent.bio_tools.documents.manifest_tool.write_manifest
+category: documents
+tags: [documents, manifest, summary, library]
+# Scout-only. The MEANING half of the per-source manifest; discover_document writes the mechanical
+# half. The write target is recomputed from the SOURCE path via library_key — never LLM-supplied —
+# so it is inherently scoped to library/<proj>/<key>/manifest.json. project_id + project_name are
+# kernel-injected. write_layer merges, so a summary never erases the stored outline.
+volatile: true  # DELIBERATE, and the opposite call from annotate_render (volatile: false). This tool
+                # MUTATES durable state; caching its result would serve the first call's "stored"
+                # message to a LATER call carrying DIFFERENT summary text, and the write would never
+                # happen. annotate_render can be non-volatile because its cache key includes the
+                # description; here two calls on the same `path` with revised prose are the normal
+                # case (re-summarize after reading more of the file) and MUST both reach the disk.
+max_result_size_chars: 256  # the payload is a one-line receipt
+inject_project_context: true  # kernel injects project_id (int) + project_name (str) from session profile
+semantic_description: >
+  Record what one source file IS and why it matters, into its durable manifest.
+
+  Call it once per file, after discover_document and after whatever reading you did of that file,
+  before you move on to the next one. Pass the same absolute `path`; the manifest location is
+  recomputed from it internally, so you never name or read the store yourself. Re-calling on the
+  same file replaces your earlier summary and leaves the outline discover_document recorded intact.
+
+  A good `summary` is one to three sentences and names: the document's genre and provenance (who
+  produced it, when), its subject — the named entities, assays, cohorts, or endpoints it covers —
+  and the questions it can answer. Concrete nouns beat adjectives: "IND-enabling toxicology package
+  for TAK-981 in cynomolgus, 2019, with PK tables" beats "a useful pharmacology document". Say so
+  plainly when a file turned out to be irrelevant, duplicated, or unreadable — that verdict is
+  worth as much as a positive one.
+
+  The summary outlives your session. A later agent surveying this directory reads it instead of
+  re-converting megabytes, so write for a reader who has never opened the file.
+used_for:
+  - recording what a document contains after you have discovered and read it
+  - building a durable per-directory index that survives beyond the current session
+  - noting that a file is irrelevant or unreadable so nobody re-converts it
+not_used_for:
+  - writing to source paths, arbitrary filesystem locations, or any caller-named file
+  - storing extracted document text (that stays in process_document's own cache)
+  - describing a single rendered page (that is annotate_render)
+examples:
+  - input: {path: "/data/reports/q3.pdf", summary: "ACME Q3 2024 investor deck, filed 2024-10-14. Revenue by segment, headcount, and FY25 guidance; the segment tables are on p4-6."}
+    output: "Manifest summary stored for q3.pdf (139 chars)."
+  - input: {path: "/data/inbox/scan.pdf", summary: "Unreadable: 40-page scan with no text layer and illegible handwriting in the margins. Nothing usable here."}
+    output: "Manifest summary stored for scan.pdf (105 chars)."
+latency_ms: 5
+compute_class: local
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.documents.manifest_tool:write_manifest"

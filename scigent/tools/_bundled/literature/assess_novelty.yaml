@@ -1,0 +1,42 @@
+name: assess_novelty
+qualified_name: scigent.novelty.assess_novelty
+category: literature
+tags: [novelty, prior-art, hypothesis, literature, triangulation, mechanistic, translational]
+semantic_description: >
+  Assess whether a research hypothesis is novel on two axes, mechanistic and translational,
+  returning a 0-1 score with the prior papers and trials it cites.
+
+  Assess the novelty of a research hypothesis on two axes — mechanistic and
+  translational — by expanding it into literature queries, retrieving prior art
+  (PubMed, OpenAlex; plus clinical trials for the translational
+  axis), extracting per-paper evidence, and triangulating a conservative verdict
+  (established / implied / gap / novel) per axis. Returns N = max(N_mech, N_trans)
+  in [0,1] with the cited papers and clinical programs. One shared source of truth
+  for novelty across brainstorm, the hypothesis pipeline, and campaigns.
+used_for:
+  - Judging whether a research hypothesis is novel versus already-established prior art
+  - Distinguishing mechanistic novelty from translational (clinical) novelty
+  - Surfacing the specific prior papers / clinical programs that overlap a hypothesis
+not_used_for:
+  - Quick data queries or analyses that pose no prior-art question
+  - Retrieving article full text — it returns citations plus a verdict, not bodies
+examples:
+  - input:
+      hypothesis: "Inhibiting YAP/TAZ resensitizes statin-resistant tumors"
+    output: "{score: 0.667, n_mech: 0.667, n_trans: 1.0, judgment_mech: 'gap', judgment_trans: 'novel', direct_overlap: [...], clinical_programs: [...]}"
+    context: "Assess a drug-mechanism hypothesis across both axes"
+  - input:
+      hypothesis: "KRAS G12C inhibitors synergize with SHP2 inhibition in NSCLC"
+      context: "Upstream screen flagged the combination"
+    output: "{score: 0.333, n_mech: 0.333, n_trans: 0.667, judgment_mech: 'implied', judgment_trans: 'gap', ...}"
+    context: "With optional upstream context"
+latency_ms: 120000
+compute_class: local
+# Retrieval-gated, NOT in the always-loaded floor: it's a ~120s multi-LLM tool,
+# surfaced to the agent only on novelty/prior-art queries via semantic_description
+# + tags. Its programmatic consumers (brainstorm, hypothesis pipeline, campaigns)
+# call scigent.novelty.orchestrator.assess_novelty directly, not via the tool floor.
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.novelty:assess_novelty"

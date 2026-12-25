@@ -1,0 +1,28 @@
+Alembic scaffolding for SCIGENT v2 (SOFT-1338).
+
+Alembic is the authoritative schema source: the single baseline revision
+3f9d2c7a1e60 (initial_schema) creates every modeled table plus the Postgres-only
+hand-managed objects (pgvector extension/column/index, tsvector search columns,
+the gateway owner sequence) via op.execute(). Fresh DBs and upgrades both go
+through `alembic upgrade head` in `StateDB._initialize`.
+
+Common commands (run via uv):
+    uv run alembic current              # current revision (whatever HEAD points at)
+    uv run alembic history              # revision history
+    uv run alembic upgrade head         # apply all pending revisions
+    uv run alembic revision -m "..."    # create a blank revision
+    uv run alembic revision --autogenerate -m "..."   # diff MetaData vs DB, generate a revision
+
+Files in this dir:
+- alembic.ini (at repo root) — script_location, file naming, logging.
+  sqlalchemy.url is intentionally blank; env.py reads ScigentConfig.database_url
+  at runtime.
+- env.py — wires Alembic to ScigentConfig + scigent.state.engine.make_engine +
+  scigent.state.models.Base. Dialect-aware for SQLite vs Postgres.
+- versions/ — the migration files themselves, one per revision.
+- HEAD — versioned single-line file containing the current head revision ID.
+  Automatically updated by scripts/update_alembic_head.py after every
+  `alembic revision` invocation (via alembic.ini's post_write_hook). Two
+  developers concurrently adding migrations produce a git merge conflict on
+  this file, which GitHub uses to block the second merge until its author
+  rebases their revision.

@@ -1,0 +1,36 @@
+name: list_dir
+qualified_name: scigent.code_dev.file_tools.list_dir
+category: meta
+tags: [code_dev, files, navigation]
+semantic_description: >
+  List a directory.
+
+  `path` defaults to your active directory (relative paths and `..` allowed). `depth` (1-4,
+  default 1) expands subdirectories, indented two spaces per level. Directories end with `/`; VCS,
+  cache, virtualenv and node_modules directories are listed but not expanded. Files with accepted
+  edits not yet on disk are marked `(pending flush)`, and new files that exist only in the buffer so
+  far `(new, pending flush)`. Returns a header line and then one entry per line, or
+  {ok: false, error, hint, path}.
+used_for:
+  - seeing what a package or directory contains
+  - getting oriented in a new repository with depth 2
+not_used_for:
+  - reading a file (use code_read)
+  - searching contents (use code_search)
+examples:
+  - input: {}
+    output: "# ./ (3 entries, depth 1)\nREADME.md\npyproject.toml\nsrc/"
+    context: "Looking around the active directory"
+  - input: {path: "src", depth: 2}
+    output: "# src/ (4 entries, depth 2)\npkg/\n  __init__.py\n  core.py (pending flush)\n..."
+    context: "Expanding one level deeper"
+latency_ms: 10
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer; consumed once I4 adds the manifest field
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.code_dev.file_tools:list_dir"

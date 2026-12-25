@@ -1,0 +1,33 @@
+name: answer_child_permission
+qualified_name: scigent.permissions.tools.answer_child_permission
+category: meta
+tags: [delegation, meta, control, permissions]
+semantic_description: >
+  Decide a permission request one of your sub-agents raised. You get such a request as a
+  <child-permission-request> message carrying its request_id; call this tool once with that id.
+
+  decision is "allow" or "deny". scope applies to an allow: "once" (this call only), "node" (that
+  sub-agent may run the tool again without asking) or "subtree" (that sub-agent and every agent it
+  starts). Only the agent the request was sent to can answer it, and only while it still holds the
+  permission; otherwise the user is asked instead. Returns {ok, request_id, decision, scope} or
+  {ok: false, error}.
+used_for:
+  - answering a <child-permission-request> from a delegated sub-agent
+not_used_for:
+  - granting yourself a permission
+  - answering a request that was sent to the user
+examples:
+  - input: {request_id: "3f2a9c01b7d44e10", decision: "allow", scope: "once"}
+    output: '{ok: true, request_id: "3f2a9c01b7d44e10", decision: "allow", scope: "once"}'
+    context: "A sub-agent in step-by-step mode asks to edit a file inside the task it was given"
+  - input: {request_id: "77c1d0a2e9f84b35", decision: "deny"}
+    output: '{ok: true, request_id: "77c1d0a2e9f84b35", decision: "deny"}'
+    context: "The requested shell command is unrelated to the delegated task"
+latency_ms: 10
+compute_class: local
+volatile: true  # resolves live broker state - never cached
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.permissions.tools:answer_child_permission"

@@ -1,0 +1,31 @@
+name: web_search
+qualified_name: scigent.bio_tools.web.web_search
+category: web
+tags: [web, search, tavily, news, current-events]
+semantic_description: >
+  Search the web via Tavily and return a synthesized answer plus ranked title, URL, and content-snippet results.
+
+  Tavily synthesis uses include_answer=True. max_results clamps to 1–20; search_depth defaults to basic;
+  advanced costs two credits and is restricted to a websearch specialist deep pass; time_range accepts day,
+  week, month, or year. Read-only; requires TAVILY_API_KEY.
+used_for:
+  - Quick web lookups and current-events / "what's the latest on X" questions
+  - Finding open-web primary sources to then read with web_fetch
+not_used_for:
+  - Scientific body-text literature work (delegate to lit_search; it uses PaperClip when available)
+  - Reading one page's full text (use web_fetch on a result URL)
+examples:
+  - input:
+      query: "Tahoe Therapeutics drug atlas release"
+      max_results: 5
+      search_depth: basic
+      time_range: month
+    output: "{answer: '...', results: [{title, url, content}, ...]}"
+    context: "Quick current-events lookup on the open web"
+latency_ms: 2000
+compute_class: local
+volatile: true  # time-sensitive results must bypass the tool-result cache (epic k / SOFT-1718)
+always_available: false
+mcp_server: analysis
+version: "1.0.0"
+impl: "scigent.bio_tools.web:web_search"

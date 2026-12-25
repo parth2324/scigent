@@ -1,0 +1,36 @@
+name: skill_manage
+qualified_name: scigent.bio_tools.skills_runtime.skill_manage
+category: meta
+tags: [skills, authoring, meta, self-improvement]
+volatile: true  # creates/patches/deletes skills (mutating) — must bypass the tool-result cache (epic k / SOFT-1721)
+semantic_description: >
+  Author or curate a skill (a reusable markdown procedural recipe) in the user's
+  or project's skill library.
+
+  Use when the user asks to "save this as a skill",
+  "remember how to do X", or to capture a repeatable workflow. action='create'
+  writes a new skill (kebab-case name, one-line description, markdown body;
+  status='draft' stages a proposal hidden until skill_promote). action='patch'
+  replaces the BODY of an existing skill (frontmatter preserved — description/slash/status
+  are NOT editable via patch and a patch that sets them is rejected; use skill_promote to
+  activate a draft). action='delete'
+  archives a skill (recoverable, never destroyed) — when consolidating, pass
+  absorbed_into='<umbrella>' if you merged its content into another skill, or
+  absorbed_into='' when truly pruning. Writes are sandboxed to the config skill
+  roots (the package is never writable) and the body is content-scanned.
+used_for:
+  - saving a repeatable analysis workflow as a reusable skill
+  - capturing user-corrected methodology as a durable recipe
+  - editing (action='patch') or archiving (action='delete') an existing skill
+not_used_for:
+  - executing a skill (use load_skill to read one)
+examples:
+  - input: {action: create, name: my-qc-recipe, description: "QC steps for X", body: "## Steps\n1. ..."}
+    output: '{"ok": true, "name": "my-qc-recipe", "root": "project", "status": "active"}'
+    context: "User asked to save their QC workflow as a skill"
+latency_ms: 30
+compute_class: local
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.bio_tools.skills_runtime:skill_manage"

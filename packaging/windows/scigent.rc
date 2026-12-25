@@ -1,0 +1,38 @@
+// Resources for Scigent.exe (scigent_stub.c). build_windows.ps1 writes version.h (SCIGENT_VERSION_COMMA,
+// SCIGENT_VERSION_STR) and copies scigent.ico (the committed branding/icons/scigent.ico, via the bundle's icons/) next to this file.
+#include <winver.h>
+#include "version.h"
+
+#ifndef SCIGENT_VERSION_COMMA
+#define SCIGENT_VERSION_COMMA 0,0,0,0
+#endif
+#ifndef SCIGENT_VERSION_STR
+#define SCIGENT_VERSION_STR "0.0.0"
+#endif
+
+1 ICON "scigent.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION SCIGENT_VERSION_COMMA
+PRODUCTVERSION SCIGENT_VERSION_COMMA
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Scigent"
+      VALUE "FileDescription", "Scigent"
+      VALUE "FileVersion", SCIGENT_VERSION_STR
+      VALUE "InternalName", "Scigent"
+      VALUE "OriginalFilename", "Scigent.exe"
+      VALUE "ProductName", "Scigent"
+      VALUE "ProductVersion", SCIGENT_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

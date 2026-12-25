@@ -1,0 +1,15 @@
+{
+  "real_bio.png": {
+    "dims": [2800, 3500],
+    "density": "medium",
+    "source": "synthesized (largest real in-repo candidate embedding_space.png is only 2783px long edge; upscaling adds no real detail, so a fresh 3500px figure was rendered instead)",
+    "probes": [
+      {"q": "What value is written on the scale bar in the bottom-right panel?", "a": "50 µm"},
+      {"q": "What is the panel B marker caption (the top-left label text)?", "a": "CD8 T-cells"},
+      {"q": "What CD8+ density value is given in the yellow annotation callout in panel B?", "a": "318 cells/mm²"},
+      {"q": "What PanCK+ fraction value is annotated in panel C?", "a": "0.67"},
+      {"q": "How many nuclei does the ROI-1 callout in panel A report?", "a": "42"},
+      {"q": "What is the patient cohort ID shown in the subtitle under the figure title?", "a": "TH-118"}
+    ]
+  }
+}

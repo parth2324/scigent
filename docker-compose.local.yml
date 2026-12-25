@@ -1,0 +1,54 @@
+# Local dev infra for SCIGENT v2 — brought up by `scigent init` (step 5 "local" Postgres path).
+# The container image (docker/scigent_base_img) bootstraps Postgres natively instead;
+# only the Mac/Linux dev flow uses this compose stack.
+#
+# Everything here is dev-only: hardcoded password ("postgres") matches CI's POSTGRES_PASSWORD
+# and DEFAULT_LOCAL_PG_PASSWORD in scigent/onboarding.py so the whole stack lines up. Do NOT reuse
+# these credentials or ports for anything reachable from outside the developer's machine.
+#
+# Everyday commands (run from repo root):
+#   docker compose -f docker-compose.local.yml up -d --wait     # start (waits for healthy)
+#   docker compose -f docker-compose.local.yml ps               # status
+#   docker compose -f docker-compose.local.yml logs postgres    # logs
+#   docker compose -f docker-compose.local.yml down             # stop; keeps the data volume
+#   docker compose -f docker-compose.local.yml down -v          # stop AND wipe the volume
+
+name: scigent-local
+
+services:
+  postgres:
+    # pgvector/pgvector:pg17 — postgres:17 with the pgvector extension preinstalled.
+    # The initial schema migration issues `CREATE EXTENSION vector` for semantic recall
+    # (SOFT-1843); stock postgres:17 fails at that step with "extension vector is not
+    # available". Matches CI's `.github/workflows/ci.yml` postgres service image.
+    # Prod RDS enables pgvector out-of-band (RDS ships it as an available extension).
+    image: pgvector/pgvector:pg17
+    container_name: scigent-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      # scigent_dev matches ScigentConfig.db_name for the default SCIGENT_ENV=dev (config.py:626).
+      # A dev with SCIGENT_ENV=prod locally would want scigent_prod; that's a weird setup — edit
+      # this file or use the native bootstrap for that path.
+      POSTGRES_DB: scigent_dev
+    ports:
+      # 127.0.0.1: bind to loopback only. Compose's short form ("5432:5432") binds to
+      # 0.0.0.0, exposing the DB on every LAN interface — a coffee-shop / hotel-wifi
+      # attacker could scan the port and brute-force the "postgres"/"postgres" creds
+      # in seconds. Localhost-only preserves the dev experience (localhost:5432 still
+      # works) with no network reach. Open explicitly if some future tool needs LAN.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - scigent-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready is the standard readiness probe; `up --wait` blocks on this being healthy.
+      test: ["CMD-SHELL", "pg_isready -U postgres -d scigent_dev"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  scigent-pg-data:
+    # Named explicitly so `docker volume ls` / cleanup commands are predictable across devs.
+    name: scigent-pg-data

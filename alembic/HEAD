@@ -1,0 +1,20 @@
+# alembic/HEAD — the current Alembic head revision ID (last non-blank line).
+#
+# Auto-updated by scripts/update_alembic_head.py via alembic.ini's
+# post_write_hook after every `uv run alembic revision`. Do NOT edit by hand;
+# regenerate by running alembic.
+#
+# Why is this committed under version control?
+# Alembic revisions form a linked list — each new revision has a parent
+# (down_revision). Two developers concurrently creating a migration from the
+# same parent both modify this file to different values; git's own merge-
+# conflict detection then blocks the second PR's merge until its author
+# rebases their revision (edits down_revision to point at the first-merged
+# head, re-runs `uv run alembic revision` to regenerate this file).
+#
+# See alembic/README.
+#
+# Parsers: skip lines starting with '#' and blank lines; the remaining
+# single line is the revision ID.
+
+e5c1a9d3f7b2

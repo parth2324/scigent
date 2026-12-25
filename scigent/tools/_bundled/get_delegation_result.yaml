@@ -1,0 +1,40 @@
+name: get_delegation_result
+qualified_name: scigent.delegation.spawn.get_delegation_result
+category: meta
+tags: [delegation, meta, observability]
+semantic_description: >
+  Retrieve a delegated sub-task's full result and readiness metadata by child_session_id.
+
+  The child_session_id is shown in the [background task …] narration block, or via
+  check_delegations. Returns the child's result text plus persona / status / ready / exit_reason.
+  CHECK ``ready`` (or
+  equivalently ``status`` != "active") BEFORE trusting ``text``: an in-flight child returns
+  ``ok:True, ready:False`` with empty-or-intermediate text — a delegation still RUNNING, not a completed
+  empty result (``ok`` only means the read itself succeeded). The [background task …] block folds only a
+  brief one-line gist + child_session_id handle (not the full result), so call this to expand it into the
+  complete synthesis once the user wants it — or to recover a result whose live delivery was missed.
+  A stopped child with retrievable partial work is ready with status:"stopped", resumable:false,
+  complete:false, partial:true, a stop_reason, and its preserved partial text; it is not a successful
+  final synthesis. Read-only; only your own delegations are accessible. Returns
+  {ok, child_session_id, persona, status, ready, exit_reason, text, resumable?, complete?, partial?,
+  stop_reason?, partial_result?, note?}.
+used_for:
+  - reading the full synthesis of a background delegate_task after the host narrated only the brief gist
+  - recovering a delegated result whose narrated notice was missed
+not_used_for:
+  - delegating work (use delegate_task / delegate_parallel)
+  - listing your delegations or their status (use check_delegations)
+  - reading a session that is not your own delegation
+examples:
+  - input:
+      child_session_id: "c1a2b3..."
+    output: "{ok, child_session_id, persona, status, ready, exit_reason, text, resumable?, complete?, partial?, stop_reason?, partial_result?, note?}"
+    context: "Host pulling the full synthesis of a finished background lit_search (ready:true)"
+latency_ms: 50
+compute_class: local
+volatile: true  # result becomes available / changes as the delegate runs — must bypass the tool-result cache (epic k / SOFT-1718)
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:get_delegation_result"

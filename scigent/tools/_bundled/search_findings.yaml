@@ -1,0 +1,61 @@
+name: search_findings
+qualified_name: scigent.bio_tools.search_findings
+category: meta
+tags: [findings, discoveries, recall, cross-project, prior-art, search]
+volatile: true  # searches the durable cross-session findings store, which grows as new findings are promoted — a cached hit would serve stale recall; must bypass the tool-result cache (epic k / SOFT-1721)
+semantic_description: |
+  Search durable, cross-session FINDINGS — the discoveries (results, conclusions, observations) promoted out of past sessions into the long-term findings store.
+
+  This is the recall lens over prior work: use it to find what you already discovered — in this
+  project or any other — before re-deriving it.
+
+  SCOPE: this searches ALL of your findings across EVERY one of your projects (findings
+  are a per-user, cross-project discovery lens). The current project's high-value findings
+  are already shown to you ambiently in the prompt; this tool's job is the on-demand long
+  tail and prior art from your OTHER projects.
+
+  WHEN TO SEARCH (proactively — don't wait to be asked): you are STARTING or exploring a
+  new analysis, project, or domain; the user mentions a topic, drug, gene, cell line, or
+  question that MAY have prior art in earlier sessions or other projects; or the user asks
+  anything like "have we looked at X before?", "did we find anything about X?", or "what
+  do we know about X already?". A quick search here can surface a prior finding and save
+  the whole re-derivation.
+
+  MATCHING: the query matches on ANY of its words (OR over whitespace tokens) — order and
+  extra words don't matter, but it matches words literally (no stemming or semantics), so
+  include the KEY terms (drug/gene/cell-line names, the concept) rather than a paraphrase.
+
+  FIELDS:
+    • query — search terms; include the key entity/concept words (OR-matched).
+    • k     — max findings to return (default 10).
+
+  Returns a JSON object: {ok, count, results[]}. Each result is a finding with its `id`,
+  `title`, `body`, `confidence`, entity tags (`entity_drug` / `entity_gene` /
+  `entity_cell_line`), `source`, `source_ref`, `project_id`, and `created_at`. On a bad
+  call (empty query) "ok" is false and "error" explains why.
+used_for:
+  - checking for prior discoveries before starting a new analysis or project domain
+  - answering "have we looked at X / found anything about X before?" across all your work
+  - surfacing prior art from your other projects when seeding new work
+  - recalling a past finding about a specific drug, gene, or cell line by its key terms
+not_used_for:
+  - recalling user preferences, conventions, or remembered facts (use memory)
+  - storing a new finding (findings are promoted from sessions, not added by this tool)
+  - per-turn task state or transient working notes (ephemeral, not findings)
+  - fetching external literature or new experimental data (use the literature/data tools)
+examples:
+  - input: {query: "KRAS sotorasib resistance"}
+    output: '{"ok": true, "count": 1, "results": [{"id": 3, "title": "KRAS G12C acquired resistance to sotorasib", "body": "Cells regained viability via MET amplification.", "confidence": 0.8, "entity_drug": "sotorasib", "entity_gene": "KRAS", "entity_cell_line": null, "source": "transcript", "source_ref": null, "project_id": 1, "created_at": "2026-06-01 12:00:00"}]}'
+    context: "Before re-running an analysis, check your findings for prior work by its key terms"
+  - input: {query: "BRCA1 synthetic lethality", k: 5}
+    output: '{"ok": true, "count": 2, "results": [{"id": 11, "title": "BRCA1-null cells are PARP-inhibitor sensitive", "body": "...", "confidence": 0.9, "entity_drug": "olaparib", "entity_gene": "BRCA1", "entity_cell_line": null, "source": "transcript", "source_ref": null, "project_id": 2, "created_at": "2026-05-20 09:00:00"}]}'
+    context: "Seeding new work — a hit from another project (project_id 2) surfaces prior art automatically"
+  - input: {query: "topic-with-no-prior-work"}
+    output: '{"ok": true, "count": 0, "results": []}'
+    context: "No prior findings match — an empty result set is a normal, successful answer"
+latency_ms: 50
+compute_class: local
+always_available: true
+mcp_server: infra
+version: "1.0.0"
+impl: "scigent.bio_tools.search_findings:search_findings"

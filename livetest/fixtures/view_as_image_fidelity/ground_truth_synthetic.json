@@ -1,0 +1,138 @@
+{
+  "sparse_chart.png": {
+    "dims": [
+      3800,
+      2356
+    ],
+    "density": "sparse",
+    "probes": [
+      {
+        "q": "What is the value of the 'Delta' bar?",
+        "a": "128"
+      },
+      {
+        "q": "What is the value of the 'Bravo' bar?",
+        "a": "87"
+      },
+      {
+        "q": "What is the value of the 'Alpha' bar?",
+        "a": "42"
+      },
+      {
+        "q": "What is the value of the 'Echo' bar?",
+        "a": "95"
+      },
+      {
+        "q": "What is the value of the 'Charlie' bar?",
+        "a": "63"
+      },
+      {
+        "q": "What is the value of the 'Foxtrot' bar?",
+        "a": "51"
+      },
+      {
+        "q": "Which team has the highest bar?",
+        "a": "Delta"
+      }
+    ]
+  },
+  "medium_figure.png": {
+    "dims": [
+      3800,
+      2508
+    ],
+    "density": "medium",
+    "probes": [
+      {
+        "q": "What is the peak value of the South Region series, per its annotation?",
+        "a": "88"
+      },
+      {
+        "q": "What value does the annotation give for the West Region endpoint?",
+        "a": "83"
+      },
+      {
+        "q": "List the three legend entries (region names).",
+        "a": "North Region, South Region, West Region"
+      },
+      {
+        "q": "At which month index does the South Region reach its annotated peak?",
+        "a": "10"
+      }
+    ]
+  },
+  "dense_table.png": {
+    "dims": [
+      3800,
+      2736
+    ],
+    "density": "dense",
+    "probes": [
+      {
+        "q": "In the table, what is the value at row R01, column ID?",
+        "a": "1000"
+      },
+      {
+        "q": "In the table, what is the value at row R15, column Total?",
+        "a": "2255"
+      },
+      {
+        "q": "In the table, what is the value at row R30, column Score?",
+        "a": "74.71"
+      },
+      {
+        "q": "In the table, what is the value at row R07, column Q3?",
+        "a": "442"
+      },
+      {
+        "q": "In the table, what is the value at row R22, column Growth?",
+        "a": "-12.9%"
+      },
+      {
+        "q": "In the table, what is the value at row R11, column Q1?",
+        "a": "944"
+      }
+    ]
+  },
+  "finegrid.png": {
+    "dims": [
+      3800,
+      3040
+    ],
+    "density": "ultra",
+    "probes": [
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R1, col C1?",
+        "a": "X7Q7"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R4, col C7?",
+        "a": "E4G9"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R8, col C3?",
+        "a": "Z8U5"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R12, col C4?",
+        "a": "B2K8"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R16, col C13?",
+        "a": "Z5L9"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R10, col C10?",
+        "a": "F0F0"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R2, col C11?",
+        "a": "N1F8"
+      },
+      {
+        "q": "In the serial grid, what alphanumeric code is at row R14, col C6?",
+        "a": "K4L9"
+      }
+    ]
+  }
+}

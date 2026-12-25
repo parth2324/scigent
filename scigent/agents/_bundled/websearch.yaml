@@ -1,0 +1,30 @@
+name: websearch
+slash: null
+display_description: >-
+  Open-web research specialist — runs multi-query coverage and contradiction passes over independent primary
+  sources and returns a sourced summary; read-only.
+description: >
+  Thorough open-web research specialist. Runs multi-query coverage and contradiction passes, reads
+  independent primary sources, and returns a tight, sourced summary. Read-only and the most
+  untrusted-input persona — web_search/web_fetch are its boundary.
+reviewer_scope_evidence: >-
+  Read-only, multi-query primary-source open-web specialist; reports coverage, conflicts, and material gaps.
+version: 1.0.0
+tags: [specialist, web, scout]
+is_review_agent: false
+model: claude-opus-5
+system_prompt_path: prompts/websearch.system_prompt.md
+capability_profile: retrieval  # SOFT-2400: reads text written by strangers online — discovery is itself a disclosure channel
+tool_scope:
+  - web_search
+  - web_fetch
+  # ordered / mixed batches of the calls above (each call gated as a direct one)
+  - batch
+tool_reachable:                 # HARD - mirrors tool_scope; it ingests the most
+  - web_search                  # adversary-controllable input in the system.
+  - web_fetch
+  - batch
+tool_catalog: none
+skill_scope: []
+review_gates: []
+requires_clarify: false

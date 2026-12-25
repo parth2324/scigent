@@ -1,0 +1,95 @@
+{
+  "name": "champagne",
+  "description": "Dark-first champagne: a soft, desaturated champagne-gold accent (dark #D1B88A, the logo gas #C9A063 lifted and greyed so it rests quietly; light #7A6440, the same hue darkened for white text) on cool blue-grey charcoal surfaces with neutral-cool text, so the gold accent and the logo are the only warm things on screen. needs_you is a clear azure (hue ~210 vs the accent's ~39): coral or orange-red would sit within ~25 degrees of the gold and also crowd 'failed', while the cool complement reads as 'look here' without shouting. Calm sage done, soft brick failed, cool grey stopped. Logo: the warm scheme as is. Light scheme from champagne-l (cool off-white surfaces, champagne-bronze #7A6440 accent, azure needs_you). Default palette since 2026-12-23.",
+  "logo_scheme": "warm",
+  "light": {
+    "palette": {
+      "accent": "#7A6440",
+      "on_accent": "#FFFFFF",
+      "accent_fill": "#F1EBDF",
+      "surface": "#F4F5F7",
+      "user_bubble": "#EDEFF2",
+      "code_bg": "#F2F3F5",
+      "code_border": "#E0E3E7",
+      "muted": "#5F6670",
+      "text": "#1E2227",
+      "paper": "#FFFFFF",
+      "find_match": "#F8E3A3",
+      "syntax_code": "#116329",
+      "syntax_alt": "#8250DF",
+      "doc_base": "#FFFFFF",
+      "doc_text": "#1E2227",
+      "window": "#EFF0F2",
+      "window_base": "#FFFFFF",
+      "window_alt": "#F4F5F7",
+      "button": "#FAFAFB",
+      "tooltip": "#FFFFFF",
+      "placeholder": "#6B717B",
+      "disabled": "#A3A8B0"
+    },
+    "status": {
+      "needs_you": "#1F6FC0",
+      "done": "#3F8A5E",
+      "failed": "#B3362B",
+      "stopped": "#7C838D",
+      "warn": "#C2560B"
+    },
+    "status_text": {
+      "needs_you": "#1A5FA6",
+      "done": "#2E7350",
+      "failed": "#9E2F25",
+      "stopped": "#5C636E",
+      "warn": "#A44A08"
+    },
+    "flash": {
+      "stopping": "#C8402F",
+      "started": "#2F9E5A",
+      "finished": "#45B06E"
+    }
+  },
+  "dark": {
+    "palette": {
+      "accent": "#D1B88A",
+      "on_accent": "#15161A",
+      "accent_fill": "#2C2922",
+      "surface": "#1A1C20",
+      "user_bubble": "#24272C",
+      "code_bg": "#15171A",
+      "code_border": "#2A2D33",
+      "muted": "#9BA0A8",
+      "text": "#E5E7EA",
+      "paper": "#FFFFFF",
+      "find_match": "#5E5020",
+      "syntax_code": "#8FD6A4",
+      "syntax_alt": "#B9B2F0",
+      "doc_base": "#111316",
+      "doc_text": "#E5E7EA",
+      "window": "#1E2024",
+      "window_base": "#141619",
+      "window_alt": "#1A1C20",
+      "button": "#272A2F",
+      "tooltip": "#272A2F",
+      "placeholder": "#8A9099",
+      "disabled": "#676C75"
+    },
+    "status": {
+      "needs_you": "#6FB1F0",
+      "done": "#7CC79A",
+      "failed": "#EE8A80",
+      "stopped": "#9BA0A8",
+      "warn": "#EB7623"
+    },
+    "status_text": {
+      "needs_you": "#7DB8F2",
+      "done": "#82CC9F",
+      "failed": "#F0938A",
+      "stopped": "#9BA0A8",
+      "warn": "#F0843A"
+    },
+    "flash": {
+      "stopping": "#EE8A80",
+      "started": "#5FBF85",
+      "finished": "#9AD9B1"
+    }
+  }
+}

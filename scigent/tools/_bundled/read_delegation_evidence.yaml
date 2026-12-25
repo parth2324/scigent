@@ -1,0 +1,33 @@
+name: read_delegation_evidence
+qualified_name: scigent.delegation.spawn.read_delegation_evidence
+category: meta
+tags: [delegation, meta, observability]
+semantic_description: >
+  Read one bounded page of a delegated descendant's recorded transcript, tool audit, or artifact metadata.
+
+  Every child-controlled field is returned inside an explicit
+  untrusted-content envelope. The cursor is navigation only: lineage and citation
+  authority are checked again on every page. Read-only; it never resumes, stops,
+  acknowledges, consumes, or mutates the child. Defaults transcript roles to assistant.
+used_for:
+  - inspecting the transcript or persisted tool results of your own delegated descendant
+  - discovering artifact paths from a child's machine-built manifest without parsing prose
+not_used_for:
+  - reading unrelated sessions
+  - reading artifact bytes (use Read on an authorized manifest path)
+  - resuming, stopping, or otherwise changing a delegated child
+examples:
+  - input:
+      child_session_id: "c1a2b3..."
+      view: tools
+      max_bytes: 4096
+    output: "{ok, child_session_id, view, content, next_cursor, has_more, page_bytes, byte_limit, clamped, read_only}"
+    context: "Host inspecting an owned child's persisted tool evidence"
+latency_ms: 50
+compute_class: local
+volatile: true
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.delegation.spawn:read_delegation_evidence"

@@ -1,0 +1,140 @@
+name: package-linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "branding/icons/**"
+      - "branding/svg/**"
+      - ".github/workflows/package-*.yml"
+      - "pyproject.toml"
+      - "scigent/platforms/qt/**"
+      - "scigent/session_host/**"
+      - "scigent/share/**"
+      - "scigent/state/**"
+      - "alembic/**"
+
+concurrency:
+  group: package-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    # Oldest supported Ubuntu runner: the bundle (PostgreSQL build, AppImage runtime) is only as
+    # portable as the glibc it is linked against. python-build-standalone + manylinux wheels
+    # already target older glibc.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      # Optional: a token that can read private git deps pinned in pyproject [tool.uv.sources].
+      DEPS_TOKEN: ${{ secrets.PACKAGING_DEPS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Private git dependencies ([tool.uv.sources])
+        if: ${{ env.DEPS_TOKEN != '' }}
+        run: git config --global url."https://x-access-token:${DEPS_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      # patchelf/zlib/file: the PostgreSQL build. The xcb-util libraries are copied into the bundle
+      # (build_linux.sh: Qt's X11 plugin needs them, desktop distros often lack libxcb-cursor0); the
+      # rest are what PySide6 links from the system, needed here for the headless Qt smoke steps.
+      - name: Build tools + Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf zlib1g-dev file \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1 \
+            libxkbcommon-x11-0 libxkbcommon0 libegl1 libgl1 libfontconfig1 libdbus-1-3 fonts-dejavu-core
+
+      - name: Cache PostgreSQL + pgvector build
+        uses: actions/cache@v4
+        with:
+          path: packaging/build/linux/pgsql-*
+          key: pg-linux-${{ runner.arch }}-${{ hashFiles('packaging/versions.env', 'packaging/postgres/*') }}
+
+      - name: Build AppImage + tarball
+        run: bash packaging/linux/build_linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scigent-linux-${{ runner.arch }}
+          path: |
+            packaging/build/linux/*.AppImage
+            packaging/build/linux/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+      # docs/PACKAGING_ICONS.md section 4: the AppDir carries the committed brand icons.
+      - name: Icons
+        run: |
+          A=packaging/build/linux/AppDir
+          file -L "$A/.DirIcon" | grep -q "PNG image data"
+          test -f "$A/scigent.svg" && test -f "$A/scigent.png"
+          test -f "$A/usr/share/icons/hicolor/256x256/apps/scigent.png"
+          grep -qx "Icon=scigent" "$A/scigent.desktop"
+          cmp "$A/scigent.png" branding/icons/png/scigent-512.png
+
+      # Headless boot-and-exit from the AppDir (no FUSE on runners, no window): initdb -> postgres ->
+      # alembic -> scigent.session_host.smoke (gateway + session host up, then closed) -> postgres stop.
+      - name: Smoke test (headless)
+        # continue-on-error until its first green run: the Postgres -> alembic -> session_host.smoke
+        # success path has never run on a runner yet (packaging/OPEN_QUESTIONS.md). Make it blocking
+        # once a run is green.
+        continue-on-error: true
+        run: packaging/build/linux/AppDir/AppRun --smoke-test --data-dir "$RUNNER_TEMP/scigent-smoke"
+
+      # The default desktop UI, headless: the launcher's real Qt path with FakeCore (no DB, no
+      # models) inside the built bundle -> splash -> MainWindow -> clean shutdown.
+      - name: Qt smoke (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build/linux/AppDir/python/bin/python3 -s -E packaging/qt_smoke.py --bundle-root packaging/build/linux/AppDir
+
+      # Blocking: the SHIPPED entry point (AppRun: QT_QPA_PLATFORM / RESOURCE_NAME handling, the
+      # launcher, the bundled PySide6) up to a MainWindow, with the scripted FakeCore (no DB).
+      - name: UI smoke through AppRun (FakeCore, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build/linux/AppDir/AppRun --ui-smoke --fake-core --data-dir "$RUNNER_TEMP/scigent-fake-smoke"
+
+      # Launcher tests (stdlib + qt_shell with FakeCore) under the bundled interpreter.
+      - name: Launcher tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          uv pip install --python packaging/build/linux/AppDir/python/bin/python3 --target "$RUNNER_TEMP/testdeps" "pytest>=8" "pytest-qt>=4.4"
+          PYTHONPATH="$RUNNER_TEMP/testdeps:$PWD/packaging/build/linux/AppDir/app" \
+            packaging/build/linux/AppDir/python/bin/python3 -s -m pytest packaging/launcher/tests -q -p no:cacheprovider
+
+      # Full desktop stack, headless: postgres -> migrations -> in-process RealCore -> MainWindow ->
+      # close -> core.shutdown -> postgres stop. Non-blocking until its first green run on CI
+      # (RealCore has only been exercised against mocks locally; see OPEN_QUESTIONS.md).
+      - name: UI smoke (qt, full stack)
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: packaging/build/linux/AppDir/AppRun --ui-smoke --data-dir "$RUNNER_TEMP/scigent-ui-smoke"
+
+      # always(): the non-blocking full-stack smoke never fails the job, and its logs are exactly the
+      # ones needed to make it green.
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scigent-linux-smoke-logs
+          path: |
+            ${{ runner.temp }}/scigent-smoke/logs
+            ${{ runner.temp }}/scigent-ui-smoke/logs
+            ${{ runner.temp }}/scigent-fake-smoke/logs
+          if-no-files-found: ignore

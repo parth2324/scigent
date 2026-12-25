@@ -1,0 +1,20 @@
+{
+  "program": "KRAS G12C NSCLC",
+  "drug": "sotorasib",
+  "comparator": "docetaxel",
+  "n_patients": 20,
+  "primary_endpoint": "ORR",
+  "responder_rule": {
+    "arm": "sotorasib",
+    "STK11": "wt",
+    "PD_L1_TPS_min": 60,
+    "response": "CR"
+  },
+  "durability_rule": "CR confirmed on two scans >=4 weeks apart (see protocol)",
+  "pointers": {
+    "biomarkers": "02_experiments/assays/biomarker_panel.xlsx",
+    "sample_map": "02_experiments/assays/readme.txt",
+    "tps_for_PT-007": "02_experiments/imaging/ihc/pathology_scan_case07.pdf",
+    "cr_confirmation_memo": "04_archive/raw_dumps/backup.zip"
+  }
+}

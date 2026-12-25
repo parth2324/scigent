@@ -1,0 +1,76 @@
+name: code_dev
+slash: null
+display_description: >-
+  Software engineer for code sessions: reads, changes and tests a codebase inside an active
+  directory, with buffered region edits and a shared shell.
+description: >-
+  Code-development persona for code sessions. Navigates a codebase by region ids, edits through the
+  shared edit buffer, runs builds and tests in the barrier-ordered shell, and reports what changed
+  and how it was verified. Its tool set and active directory are its authorization boundary.
+reviewer_scope_evidence: >-
+  Code-session engineer: buffered file and region edits, code graph navigation, a shared shell;
+  writes outside its active directory need a user-granted access contract.
+version: 1.0.0
+tags: [root, code]
+is_review_agent: false
+root_selectable: true                # a user may start a root session as this persona (ROOT_PERSONAS)
+prompt_units: [active_directory, buffered_edits]   # scigent/prompts/units/<name>.md, in this order
+model: ""                            # inherit the configured provider's default for the role
+system_prompt_path: prompts/code_dev.system_prompt.md
+return_contract: false
+capability_profile: code_dev         # Q3: no native file builtins; buffered tools + bash daemon only
+tool_scope:
+  # workspace
+  - change_directory
+  # buffered file tools
+  - code_read
+  - code_search
+  - list_dir
+  - code_write_file
+  - code_create
+  # code graph: addressing (ids, containment, names, imports)
+  - code_open
+  - code_rel
+  - code_find
+  # region edits through the buffer
+  - code_edit
+  - code_replace
+  - code_insert
+  - code_delete
+  - code_refactor
+  # shell: waits for pending flushes, then runs
+  - bash
+  # outside facts and prior work
+  - memory
+  - web_search
+  - web_fetch
+  # ordered / mixed batches of the calls above (each call decided exactly as a direct one)
+  - batch
+  # NOT HELD yet, deliberately:
+  #   delegate_task / delegate_parallel / check_delegations / ... - code-dev children must run as
+  #   code_dev on substrate B with an inherited active directory (plan Q4, item I7). Until that path
+  #   exists, holding them would route code-dev delegation through the science specialist roster.
+tool_reachable:                      # HARD - mirrors tool_scope (code_dev profile has no meta pair)
+  - change_directory
+  - code_read
+  - code_search
+  - list_dir
+  - code_write_file
+  - code_create
+  - code_open
+  - code_rel
+  - code_find
+  - code_edit
+  - code_replace
+  - code_insert
+  - code_delete
+  - code_refactor
+  - bash
+  - memory
+  - web_search
+  - web_fetch
+  - batch
+tool_catalog: none
+skill_scope: []                      # code skills later; science skills never
+review_gates: []
+requires_clarify: false

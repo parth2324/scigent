@@ -1,0 +1,30 @@
+18:13:36 MINI E1: force laws (no levels) -- global repulsion x antonym weight
+18:16:43 [1/9] 184.2s {'kind': 'layout', 'tag': 'E1', 'neg_c': 8.0, 'ant_w': 0.0, 'steps': 200, 'seed': 0} :: dev 0.1376 all 0.3407 antNN1 0.005 groups None
+18:16:43 [2/9] 184.5s {'kind': 'layout', 'tag': 'E1', 'neg_c': 2.0, 'ant_w': 0.0, 'steps': 200, 'seed': 0} :: dev 0.1380 all 0.3407 antNN1 0.005 groups None
+18:16:51 [3/9] 192.5s {'kind': 'layout', 'tag': 'E1', 'neg_c': 2.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0} :: dev 0.1386 all 0.3415 antNN1 0.003 groups None
+18:16:52 [4/9] 193.1s {'kind': 'layout', 'tag': 'E1', 'neg_c': 4.0, 'ant_w': 4.0, 'steps': 200, 'seed': 0} :: dev 0.1385 all 0.3426 antNN1 0.000 groups None
+18:16:52 [5/9] 193.8s {'kind': 'layout', 'tag': 'E1', 'neg_c': 2.0, 'ant_w': 4.0, 'steps': 200, 'seed': 0} :: dev 0.1381 all 0.3428 antNN1 0.000 groups None
+18:16:55 [6/9] 195.9s {'kind': 'layout', 'tag': 'E1', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0} :: dev 0.1379 all 0.3416 antNN1 0.003 groups None
+18:17:47 [7/9] 176.8s {'kind': 'layout', 'tag': 'E1', 'neg_c': 8.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0} :: dev 0.1375 all 0.3407 antNN1 0.003 groups None
+18:18:21 [8/9] 98.3s {'kind': 'layout', 'tag': 'E1', 'neg_c': 8.0, 'ant_w': 4.0, 'steps': 200, 'seed': 0} :: dev 0.1379 all 0.3413 antNN1 0.003 groups None
+18:30:12 MINI resumed at E2 with neg_c=4.0 ant_w=1.0
+18:30:12 MINI E2: levels (tolerance merge) at the best force laws -- t in {} / {0.5} / {0.25} / {0.25,0.5}
+18:32:54 [1/7] 158.2s {'kind': 'layout', 'tag': 'E2', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': ()} :: dev 0.1379 all 0.3416 antNN1 0.003 groups None
+18:33:12 [2/7] 176.8s {'kind': 'layout', 'tag': 'E2', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': (0.75,)} :: dev 0.1386 all 0.3431 antNN1 0.003 groups [20]
+18:33:34 [3/7] 198.3s {'kind': 'layout', 'tag': 'E2', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': (0.5,)} :: dev 0.1341 all 0.3281 antNN1 0.003 groups [254]
+18:34:09 [4/7] 233.9s {'kind': 'layout', 'tag': 'E2', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': (0.25,)} :: dev 0.1347 all 0.3251 antNN1 0.003 groups [2854]
+18:34:54 [5/7] 277.9s {'kind': 'layout', 'tag': 'E2', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': (0.25, 0.5)} :: dev 0.1317 all 0.3180 antNN1 0.003 groups [3492, 365]
+18:35:06 [6/7] 129.2s {'kind': 'layout', 'tag': 'E2-noise', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 1} :: dev 0.1376 all 0.3419 antNN1 0.003 groups None
+18:35:12 [7/7] 116.5s {'kind': 'layout', 'tag': 'E2-noise', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 2} :: dev 0.1365 all 0.3419 antNN1 0.001 groups None
+18:35:12 MINI E3: verbs on a saved noun space (all edges, levels (0.75,)); top 16 verbs, Q=1 vs Q=4 vs shuffled vs none
+18:36:13 [1/1] 59.2s {'kind': 'layout', 'tag': 'E3-noun', 'neg_c': 4.0, 'ant_w': 1.0, 'steps': 200, 'seed': 0, 'levels': (0.75,), 'all_edges': True, 'save': 'C:\\Users\\parth\\Desktop\\S26\\TARA_v2\\ke_lab\\embedding-v5\\out_mini\\noun_mini.npy'} :: dev 0.1761 all 0.3469 antNN1 0.003 groups [26]
+18:36:18 [1/8] 3.2s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'random_stratified', 'Q': 1, 'lam': 0.0, 'shuffle': False, 'limit': 16} :: acc 0 noted 0 D None | dev R@10 0.107 test R@10 0.135 sim 0.3469->0.3469
+18:40:30 [2/8] 254.8s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'random_stratified', 'Q': 4, 'lam': 1.0, 'shuffle': False, 'limit': 16} :: acc 9 noted 1 D 30 | dev R@10 0.134 test R@10 0.153 sim 0.3469->0.3404
+18:44:13 [3/8] 471.5s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'by_x', 'Q': 4, 'lam': 1.0, 'shuffle': False, 'limit': 16} :: acc 8 noted 3 D 34 | dev R@10 0.075 test R@10 0.114 sim 0.3469->0.3344
+18:44:19 [4/8] 2.3s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'by_x', 'Q': 1, 'lam': 0.0, 'shuffle': False, 'limit': 16} :: acc 0 noted 0 D None | dev R@10 0.086 test R@10 0.146 sim 0.3469->0.3469
+18:45:09 [5/8] 534.4s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'random_stratified', 'Q': 1, 'lam': 1.0, 'shuffle': False, 'limit': 16} :: acc 8 noted 2 D 28 | dev R@10 0.100 test R@10 0.132 sim 0.3469->0.3422
+18:45:39 [6/8] 564.3s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'random_stratified', 'Q': 4, 'lam': 1.0, 'shuffle': True, 'limit': 16} :: acc 6 noted 4 D 36 | dev R@10 0.052 test R@10 0.027 sim 0.3469->0.3327
+18:46:47 [7/8] 631.6s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'by_x', 'Q': 1, 'lam': 1.0, 'shuffle': False, 'limit': 16} :: acc 8 noted 3 D 28 | dev R@10 0.126 test R@10 0.170 sim 0.3469->0.3390
+18:49:10 [8/8] 516.2s {'kind': 'verbs', 'tag': 'E3', 'levels': (0.75,), 'neg_c': 4.0, 'ant_w': 1.0, 'scheme': 'by_x', 'Q': 4, 'lam': 1.0, 'shuffle': True, 'limit': 16} :: acc 7 noted 4 D 40 | dev R@10 0.031 test R@10 0.052 sim 0.3469->0.3296
+18:49:10 MINI done
+18:49:10 done in 19.0 min

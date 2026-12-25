@@ -1,0 +1,46 @@
+{
+  "scenario": "fanout4",
+  "cli": "2.1.337",
+  "coordinator_session_id": "0f47d751-c86c-4e04-bb84-cff25549d995",
+  "briefs": [
+    "b0",
+    "b1",
+    "b2",
+    "b3"
+  ],
+  "child_usage": {
+    "b0": {
+      "input_tokens": 1000,
+      "output_tokens": 200,
+      "cache_read_input_tokens": 5000
+    },
+    "b1": {
+      "input_tokens": 2000,
+      "output_tokens": 400,
+      "cache_creation_input_tokens": 3000
+    },
+    "b3": {
+      "input_tokens": 300,
+      "output_tokens": 30
+    }
+  },
+  "slow_brief": "b2",
+  "fail_brief": "b3",
+  "started": {
+    "a9aaa514678c04bf0": "toolu_mock000002",
+    "a12d7fef8039611cb": "toolu_mock000003",
+    "a91f992e0d2d67451": "toolu_mock000004",
+    "abf60bdee3c56e148": "toolu_mock000005"
+  },
+  "terminal_task_ids": [
+    "a12d7fef8039611cb",
+    "a91f992e0d2d67451",
+    "a9aaa514678c04bf0",
+    "abf60bdee3c56e148"
+  ],
+  "transcripts": [
+    "projects\\C--Users-parth-AppData-Local-Temp-fanout-rec-vnlsxla7-work\\0f47d751-c86c-4e04-bb84-cff25549d995",
+    "projects\\C--Users-parth-AppData-Local-Temp-fanout-rec-vnlsxla7-work\\0f47d751-c86c-4e04-bb84-cff25549d995.jsonl"
+  ],
+  "n_events": 77
+}
