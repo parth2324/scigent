@@ -180,7 +180,7 @@ THINKING_TEXT = (
 FANOUT_TASKS: tuple[tuple[str, str], ...] = (
     ("Knockout LDHA: lactate flux", "bio_analyst"),
     ("Knockout PDK1: PDH activity", "bio_analyst"),
-    ("Knockout HIF1A: transcript panel", "literature_scout"),
+    ("Knockout HIF1A: transcript panel", "librarian"),
     ("Knockout SLC16A3: export rate", "bio_analyst"),
     ("Knockout MPC1: pyruvate import", "stats_reviewer"),
     ("Knockout PKM2: glycolytic rate", "bio_analyst"),

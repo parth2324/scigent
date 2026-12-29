@@ -33,7 +33,7 @@ def _logical(p: Path) -> str:
     return make_active_dir(str(p)).logical
 
 
-@pytest.mark.parametrize("persona", ["scigent_host", "analyst", "scout", "", None])
+@pytest.mark.parametrize("persona", ["scigent_host", "analyst", "librarian", "", None])
 def test_empty_for_non_code_personas(repo: Path, persona: str | None) -> None:
     row = {"active_agent_id": persona, "active_dir": str(repo), "write_root": str(repo)}
     assert active_dir_turn_lines(row, is_code=_code) == []

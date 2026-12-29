@@ -10,8 +10,8 @@ Roles:
 - ``worker``: interactive turn execution (the host orchestrator and every delegated specialist).
 - ``reviewer``: review-gate dialogs. One role serves EVERY reviewer hook (entry gate, completion
   cycle, exit/report), so this knob moves them together. The completion cycle picks its rubric
-  from the worker persona's ``completion_review_rubric`` (``analysis_reviewer``,
-  ``literature_reviewer`` or ``report_reviewer``, the last being that field's default on
+  from the worker persona's ``completion_review_rubric`` (``reviewer`` — its analysis completion
+  rubric — or ``report_reviewer``, the latter being that field's default on
   ``AgentManifest`` and the cycle's own fallback).
 - ``belief``: MCTS belief evaluation (shares the worker model tier).
 - ``synth``: report generation and novelty triangulation.

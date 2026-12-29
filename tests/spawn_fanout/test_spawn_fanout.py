@@ -143,7 +143,7 @@ def test_route_single_delegate_requires_flags_and_live_host(monkeypatch: pytest.
     host = types.SimpleNamespace(options=types.SimpleNamespace(agents={"scigent-delegate_worker": object()}))
     monkeypatch.setattr(spawn, "_live_host_session", lambda sid: host)
     assert spawn.route_single_delegate(background=True, config=on, **kw) == "in_host"
-    assert spawn.route_single_delegate(background=True, config=on, **{**kw, "persona": "lit_search"}) == "legacy"
+    assert spawn.route_single_delegate(background=True, config=on, **{**kw, "persona": "librarian"}) == "legacy"
     park = {**kw, "scope": {"child_tools": [tool("run_script")], "child_manifest": None}}
     assert spawn.route_single_delegate(background=True, config=on, **park) == "legacy"
 

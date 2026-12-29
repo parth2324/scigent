@@ -17,7 +17,7 @@ Converts a PPTX to structural markdown using python-pptx (MIT):
   ``is_significant`` predicate, capped at ``MEDIA_CAP`` per file) is assigned a
   stable ref ``slide{N}-img{M}.<ext>``, added to ``ExtractResult.media`` as
   ``ref → (bytes, ext, w, h, "slide N")``, and surfaced under its slide with a
-  ``⟨needs-vision: <ref> – slide N⟩`` marker so the scout drills it via
+  ``⟨needs-vision: <ref> – slide N⟩`` marker so the reader drills it via
   ``view_as_image``.  Excess images collapse into one
   ``⟨+K more images not shown⟩`` note.  Sub-threshold decorative rasters are dropped.
 * charts → a lightweight ``_[chart: …]_`` breadcrumb (vector objects, not rasters

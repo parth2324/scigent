@@ -120,7 +120,7 @@ _TOOL_NAME_FALLBACK = "tool"
 #: ``ScigentGateway._effective_persona``'s delegate branch returns the stored value unchanged, so an
 #: unregistered or org-named persona reaches this function verbatim.
 #:
-#: SHORTER than a tool name's 80. A persona id is a single identifier (``scigent_host``, ``scout``,
+#: SHORTER than a tool name's 80. A persona id is a single identifier (``scigent_host``, ``librarian``,
 #: ``delegate_worker``); nothing legitimate is near this bound, while the shapes that are
 #: (an API key, a sentence, a path) are all long. Over-length is REFUSED rather than truncated:
 #: the head of an org name is still an org name, which is the argument ``_safe_tool_name`` makes

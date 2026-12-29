@@ -1459,7 +1459,7 @@ def make_meta_tool_specs(lookup: Any, on_request: Any) -> tuple[ToolSpec, ToolSp
         #   1. ESCALATION BYPASS (SOFT-2286). An outer HIT skips `_run_tool_on_behalf` wholesale, and
         #      with it the fresh `tool_reachable`-scoped registry lookup and the gate decision that
         #      authorize the escalation at all — which is exactly how a `["*"]`-reachable persona
-        #      (lit_search) reaches `load_skill`. Marking only `load_skill` volatile would leave that path
+        #      (e.g. scigent_host) reaches `load_skill`. Marking only `load_skill` volatile would leave that path
         #      replayable.
         #   2. SESSION LAUNDERING (SOFT-2368). Folding the caller's authority into the cache key fixes the
         #      role/persona axis but cannot fix this one. `web_fetch` ships `volatile: true` AND authorizes

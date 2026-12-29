@@ -4,7 +4,7 @@ category: documents
 tags: [documents, vision, pdf]
 # API-backend only: the image-block passthrough that makes this useful lives in
 # _invoke_tool (D10, SOFT-2164). The claude_code subprocess worker never hits that
-# path. The scout persona (D8) uses backend: anthropic, so this is viable there.
+# path. The analyst persona uses backend: anthropic, so this is viable there.
 volatile: true  # renders on every call — non-deterministic; must bypass the tool-result cache
 image_result: true  # returns Anthropic image content-block(s) passed through raw by D10 (SOFT-2164)
 max_result_size_chars: 0  # image-block results are already cap-exempt (D10), but text error returns must not be truncated either

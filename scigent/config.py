@@ -910,7 +910,7 @@ class ScigentConfig(BaseModel):
     )  # seconds between daemon TTL-sweeps (k5 / SOFT-1722); 0 disables the periodic sweep
     # Per-role thinking effort, in the router's neutral vocabulary; the router maps it onto whatever its
     # provider accepts (effort / reasoning knob) and drops it for a provider that has none. Membership is
-    # what marks a role as a reasoning role: the ``worker`` agent loop (host + scout + delegated personas),
+    # what marks a role as a reasoning role: the ``worker`` agent loop (host + delegated personas),
     # MCTS ``belief`` eval, the completion-review ``synth``, the ``extractor`` (checkpoint extraction) and
     # the ``reviewer`` (SOFT-2469 item 4 — membership is what forwards it to the wire so the LLMPreSpan
     # effort="high" is honest instead of a resolved-but-dropped lie). The ``classifier`` is deliberately

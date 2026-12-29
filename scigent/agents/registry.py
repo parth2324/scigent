@@ -158,11 +158,12 @@ class AgentManifest(BaseModel):
     # post-completion review. Criterion = "produces a consequential deliverable, not raw
     # retrieval". Turn-flow control only — see NON_AUTHORITY_MANIFEST_FIELDS.
     review_completion: bool = False
-    # SOFT-2707: which reviewer rubric the Class-B completion cycle judges this persona's deliverable
-    # against. Default "report_reviewer" (the experiment-report auditor) fits the analytical
-    # personas; retrieval personas (e.g. lit_search) set "literature_reviewer" so a citation summary
-    # is judged for citation-grounding + honest hedging, not against an experiment-report bar. Only
-    # consulted when review_completion is True. Turn-flow control — see NON_AUTHORITY_MANIFEST_FIELDS.
+    # SOFT-2707: which REVIEW persona's completion rubric the Class-B completion cycle judges this
+    # persona's deliverable against (resolved by ``AgentsRegistry.completion_rubric_for``). Default
+    # "report_reviewer" (the experiment-report auditor); the analyst sets "reviewer", whose
+    # ``completion_rubric_path`` is the computational-analysis rubric (claim discipline + reporting
+    # completeness). Only consulted when review_completion is True. Turn-flow control — see
+    # NON_AUTHORITY_MANIFEST_FIELDS.
     completion_review_rubric: str = "report_reviewer"
     # Tolerated no-op key (X1): nothing reads it. Routing is the model router's: the configured provider
     # serves every persona. Kept only so an older user manifest that still declares it loads unchanged.
@@ -171,6 +172,11 @@ class AgentManifest(BaseModel):
     # provider cannot serve the id). Empty: inherit the provider's default for the role.
     model: str = ""
     system_prompt_path: str | None = None
+    # SOFT-2707: a REVIEW persona's completion-review rubric asset, when it differs from its
+    # ``system_prompt_path`` (the ``reviewer`` persona: its system prompt is the entry-gate plan
+    # rubric, its completion rubric the computational-analysis audit). Resolved and contained exactly
+    # like ``system_prompt_path``; read only through :meth:`AgentsRegistry.completion_rubric_for`.
+    completion_rubric_path: str | None = None
     # Authority-bearing, fail-closed opt-in for specialist Return-contract assembly (the shared
     # ``_specialist_contract.md`` prose expanded into the persona's reserved slot).
     return_contract: bool = False
@@ -650,16 +656,19 @@ class AgentsRegistry:
                     self._manifest_files[manifest.name] = str(path)
 
     def _scan_agent(self, path, manifest: AgentManifest) -> ScanResult | None:
-        """Scan a non-bundled AGENT.yaml and its system_prompt body; return the first
-        blocking ScanResult (critical) or None. The body path resolves relative to the
-        manifest's own directory (authored personas are self-contained)."""
+        """Scan a non-bundled AGENT.yaml and its prompt bodies (``system_prompt_path`` and
+        ``completion_rubric_path``); return the first blocking ScanResult (critical) or None. Each
+        body path resolves relative to the manifest's own directory (authored personas are
+        self-contained)."""
         from scigent.kernel.extension_guard import scan_extension
 
         result = scan_extension(path, "agent", name=manifest.name)
         if result.blocked:
             return result
-        if manifest.system_prompt_path:
-            body = path.parent / manifest.system_prompt_path
+        for rel in (manifest.system_prompt_path, manifest.completion_rubric_path):
+            if not rel:
+                continue
+            body = path.parent / rel
             if body.exists():
                 body_result = scan_extension(body, "agent", name=manifest.name)
                 if body_result.blocked:
@@ -792,23 +801,61 @@ class AgentsRegistry:
         manifest = self.get(name)
         if manifest is None or not manifest.system_prompt_path:
             return None
+        return self._read_contained_asset(
+            name,
+            "system_prompt_path",
+            manifest.system_prompt_path,
+            consequence="the persona will fall back to the host identity while keeping its own tool scope",
+        )
+
+    def completion_rubric_for(self, name: str) -> str | None:
+        """The completion-review rubric REVIEW persona ``name`` supplies (SOFT-2707).
+
+        A worker's ``completion_review_rubric`` names a review persona; this resolves it to rubric
+        text: the persona's ``completion_rubric_path`` asset when declared (``reviewer`` — whose
+        system prompt is the entry-gate PLAN rubric and must never grade a finished deliverable),
+        else its ``system_prompt_path`` asset (``report_reviewer``, the same text the exit gate
+        assembles). Both resolve and are contained exactly as :meth:`system_prompt_for` resolves.
+
+        Returns ``None`` (never raises) when the persona is unknown, is not a review agent, declares
+        no asset, or the asset is unreadable / out of root — the completion cycle then falls back to
+        its generic inline report-shaped rubric. A non-review persona is refused on purpose: a
+        worker's identity prompt is not a grading rubric.
+        """
+        manifest = self.get(name)
+        if manifest is None or not manifest.is_review_agent:
+            return None
+        if manifest.completion_rubric_path:
+            return self._read_contained_asset(
+                name,
+                "completion_rubric_path",
+                manifest.completion_rubric_path,
+                consequence="the completion cycle will fall back to its generic inline rubric",
+            )
+        return self.system_prompt_for(name)
+
+    def _read_contained_asset(self, name: str, field: str, rel: str, *, consequence: str) -> str | None:
+        """Read persona ``name``'s prompt asset ``rel`` (declared by manifest ``field``), contained
+        to the directory of the manifest actually serving it. ``None`` on any refusal or failure;
+        see :meth:`system_prompt_for` for why each branch exists."""
         serving = self.source_path(name)
         if serving is None:
             # No provenance means no root to contain against, so there is nothing safe to
             # resolve. Fail closed rather than falling back to a fixed directory.
             return None
         root = Path(os.path.realpath(Path(serving).parent))
-        path = Path(os.path.realpath(root / manifest.system_prompt_path))
+        path = Path(os.path.realpath(root / rel))
         # `root not in path.parents` alone, deliberately: an earlier version also allowed
         # `path == root`, so a `system_prompt_path` like "sub/.." resolved to the directory itself
         # and then died in the OSError branch below with no diagnostic. A prompt body is a file.
         if root not in path.parents:
             logger.error(
-                "agents_registry: persona %r declares system_prompt_path %r which resolves outside its "
+                "agents_registry: persona %r declares %s %r which resolves outside its "
                 "own root (%s) — refusing to read it. A prompt body is read verbatim into the identity "
                 "layer, so an out-of-root path is an injection channel, not a convenience.",
                 name,
-                manifest.system_prompt_path,
+                field,
+                rel,
                 root,
             )
             return None
@@ -820,13 +867,14 @@ class AgentsRegistry:
             # authority while wearing the most capable instruction set in the system. A missing
             # `prompts/` directory (an incomplete wheel) reaches exactly here.
             logger.error(
-                "agents_registry: persona %r declares system_prompt_path %r but reading %s failed "
-                "(%s) — the persona will fall back to the host identity while keeping its own "
-                "tool scope. Check the install is complete.",
+                "agents_registry: persona %r declares %s %r but reading %s failed "
+                "(%s) — %s. Check the install is complete.",
                 name,
-                manifest.system_prompt_path,
+                field,
+                rel,
                 path,
                 exc,
+                consequence,
             )
             return None
 

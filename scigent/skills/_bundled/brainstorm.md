@@ -227,7 +227,7 @@ Send **at most 2 briefs initially, and never more than 4 active delegations** at
 the 1–2 specialists that fit the surviving angles. **Do not commission all of them by
 default** — that is the unfocused fan-out this ordering exists to prevent.
 
-- `lit_search` — **prior art** and novelty: has this been shown, and what contradicts it?
+- `librarian` — **prior art** and novelty: has this been shown, and what contradicts it?
 - `drug_hunter` — external pharmacology and dependency evidence, when the angle is drug- or
   vulnerability-shaped: **mutation-conditioned** sensitivity, **connectivity** and
   signature reversal, **dependency** structure, **synergy** for combination angles, and
@@ -338,7 +338,7 @@ the ranking. The admission rule is unchanged: name the decision, or do not send 
 Same contract, same cap.
 
 **Who does this work.** Re-delegate only to the specialists already in play — `tahoe_analyst`
-for an atlas-shaped uncertainty, `drug_hunter` for an external-evidence one, `lit_search` for
+for an atlas-shaped uncertainty, `drug_hunter` for an external-evidence one, `librarian` for
 a prior-art one — chosen by which ranking uncertainty actually remains. If none remains that a
 specialist could resolve, this stage is **host-only and empty**: you skip it and present. A
 follow-up sent to a specialist that cannot address the uncertainty is worse than none, because

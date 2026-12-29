@@ -48,7 +48,7 @@ not_used_for:
 examples:
   - input:
       task_brief: "Find the 5 most-cited papers since 2020 on trametinib resistance mechanisms and report each one's central mechanistic claim with its citation."
-      persona: "lit_search"
+      persona: "librarian"
       max_iterations: 64
       background: false
     output: "{ok, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?, stop_reason?, partial_result?}"

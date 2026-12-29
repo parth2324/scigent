@@ -67,7 +67,7 @@ AUTHORITY_KEY_SCHEMA_VERSION: int = 4
 # AgentManifest fields that CANNOT change what a tool returns. Everything else is authority-bearing by
 # default (see the module docstring). Keep the reason for each in view when editing:
 #   name/slash          - identity, already carried by ``persona_id``
-#   description/tags/version/system_prompt_path
+#   description/tags/version/system_prompt_path/completion_rubric_path
 #                       - prompt-and-display material; changes what the model is TOLD, never what a tool
 #                         resolves or returns
 #   discovery_status    - L10 presentation metadata; it reports capability state but grants no authority
@@ -101,6 +101,7 @@ NON_AUTHORITY_MANIFEST_FIELDS: frozenset[str] = frozenset(
         "backend",
         "model",
         "system_prompt_path",
+        "completion_rubric_path",
         "review_gates",
         "requires_clarify",
     }

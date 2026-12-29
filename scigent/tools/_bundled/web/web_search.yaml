@@ -12,7 +12,7 @@ used_for:
   - Quick web lookups and current-events / "what's the latest on X" questions
   - Finding open-web primary sources to then read with web_fetch
 not_used_for:
-  - Scientific body-text literature work (delegate to lit_search; it uses PaperClip when available)
+  - Scientific body-text literature work (delegate to librarian)
   - Reading one page's full text (use web_fetch on a result URL)
 examples:
   - input:

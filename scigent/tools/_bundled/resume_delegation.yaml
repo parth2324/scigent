@@ -28,7 +28,7 @@ examples:
   - input:
       child_session_id: "c1a2b3..."
     output: "{ok, resumed, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?, stop_reason?, partial_result?}"
-    context: "Host resuming a scout that hit APIConnectionError mid-run; it continues from its partial work and returns the final synthesis"
+    context: "Host resuming an analyst that hit APIConnectionError mid-run; it continues from its partial work and returns the final synthesis"
 latency_ms: 5000
 compute_class: local
 volatile: true  # re-runs the child; result depends on live continuation — must bypass the tool-result cache (epic k / SOFT-1718)

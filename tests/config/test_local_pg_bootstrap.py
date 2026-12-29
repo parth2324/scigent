@@ -1,6 +1,6 @@
 """`scigent init`'s local PostgreSQL bootstrap without Docker, on every OS (HARNESS_AUDIT CF-3).
 
-Binary discovery order (``SCIGENT_PG_BIN``, the installer's ``.pgsql``, ``PATH``), the skip
+Binary discovery order (``SCIGENT_PG_BIN``, then ``PATH``), the skip
 message when none is found, the cluster shape (password at initdb, scram, loopback TCP only), and
 a server start that never waits on pipes the server inherits. No real PostgreSQL is run: commands
 are recorded. Every path is under ``tmp_path``.
@@ -31,25 +31,24 @@ def _bindir(root: Path) -> Path:
 @pytest.fixture
 def no_pg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("SCIGENT_PG_BIN", raising=False)
-    monkeypatch.setattr(onboarding, "_INSTALLED_PG_BINS", (tmp_path / "none",))
     monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
 
 
-def test_pg_bin_env_wins_over_the_installer_prefix(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_pg_bin_env_wins_over_path(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mine = _bindir(tmp_path / "mine")
-    monkeypatch.setattr(onboarding, "_INSTALLED_PG_BINS", (_bindir(tmp_path / ".pgsql" / "bin"),))
+    monkeypatch.setenv("PATH", str(_bindir(tmp_path / "on-path")))
     monkeypatch.setenv("SCIGENT_PG_BIN", str(mine))
     found = onboarding._find_pg_binaries()
     assert found is not None
     assert {Path(v).parent for v in found.values()} == {mine}
 
 
-def test_installer_prefix_is_used_without_env(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    installed = _bindir(tmp_path / ".pgsql" / "bin")
-    monkeypatch.setattr(onboarding, "_INSTALLED_PG_BINS", (installed,))
+def test_path_is_used_without_env(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    on_path = _bindir(tmp_path / "on-path")
+    monkeypatch.setenv("PATH", str(on_path))
     found = onboarding._find_pg_binaries()
     assert found is not None
-    assert {Path(v).parent for v in found.values()} == {installed}
+    assert {Path(v).parent for v in found.values()} == {on_path}
 
 
 def test_incomplete_dir_is_not_used(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -59,11 +58,12 @@ def test_incomplete_dir_is_not_used(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_
     assert onboarding._find_pg_binaries() is None
 
 
-def test_bootstrap_skips_with_the_installer_hint(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_bootstrap_skips_with_the_install_hint(no_pg, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(onboarding, "_resolve_local_pg_password", lambda cfg: "pw")
     r = onboarding.bootstrap_local_postgres(object(), home=tmp_path)  # type: ignore[arg-type]
     assert r.skipped and not r.ok
-    assert ("install.ps1" if sys.platform == "win32" else "install.sh") in r.detail
+    assert "SCIGENT_PG_BIN" in r.detail
+    assert "install.ps1" not in r.detail and "install.sh" not in r.detail
     assert "docker" not in r.detail.lower()
 
 

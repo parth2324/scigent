@@ -109,7 +109,7 @@ plugin) and stops with an error naming the install command
 (`sudo apt install libxcb-cursor0 libxkbcommon-x11-0 libegl1 libfontconfig1 ...`). Qt 6.12's Linux wheels need
 **glibc ≥ 2.34 (x86_64) / ≥ 2.39 (aarch64)**.
 
-**Dev mode**: if no `bundle.json` is present, the launcher runs against this repo checkout with the current interpreter and a Postgres found through `pg_config`/`PATH` (or `--pg-bin`). For example: `python packaging/launcher/launch.py --dry-run`. The Qt shell needs the `qt` extra in that interpreter (`pip install -e '.[qt]'`, which the scripts below do). The Qt UI alone, without the launcher or a database: `python -m scigent.platforms.qt --fake-core`.
+**Dev mode**: if no `bundle.json` is present, the launcher runs against this repo checkout with the current interpreter and a Postgres found through `pg_config`/`PATH` (or `--pg-bin`). For example: `python packaging/launcher/launch.py --dry-run`. The Qt shell needs the `qt` extra in that interpreter (`pip install -e '.[qt]'`). The Qt UI alone, without the launcher or a database: `python -m scigent.platforms.qt --fake-core`.
 
 **Tests**: `QT_QPA_PLATFORM=offscreen python -m pytest packaging/launcher/tests` covers the CLI flags, settings migration (`ui=browser` → desktop), hand-off, the dry-run plan, and `qt_shell.run_app` end to end with FakeCore (boot thread, stop/focus requests, signals, a dying component, cancellation, the setup dialog, and reverse shutdown). `python packaging/qt_smoke.py --bundle-root <bundle>` is the headless FakeCore smoke CI runs inside each built bundle.
 
@@ -124,27 +124,6 @@ plugin) and stops with an error naming the install command
 | Secrets | OS keychain, service "Scigent" | Keychain, service "Scigent" | Credential Manager, "Scigent" | 
 
 `--data-dir DIR` (or `SCIGENT_LAUNCHER_DATA_DIR`) puts all of these under one directory, which gives a portable mode. Uninstalling never deletes user data. To reset, quit Scigent and delete `pgdata/` together with `launcher.json`.
-
-## Run from source with a script (no build)
-
-A source checkout runs the same way as the packaged app. Each script prepares `.venv` with
-`scigent[qt]` (via `uv` if present, otherwise `venv` + `pip`; re-installed when `pyproject.toml`
-changes; if PySide6 has no wheel for the host, the script exits 1 because the desktop app cannot run
-there, and `pip install -e .` still gives the CLI), finds PostgreSQL 17 (pgvector must be installed
-for it), and then hands off to this launcher in dev mode, which runs the same boot: DB → core → the
-Qt window.
-
-| OS | Command |
-|---|---|
-| Windows | `.\scigent.ps1`  (blocked scripts: `powershell -ExecutionPolicy Bypass -File .\scigent.ps1`) |
-| macOS | `./scigent.zsh` (or `./scigent.sh`) |
-| Linux | `./scigent.sh` |
-
-All launcher options pass through (`--dry-run`, `--status`, `--stop`, `--setup`, `--smoke-test`, `--data-dir DIR`, …).
-Env knobs: `SCIGENT_PG_BIN`, `SCIGENT_PYTHON`, `SCIGENT_CLAUDE_CLI_PATH`, `SCIGENT_SKIP_INSTALL=1`.
-`scigent.sh` holds the logic for both POSIX scripts.
-Prerequisites you install yourself: Python ≥ 3.12 (or `uv`), PostgreSQL 17 + pgvector, and the Claude Code CLI for the default `claude_code` worker (if no CLI is found, the
-script falls back to a VS Code Claude Code extension's binary).
 
 ## Building locally
 

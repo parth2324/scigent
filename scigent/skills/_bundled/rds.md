@@ -63,7 +63,7 @@ not quick-set rows.
 | phenotypes | host | `query_phenotype_scores` | Run one exact stored phenotype check inline with `min_cells=10` and zero child sessions. |
 | differential Vision | host | `query_vision_scores` with `relation="differential"` | Run one named producer-stored matched-DMSO check inline with the live split's explicit dataset (Tahoe pins `dataset="tahoe100m"`, Caspian pins `dataset="caspian"`) and zero child sessions. Never pass `relation="absolute"`. |
 | one-compound PRISM | host | `query_compound`, then `prism_dose_response` | Run exact-parent `membership.prism25q2` preflight inline. On `present:true`, make one dataset-free call with its exact `name` and `lfc_threshold=-1.0`, no synonym retry, and zero child sessions. On `present:false`, emit terminal `not_screened` with zero PRISM calls. |
-| one-gene DepMap | `lit_search` | `depmap_search` | Delegate one gene lookup only. |
+| one-gene DepMap | `librarian` | `depmap_search` | Delegate one gene lookup only. |
 
 The differential calculation for the Vision row is producer-owned: `query_vision_scores(...,
 dataset="tahoe100m", relation="differential")` selects producer-stored matched-DMSO values, and the

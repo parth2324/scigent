@@ -532,7 +532,7 @@ body:has(.member--child:target) .member--root { display: none; }
 body:has(.member--child :target) .member--root { display: none; }
 
 /* A member section's own header, which the viewer has no counterpart for because it does not
-   need one: there, "which session am I reading" is in the title bar (`· viewing scout-1`), the
+   need one: there, "which session am I reading" is in the title bar (`· viewing analyst-1`), the
    highlighted rail row and the `Back to the spawning turn` button. A file's chrome cannot change
    with the fragment, so the answer travels with the section instead. */
 .member-head {
@@ -918,9 +918,9 @@ def _member_rows(payload: SharePayload, children: Sequence[ChildSession]) -> tup
             anchors[id(child)] = anchor
             # THE LABEL IS THE DELEGATE'S NAME, not a subtitle under one. A delegate is spawned by
             # a host and nothing ever titles it, so its row read "Untitled session" over
-            # "lit-search-1" — a placeholder given the emphasis, and the only identifying word
-            # in the row demoted to the caption beneath it. `lit-search-1` IS what that session
-            # is called here, so it is the title; the persona (`lit_search` — what kind of
+            # "librarian-1" — a placeholder given the emphasis, and the only identifying word
+            # in the row demoted to the caption beneath it. `librarian-1` IS what that session
+            # is called here, so it is the title; the persona (`librarian` — what kind of
             # specialist it is) takes the second line, where it adds something the label does not.
             # A delegate that DOES carry a title keeps it: the label is then still shown, in the
             # caption, so a row is never nameless in the share's own vocabulary.
@@ -935,8 +935,8 @@ def _member_caption(child: ChildSession) -> str:
     """The second line of a delegate's row: what KIND of specialist, or its handle.
 
     Never a repeat of the line above it. When the label is the title (the ordinary delegate,
-    which nothing titles) the caption is the persona — ``lit_search`` under
-    ``lit-search-1`` — because that is the one thing the label does not already say. When
+    which nothing titles) the caption is the persona — ``librarian`` under
+    ``librarian-1`` — because that is the one thing the label does not already say. When
     the delegate does carry a title, the caption is the label, so the share's own vocabulary
     for that session is still on screen and the reader can match it to the section below.
 
@@ -1230,7 +1230,7 @@ def _id_title(verb: str, args: dict, key: str) -> tuple[str, str]:
 #: ``FORMATTERS`` from ``frontend/src/lib/toolTitle.ts``, ported entry for entry.
 #:
 #: A port and not a re-design: the app turns ``sys_os_shell({"command": "ls -la"})`` into ``ls -la``
-#: and ``sys_session_send`` into ``Start child session: 'scout - dose'``, and an export that
+#: and ``sys_session_send`` into ``Start child session: 'analyst - dose'``, and an export that
 #: invented its own phrasing for the same calls would be two products again. Each returns
 #: ``(verb, body)`` — the verb is set in the foreground and the body stays muted, which is
 #: ``ToolTriggerRow``'s own split — or ``None`` to fall through, exactly as the TS returns null.
@@ -1386,7 +1386,7 @@ def _member_name(child: ChildSession) -> str:
     if isinstance(child.persona, SharePersona) and child.persona.value:
         bits.append(f"<span>{escape(child.persona.value)}</span>")
     # Only a title that says something. Nothing in the product titles a delegate, so this used
-    # to print the placeholder — "lit-search-1 · lit_search · Untitled session", where the
+    # to print the placeholder — "librarian-1 · librarian · Untitled session", where the
     # third word was the absence of a fact dressed as one.
     if child.title:
         bits.append(f"<span>{escape(child.title)}</span>")
@@ -1432,7 +1432,7 @@ def _member_section(child: ChildSession, anchors: dict[int, str], *, anchored: b
     can show one of them. It carries the rail's anchor and it is what ``:target`` selects.
 
     THE HEADER IS THE VIEWER'S HEADER BAR, minus what a file cannot have. When you are reading a
-    delegate at ``/s/:shareId`` three things tell you so — the title bar's ``· viewing scout-1``,
+    delegate at ``/s/:shareId`` three things tell you so — the title bar's ``· viewing analyst-1``,
     the highlighted rail row, and a ``Back to the spawning turn`` button. The rail highlight is
     reproduced (:func:`_rail_css`); the other two cannot live in chrome that never changes, so they
     live on the section. The back link's two labels are the viewer's own two labels, chosen the

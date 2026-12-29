@@ -188,8 +188,7 @@ otel = [
 # Qt build across the three desktop bundles. PySide6-Essentials only
 # (LGPL-3.0; QtCore/Gui/Widgets/Svg/Network/...), never PySide6-Addons or QtWebEngine.
 # Pygments (BSD-2) highlights code blocks/the code viewer; pypdfium2 (PDF pages) is already core.
-# The desktop bundles always install this extra (packaging/build_bundle.py); scigent.ps1/scigent.sh
-# install `-e .[qt]` for source checkouts.
+# The desktop bundles always install this extra (packaging/build_bundle.py).
 qt = [
     "PySide6-Essentials==6.12.1",
     "pygments>=2.17",

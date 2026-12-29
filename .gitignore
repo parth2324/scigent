@@ -4,9 +4,6 @@ __pycache__/
 node_modules/
 dist/
 .venv/
-# install.sh / install.ps1: PostgreSQL + pgvector binaries and the tools that fetched them.
-.pgsql/
-.pgsql-tools/
 # Secrets (ST-2): scigent init / worktree init write API keys and DB passwords here.
 .env
 .env.*

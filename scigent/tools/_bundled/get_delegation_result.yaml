@@ -29,7 +29,7 @@ examples:
   - input:
       child_session_id: "c1a2b3..."
     output: "{ok, child_session_id, persona, status, ready, exit_reason, text, resumable?, complete?, partial?, stop_reason?, partial_result?, note?}"
-    context: "Host pulling the full synthesis of a finished background lit_search (ready:true)"
+    context: "Host pulling the full synthesis of a finished background librarian (ready:true)"
 latency_ms: 50
 compute_class: local
 volatile: true  # result becomes available / changes as the delegate runs — must bypass the tool-result cache (epic k / SOFT-1718)

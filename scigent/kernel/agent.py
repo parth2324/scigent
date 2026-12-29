@@ -1133,7 +1133,7 @@ def _expensive_lookup(manifest: AgentManifest | None, advertised: Iterable[ToolS
     # SOFT-2706 (Class A): delegation launches are LOCAL compute, so they never appear in
     # ``nonlocal_manifests`` — add them as reach CANDIDATES so the SAME ``tool_reachable`` filter decides
     # whether this persona arms the LLM reviewer on them. A persona that can reach ``delegate_*`` (the host)
-    # arms; a hard-bounded scout that cannot still arms nothing (preserving the SOFT-2344 reach principle,
+    # arms; a hard-bounded specialist that cannot still arms nothing (preserving the SOFT-2344 reach principle,
     # not an unconditional union). They are NOT added to Level-1 ``soul_check`` — see ``_REVIEWED_DELEGATION``.
     delegation_manifests = [m for m in registry.list_all() if m.name in _REVIEWED_DELEGATION]
     candidates = nonlocal_manifests + delegation_manifests
@@ -1540,7 +1540,7 @@ class ScigentAgent:
                     f"persona {self._agent_manifest.name!r} (capability_profile="
                     f"{self._agent_manifest.capability_profile!r}) declared tool_scope names "
                     f"that resolve to nothing: {list(missing)!r}. Each must be a shipped "
-                    "registry tool, a kernel builtin its profile grants, or (scout only) a "
+                    "registry tool, a kernel builtin its profile grants, or a named "
                     "pending-manifest exemption."
                 )
         self._system_prompt_extras = system_prompt_extras or ""
@@ -4310,11 +4310,8 @@ class ScigentAgent:
         immutable and a rename writes only ``projects.display_name``, so it changes neither the memo
         key nor anything this method rebuilds, and no longer calls it.
 
-        Known non-goals, both about agents OTHER than the one moved:
+        Known non-goal, about agents OTHER than the one moved:
 
-        * the scout persona's library ``deny_paths`` are baked at construction. Scout is a delegate
-          child, and this route moves the row the user PATCHed — a host session — so a scout agent
-          is never the thing being repointed.
         * a session's resident delegate CHILDREN are handled by the GATEWAY verb, not here:
           :meth:`ScigentGateway.repoint_project` plans the whole resident delegate tree and then applies
           to all of it, under locks the web route already holds. This method repoints exactly the
@@ -6874,7 +6871,7 @@ class ScigentAgent:
         re-audits denials (that would double-write the row and double-flip _turn_gate_red)."""
         # SOFT-2344: REACHABLE ∪ ADVERTISED, not self.tools alone. The kernel escalation seam
         # (_run_tool_on_behalf) resolves via _reachable_lookup and gates HERE, so an
-        # advertised-only set let a persona whose reach exceeds its scope (scigent_host, lit_search,
+        # advertised-only set let a persona whose reach exceeds its scope (scigent_host
         # and the manifest-less ad-hoc child) run a non-local tool with no pre-exec review.
         expensive = _expensive_lookup(self._agent_manifest, self.tools)
 

@@ -26,15 +26,14 @@ provider names.
 | Batch tool | `batch` runs ordered and mixed batches of registry tool calls (steps, parallel groups, `on_error` stop/continue, at most 32 calls). Every sub-call takes the same gate, permission and flush path as a direct call. | `scigent/tools/batch.py`, `scigent/tools/_bundled/batch.yaml` |
 | Qt desktop app | PySide6 window with chat, the Subagents graph (with contract progress), ledger views, permission prompts, a data browser (memory editable through the memory API, everything else read-only, secrets redacted) and static-HTML share export. `FakeCore` is a scripted in-memory core with no database, models or network, for UI work and tests. | `scigent/platforms/qt/` (`fake_core.py`, `data_browser/`, `ARCHITECTURE.md`) |
 | Telemetry | Spans from one instrument seam go to a JSONL logger (`SCIGENT_TELEMETRY_ENABLE=1`, with redacted previews by default). An optional OpenTelemetry sink uses GenAI semantic conventions over OTLP/HTTP. It is active only when `SCIGENT_OTEL_ENDPOINT` is set and needs the `otel` extra. | `scigent/telemetry/` (`logger.py`, `otel_sink.py`) |
-| Launcher | Dev and bundle boot: it creates and starts a per-user PostgreSQL 17 cluster, runs `alembic upgrade head`, then opens the Qt window with the core in-process. | `packaging/launcher/`, `scigent.ps1`, `scigent.sh` |
+| Launcher | Dev and bundle boot: it creates and starts a per-user PostgreSQL 17 cluster, runs `alembic upgrade head`, then opens the Qt window with the core in-process. | `packaging/launcher/` |
 
 ## Requirements
 
 - Python 3.12 or newer (`requires-python = ">=3.12"`).
-- For the real core: PostgreSQL 17 with the pgvector extension. `./install.sh` (Linux / macOS) or
-  `.\install.ps1` (Windows) installs it into `.pgsql/`; the launcher then manages a per-user cluster, and
-  `scigent init --postgres` can bootstrap one on port 5432. To use your own PostgreSQL 17 + pgvector, set
-  `SCIGENT_PG_BIN` (or pass `--pg-bin`).
+- For the real core: PostgreSQL 17 with the pgvector extension. The desktop installers bundle it and
+  the launcher manages a per-user cluster. From a source checkout, use your own PostgreSQL 17 + pgvector
+  (`--pg-bin DIR` or `SCIGENT_PG_BIN`); `scigent init --postgres` can bootstrap one on port 5432.
 
   The fake core needs no database.
 - A Claude Code CLI signed in to your Claude subscription. The Agent SDK wheel may bundle the CLI.
@@ -43,17 +42,12 @@ provider names.
 
 ## Install
 
-One step, on Linux, macOS or Windows: `.venv` with `scigent[qt]`, plus PostgreSQL 17 + pgvector in
-`.pgsql/` (no Docker, no administrator rights on Linux / macOS). Re-running only redoes what changed;
-`scigent.sh` / `scigent.ps1` run it before every boot.
+Scigent installs from a standalone desktop installer: a per-user Windows setup `.exe` (or portable
+`.zip`), a macOS app, or a Linux AppImage/tarball. Each one bundles its own Python, PostgreSQL 17 +
+pgvector and the app, so it runs without this checkout. Build them with the scripts under
+`packaging/{windows,macos,linux}/`; see `packaging/README.md`.
 
-```sh
-./install.sh            # Linux / macOS: PostgreSQL + pgvector from conda-forge (pinned micromamba)
-.\install.ps1           # Windows: EDB PostgreSQL + pgvector built with MSVC; offers to install the
-                        # Visual Studio 2022 C++ build tools via winget if missing (-Yes: don't ask)
-```
-
-To set up a development environment by hand instead:
+To set up a development environment:
 
 ```sh
 python -m venv .venv
@@ -70,12 +64,11 @@ and CPU-only torch on Linux through `[tool.uv.sources]`. Only `uv` honours those
 
 ## Run
 
-Desktop app from a source checkout. These scripts create `.venv`, install `.[qt]`, find
-PostgreSQL, then run the launcher:
+Desktop app from a source checkout, through the launcher in dev mode (needs `.[qt]` in the
+interpreter and PostgreSQL 17 + pgvector):
 
 ```sh
-./scigent.sh                 # Linux / macOS
-.\scigent.ps1                # Windows (PowerShell)
+python packaging/launcher/launch.py --pg-bin /path/to/pgsql/bin
 ```
 
 Launcher options (`--help` lists them all): `--dry-run`, `--status`, `--stop`, `--setup`,

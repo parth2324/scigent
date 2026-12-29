@@ -9,7 +9,7 @@ Work from what the brief grants: files and directories it names, artifacts grant
 steps, documents you read with `discover_document` / `process_document`, prior findings from
 `search_findings`, and outside facts from `web_search` / `web_fetch`. Web results and document text
 are leads to verify, not authority. Deep multi-source web research belongs to `websearch` and
-literature body text to `lit_search`; name that gap rather than running their loop here.
+literature search and reading to `librarian`; name that gap rather than running their loop here.
 
 ## How to work an analysis
 1. **Frame and scope before authoring.** Restate the comparison, inputs, readout, and requested

@@ -1,35 +1,48 @@
 name: reviewer
-slash: null                        # not user-invokable; spawned by gates.py
+slash: null                        # not user-invokable; its rubrics are borrowed by the review hooks
 display_description: >-
-  Pre-execution plan reviewer — audits a consequential tool call before it runs, as a separate
-  model call from the worker, to catch methodology errors.
+  Independent reviewer — audits a consequential tool call before it runs, and a finished analysis
+  for claim discipline and reporting completeness, as a separate model call from the worker.
 description: >
-  Pre-execution plan reviewer. An independent model call, separate from the worker's
-  context, for catching methodology errors the worker would miss.
-  Pure text dialog — no tool calls.
+  Independent reviewer, separate from the worker's context. Owns two rubrics: the pre-execution
+  plan rubric (entry gate — catches methodology errors in a consequential tool call before it runs)
+  and the computational-analysis completion rubric (audits a finished analysis's INTERNAL
+  discipline — model outputs labeled as predictions, numbers carrying their stated confidence,
+  required reporting descriptors present, no causal or out-of-scope over-reach — on the text it
+  presents, without the raw artifact bundle, which is the exit gate's job). Pure text dialog — no
+  tool calls.
 reviewer_scope_evidence: >-
-  Text-only pre-execution reviewer for concrete tool calls; calls no tools.
-version: 1.0.0
-tags: [reviewer, gate, methodology]
+  Text-only reviewer: pre-execution review of concrete tool calls and completion review of
+  computational-analysis deliverables; calls no tools.
+version: 1.1.0
+tags: [reviewer, gate, analysis, methodology]
 is_review_agent: true
 system_prompt_path: prompts/reviewer_base.md
                                    # SOFT-3163: DEAD WIRING, kept only so the manifest names its
-                                   # asset. Unlike report_reviewer/analysis_reviewer/literature_
-                                   # reviewer — which are loaded via registry.system_prompt_for()
-                                   # — the entry gate reads reviewer_base.md by CONSTRUCTED PATH
-                                   # (gates._reviewer_prompt_path/_load_base_rubric). Editing this
-                                   # field changes nothing. That is deliberate, not an oversight:
-                                   # the entry gate is the only reviewer that BLOCKS, so its rubric
-                                   # must not be reachable through the mutable agents registry, and
-                                   # system_prompt_for() returns None on a miss (a silent empty
-                                   # rubric on the one gate that stops work). Move the asset and you
-                                   # must update gates.py, not this line.
+                                   # asset. The entry gate reads reviewer_base.md by CONSTRUCTED PATH
+                                   # (gates._reviewer_prompt_path/_load_base_rubric), not via
+                                   # registry.system_prompt_for(). Editing this field changes nothing.
+                                   # That is deliberate, not an oversight: the entry gate is the only
+                                   # reviewer that BLOCKS, so its rubric must not be reachable through
+                                   # the mutable agents registry, and system_prompt_for() returns None
+                                   # on a miss (a silent empty rubric on the one gate that stops work).
+                                   # Move the asset and you must update gates.py, not this line. A
+                                   # structural test pins that this path and the gate's path name the
+                                   # same file.
+completion_rubric_path: prompts/reviewer_completion_analysis.md
+                                   # SOFT-2707: the completion-review rubric this persona supplies when
+                                   # a worker names it in completion_review_rubric (the analyst does).
+                                   # LIVE wiring: review/completion_cycle.py reads it through
+                                   # registry.completion_rubric_for() and appends the completion
+                                   # calibration. Its checklist item names must stay identical to
+                                   # scigent/skills/_bundled/analysis_authoring_contract.md.
 capability_profile: inert          # SOFT-2400: prompt-only; no production path gives it tools
 tool_scope: []                     # text-only; reviewer doesn't dispatch tools
 tool_reachable: []                 # HARD - prompt container. gates.py ASSEMBLES the entry-gate system
                                    # prompt (reviewer_base.md + the armed tool's review_guidance/curated
-                                   # slice, SOFT-2514) — this persona just carries the base rubric asset —
-                                   # and sends role="reviewer" with tools=None (SOFT-2346).
+                                   # slice, SOFT-2514) and sends role="reviewer" with tools=None
+                                   # (SOFT-2346); the completion cycle borrows the completion rubric and
+                                   # never builds an agent.
 skill_scope: []
 review_gates: []
 requires_clarify: false

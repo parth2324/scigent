@@ -616,9 +616,6 @@ PG_MAJOR = "17"  # matches the prod RDS major version
 # Default password matches the CI Postgres service's POSTGRES_PASSWORD so a dev's local cluster
 # lines up with it.
 DEFAULT_LOCAL_PG_PASSWORD = "postgres"
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-# Where install.sh / install.ps1 put PostgreSQL + pgvector.
-_INSTALLED_PG_BINS = (_REPO_ROOT / ".pgsql" / "bin",)
 # Tahoe dev RDS host — the "connect to dev" option in `scigent init`. Password is resolved
 # from AWS Secrets Manager at engine-build time (see scigent/state/credentials.py); we don't
 # store it in .env. Kept next to the local-PG constants because the two are alternatives
@@ -632,8 +629,7 @@ _LOCAL_PG_PORT = 5432
 class PostgresBootstrapResult:
     """Outcome of :func:`bootstrap_local_postgres`.
 
-    ``skipped`` means the operation was a clean no-op (Postgres not installed: run the
-    installer); ``ok`` means a live cluster was verified. ``password`` is the resolved password
+    ``skipped`` means the operation was a clean no-op (Postgres not found); ``ok`` means a live cluster was verified. ``password`` is the resolved password
     the caller should persist to ``.env``.
     """
 
@@ -647,17 +643,13 @@ class PostgresBootstrapResult:
 def _find_pg_binaries() -> dict[str, str] | None:
     """Locate ``initdb`` / ``pg_ctl`` / ``psql``.
 
-    Order: ``SCIGENT_PG_BIN``, then the installer's ``.pgsql`` prefix, then ``PATH``. All three
-    tools must come from the same directory. Returns ``{name: absolute_path}``, or ``None`` when
+    Order: ``SCIGENT_PG_BIN``, then ``PATH``. All three tools must come from the same directory. Returns ``{name: absolute_path}``, or ``None`` when
     none is complete — the signal for the caller to skip the bootstrap cleanly.
     """
     names = ("initdb", "pg_ctl", "psql")
-    dirs: list[str] = []
-    if os.environ.get("SCIGENT_PG_BIN", "").strip():
-        dirs.append(os.environ["SCIGENT_PG_BIN"].strip())
-    dirs += [str(d) for d in _INSTALLED_PG_BINS if d.is_dir()]
-    for d in dirs:
-        found = {name: shutil.which(name, path=d) for name in names}
+    pg_bin = os.environ.get("SCIGENT_PG_BIN", "").strip()
+    if pg_bin:
+        found = {name: shutil.which(name, path=pg_bin) for name in names}
         if all(found.values()):
             return found  # type: ignore[return-value]
     found = {name: shutil.which(name) for name in names}
@@ -805,7 +797,7 @@ def bootstrap_local_postgres(
 
     initdb → start → create the ``cfg.db_name`` DB → verify over TCP. Safe to re-run: each
     step no-ops when already done. Returns a skipped result (never raises) when Postgres isn't
-    installed (``install.sh`` / ``install.ps1`` installs it), and a failed result (with the
+    found, and a failed result (with the
     error tail) on any subprocess/psycopg error — this is an interactive setup step that must
     degrade to a message rather than a traceback.
 
@@ -830,16 +822,14 @@ def bootstrap_local_postgres(
 
     bins = _find_pg_binaries()
     if bins is None:
-        installer = "install.ps1" if os.name == "nt" else "install.sh"
         return PostgresBootstrapResult(
             ok=False,
             skipped=True,
             password=password,
             data_dir=data_dir,
             detail=(
-                f"Postgres {PG_MAJOR} not found — run {installer} at the repo root (installs "
-                f"PostgreSQL {PG_MAJOR} + pgvector into .pgsql/) or set SCIGENT_PG_BIN, then "
-                "re-run `scigent init`."
+                f"Postgres {PG_MAJOR} not found — install PostgreSQL {PG_MAJOR} + pgvector and put "
+                "its bin directory on PATH or in SCIGENT_PG_BIN, then re-run `scigent init`."
             ),
         )
 

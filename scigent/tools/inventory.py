@@ -54,7 +54,7 @@ FAMILIES: tuple[str, ...] = (
 
 CATEGORY_TO_FAMILY: dict[str, str] = {
     # orchestration — host, runtime, code sandbox, campaign workflow, web fetch,
-    # document ingestion (scout: view/annotate external files)
+    # document ingestion (view/annotate external files)
     "meta": "orchestration",
     "sandbox": "orchestration",
     "web": "orchestration",

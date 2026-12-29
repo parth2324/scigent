@@ -178,7 +178,7 @@ UNIVERSAL_TOOL_EXEMPT_PROFILES: frozenset[str] = frozenset({"inert"})
 #: Declared-but-unshipped tool names, waived for the named persona only. Narrow and temporary:
 #: the waiver expired when its tools shipped. ``view_as_image``/``annotate_render`` landed with
 #: D7/D8; ``process_document`` landed with **D9 (SOFT-2139)** — its manifest
-#: (``scigent/tools/_bundled/process_document.yaml``) now resolves in the registry, so scout's whole
+#: (``scigent/tools/_bundled/process_document.yaml``) now resolves in the registry, so its persona's whole
 #: ``tool_scope`` is satisfied by real supply and no exemption remains. Now EMPTY by design (the
 #: self-expiry ``tests/test_agents_registry.py::test_pending_manifest_exemption_is_still_needed``
 #: fired exactly here). Kept as the canonical home for the mechanism should a future persona again
@@ -186,6 +186,9 @@ UNIVERSAL_TOOL_EXEMPT_PROFILES: frozenset[str] = frozenset({"inert"})
 #: this constant (``:18``) rather than keeping its own literal, pinned by
 #: ``::test_pending_manifests_is_single_sourced``.
 PENDING_MANIFESTS: frozenset[str] = frozenset()
+
+#: Personas the :data:`PENDING_MANIFESTS` waiver applies to. Empty while no waiver is needed.
+PENDING_PERSONAS: frozenset[str] = frozenset()
 
 
 class Namespace(str, Enum):
@@ -265,20 +268,20 @@ def profile_grants_meta(profile: str) -> bool:
 
 
 def pending_exemption(persona: str) -> frozenset[str]:
-    """Return the scout-only pending-manifest exemption for ``persona``, or empty.
+    """Return the pending-manifest exemption for ``persona``, or empty.
 
     Parameters
     ----------
     persona
-        A persona id (e.g. ``"scout"``).
+        A persona id (e.g. ``"librarian"``).
 
     Returns
     -------
     frozenset[str]
-        :data:`PENDING_MANIFESTS` when ``persona == "scout"``, otherwise an empty frozenset.
+        :data:`PENDING_MANIFESTS` when ``persona`` is in :data:`PENDING_PERSONAS`, otherwise an empty frozenset.
         Consumed by :func:`unsatisfied_declarations` as the third of its four supply sources.
     """
-    return PENDING_MANIFESTS if persona == "scout" else frozenset()
+    return PENDING_MANIFESTS if persona in PENDING_PERSONAS else frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,7 +378,7 @@ def unsatisfied_declarations(
     A persona's manifest DECLARES what it needs (``tool_scope``); this function answers
     whether that declaration is actually satisfiable, by checking each declared name against
     four sources of supply: a shipped registry tool, a kernel file builtin granted by the
-    persona's capability profile, a narrow scout-only pending-manifest exemption, or a tool
+    persona's capability profile, a narrow per-persona pending-manifest exemption, or a tool
     actually SUPPLIED to this construction as an already-resolved live object. A declared name
     backed by none of the four is an authoring defect — the caller
     (:class:`~scigent.kernel.agent.ScigentAgent`) raises :class:`CapabilityDeclarationError` on a

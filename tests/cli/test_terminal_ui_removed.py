@@ -68,12 +68,12 @@ def _node(persona: str, sid: str, depth: int, status: str, children=()) -> Simpl
 def test_delegation_tree_renders_on_a_plain_console() -> None:
     """The renderer moved out of the deleted terminal package; it must print on the module's plain
     (unthemed) console — theme style names there would raise ``MissingStyle``."""
-    leaf = _node("scout", "cccccccc", 2, "timeout")
+    leaf = _node("librarian", "cccccccc", 2, "timeout")
     root = _node("scigent_host", "aaaaaaaa", 0, "active", [_node("analyst", "bbbbbbbb", 1, "completed", [leaf])])
     console = Console(record=True, width=120, color_system=None)
     console.print(cli._render_delegation_tree(root))
     out = console.export_text()
-    assert "scigent_host" in out and "└─" in out and "analyst" in out and "scout" in out
+    assert "scigent_host" in out and "└─" in out and "analyst" in out and "librarian" in out
     assert "Σ 2 children · $0.75 · 6 tools · 1 timeouts · max depth 2" in out
 
 

@@ -1,6 +1,6 @@
 name: discover_document_e2e
 mode: gateway
-persona: scout
+persona: analyst
 per_turn_timeout_s: 420
 # E2E for discover_document + section-scoped process_document + write_manifest (PR #1259).
 #
@@ -42,7 +42,7 @@ cases:
     expect:
       tool_fired: [discover_document, process_document]
 
-  # 3. The meaning layer. Scout should record what these files ARE, once per source.
+  # 3. The meaning layer. The reader should record what these files ARE, once per source.
   - id: record_manifests
     prompt: |
       For the two files you have looked at so far, record a durable one-or-two sentence

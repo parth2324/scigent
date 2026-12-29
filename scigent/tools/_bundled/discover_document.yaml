@@ -51,7 +51,7 @@ used_for:
   - picking the section ids to pass to process_document so extraction stays narrow
   - detecting a scanned/image-only PDF, which routes to view_as_image instead
   - confirming an extension has an extractor before spending a heavy call
-  - triaging a directory of PDFs and workbooks (as the scout specialist)
+  - triaging a directory of PDFs and workbooks (as the analyst specialist)
 not_used_for:
   - reading a document's actual contents (that is process_document, with the ids this returns)
   - plain text, markdown, JSON, CSV, or source code (use Read with a line cap)

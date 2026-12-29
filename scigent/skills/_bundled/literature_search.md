@@ -11,7 +11,7 @@ description: How and when SCIGENT searches published literature to ground hypoth
 # re-confirm a `novel` verdict — but :86-87 assigns it to another actor and names a substitute route
 # for the same step: "web_search is the host's own inline tool; for a deeper or broader open-web
 # sweep, delegate to the `websearch` specialist." A step with a stated alternative path is not
-# individually required. (Corroboration, not the reason: lit_search — this skill's natural owner —
+# individually required. (Corroboration, not the reason: librarian — this skill's natural owner —
 # has a HARD reach without web_search, so including it would make the skill unassignable to the very
 # persona built for it. The textual ground came first.)
 # Also excludes: the prior-work prelude — `search_findings` + `memory`

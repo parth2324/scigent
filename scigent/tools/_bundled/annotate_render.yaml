@@ -37,7 +37,7 @@ semantic_description: >
   photographs where spatial or color encoding carries meaning.
 used_for:
   - persisting a lossless text equivalent so future agents skip the image re-render
-  - flagging a decorative page so the scout skips it on re-exploration
+  - flagging a decorative page so later readers skip it on re-exploration
 not_used_for:
   - writing to source document paths or arbitrary filesystem locations
   - replacing process_document (use that for full-text extraction)

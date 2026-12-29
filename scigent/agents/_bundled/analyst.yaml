@@ -16,7 +16,7 @@ version: 1.0.0
 tags: [specialist, analysis]
 is_review_agent: false
 review_completion: true    # SOFT-2707: Class-B review of the completed deliverable
-completion_review_rubric: analysis_reviewer   # SOFT-2707: audited on internal discipline (predictions-vs-fact)
+completion_review_rubric: reviewer   # SOFT-2707: reviewer's completion rubric — internal discipline (predictions-vs-fact) + reporting completeness
 model: claude-opus-5                # fidelity-critical (designs analyses, runs code); floor = Opus
 system_prompt_path: prompts/analyst.system_prompt.md
 return_contract: true               # opts into the specialist Return contract

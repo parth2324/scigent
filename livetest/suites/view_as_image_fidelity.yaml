@@ -1,6 +1,6 @@
 name: view_as_image_fidelity
 mode: chat
-persona: scout
+persona: analyst
 per_turn_timeout_s: 300
 # Stress the view_as_image `low_image_effort` kernel image-bound knob (D10 / SOFT-2164).
 #

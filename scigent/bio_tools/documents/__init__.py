@@ -13,7 +13,7 @@ Read-through cache (library/):
     single ``path``) and cross-session (durable root, not per-session).  A miss runs
     the extractor, writes the result, and returns it.
 
-One file per call: the scout persona fans out parallel ``process_document`` calls (one per
+One file per call: a reader (the host or analyst) fans out parallel ``process_document`` calls (one per
 source file) rather than the tool batching internally, so a slow or corrupt file never blocks
 its siblings.
 """
@@ -228,8 +228,8 @@ def _cache_write(
     both counts:
 
     * Nothing in ``scigent/`` ever read those files back — ``write_media`` had exactly one caller (this
-      one) and zero readers. The kernel goes further and puts ``library_dir`` on scout's
-      ``deny_paths`` (``agent.py``), precisely so a model cannot address library files by name.
+      one) and zero readers. No persona is pointed at ``library_dir``; a model is not meant to address library files by
+      name.
       ⟨needs-vision⟩ markers are resolved by ``view_as_image`` against the SOURCE file, never here.
     * The media ``ref`` is extractor-derived from document content, so it was attacker-influenced
       through the document itself. A ref of ``<stem>.md`` — reachable from an HTML file containing
@@ -410,10 +410,10 @@ def _directory_index(d: Path, project_id: int, project_name: str) -> dict:
     rule :func:`_payload` follows, for the same reason.
     """
     # A file belongs in the index if it is CONVERTIBLE (so "unexplored" is a real invitation) or if
-    # someone has already recorded something about it. The second half matters: scout legitimately
+    # someone has already recorded something about it. The second half matters: a reader legitimately
     # learns things about a .csv or .md by Read-ing them and calls write_manifest, and filtering the
     # index to _DISPATCH extensions silently orphaned exactly that work — the manifest was written,
-    # returned ok, and could never be surfaced again. Caught by the live scout, which noticed its own
+    # returned ok, and could never be surfaced again. Caught by a live reader, which noticed its own
     # notes going missing. The index is "what we know", not "what we can convert".
     known = _manifest.manifests_by_source(project_id, project_name)
 
@@ -466,7 +466,7 @@ def discover_document(path: str, *, project_id: int, project_name: str) -> str:
     """Report a document's structure as JSON — cheaply, WITHOUT converting it.
 
     The front door to :func:`process_document`. Measured on real fixtures, probing costs 0.2–4.2 ms
-    against Docling's ~3 s, so a scout can survey a directory for the price of one conversion.
+    against Docling's ~3 s, so a reader can survey a directory for the price of one conversion.
 
     Two results are worth more than the section list itself:
 

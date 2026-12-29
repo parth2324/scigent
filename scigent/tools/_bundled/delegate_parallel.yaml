@@ -35,7 +35,7 @@ examples:
   - input:
       briefs:
         - task: "Find 5 recent papers on KRAS G12C resistance mechanisms."
-          persona: "lit_search"
+          persona: "librarian"
         - task: "Find the official release notes for sotorasib's most recent label update and summarize the changes."
           persona: "websearch"
     output: "{ok, background:true, n_launched:2, tasks:[{brief_index:0, background_task_id:'a1b2…', status:'running'}, {brief_index:1, background_task_id:'c3d4…', status:'running'}], n_refused:0, refusals:[]}"

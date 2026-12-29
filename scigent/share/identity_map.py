@@ -70,7 +70,7 @@ OTHER_SESSION_STEM = "other-session"
 #: enough that a pathological one cannot make a label unreadable.
 _MAX_STEM_LEN = 24
 
-#: Namespace noise on our own persona ids (``scigent_host``, ``scigent_scout``): it is true of every
+#: Namespace noise on our own persona ids (``scigent_host``, ``scigent_librarian``): it is true of every
 #: persona, so it distinguishes nothing and only costs width.
 _STEM_NOISE_PREFIX = "scigent-"
 
@@ -89,7 +89,7 @@ _NON_STEM_RE = re.compile(r"[^a-z0-9]+")
 #: Fail closed instead: a persona that is not a plain identifier yields
 #: :data:`FALLBACK_STEM`, so the delegate is ``specialist-2`` — which is what a delegate with no
 #: recorded persona already gets, and it is still a true statement about the tree. Nothing
-#: legitimate is refused: persona ids are registry identifiers (``scigent_host``, ``scout``,
+#: legitimate is refused: persona ids are registry identifiers (``scigent_host``, ``librarian``,
 #: ``delegate_worker``).
 _PERSONA_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]+")
 

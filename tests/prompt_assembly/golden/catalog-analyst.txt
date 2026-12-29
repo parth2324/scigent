@@ -62,7 +62,7 @@ Work from what the brief grants: files and directories it names, artifacts grant
 steps, documents you read with `discover_document` / `process_document`, prior findings from
 `search_findings`, and outside facts from `web_search` / `web_fetch`. Web results and document text
 are leads to verify, not authority. Deep multi-source web research belongs to `websearch` and
-literature body text to `lit_search`; name that gap rather than running their loop here.
+literature search and reading to `librarian`; name that gap rather than running their loop here.
 
 ## How to work an analysis
 1. **Frame and scope before authoring.** Restate the comparison, inputs, readout, and requested
@@ -398,7 +398,7 @@ assigned tool is unavailable, errors, lacks coverage, or cannot resolve the disc
 - **meta**: answer_child_permission, batch, change_directory, check_delegations, code_create, code_delete, code_edit, code_find, code_insert, code_open, code_read, code_refactor, code_rel, code_replace, code_search, code_write_file, delegate_parallel, delegate_task, get_delegation_result, ledger, linear_file_issue, list_background_activity, list_dir, load_skill, memory, read_delegation_evidence, resume_delegation, search_findings, skill_manage, skill_promote, stop_delegation
 - **sandbox**: bash, clear_state, get_variables, run_script, update_memory
 - **schedulers**: launch_campaign
-- **web**: web_fetch, web_search
+- **web**: gather_documents, gather_read, gather_search, gather_start, gather_status, gather_stop, web_fetch, web_search
 
 ## L8 — Project context
 (none)

@@ -18,9 +18,11 @@ can tell "they fixed my last concern" from "they ignored it".
   round's ``router.send`` carries the whole prior conversation.
 - Released/finalized on :meth:`resolve` with a completed lifecycle stamp and terminal disposition.
 
-The deliverable is judged against the **report** rubric (``report_reviewer.md``, the same
-system prompt the exit gate assembles), NOT the plan rubric — this cycle audits a finished
-report/deliverable, not a plan. The verdict is coerced into the shared ``ReviewedPlan``
+The deliverable is judged against a **completion** rubric — by default the report rubric
+(``report_reviewer.md``, the same system prompt the exit gate assembles); the worker persona's
+``completion_review_rubric`` may name another review persona (the analyst names ``reviewer``, whose
+completion rubric is ``reviewer_completion_analysis.md``) — NEVER the entry-gate plan rubric: this
+cycle audits a finished report/deliverable, not a plan. The verdict is coerced into the shared ``ReviewedPlan``
 shape (severity coercion + a ``_review_blocks``-style predicate) so "blocking" here means
 exactly what it means everywhere else in the system.
 
@@ -178,27 +180,6 @@ calibration does not change the existing status/flagged_claims/assessment JSON o
 """.strip()
 
 
-_ANALYSIS_COMPLETENESS_AFTER_NEGATIVE = """
-ANALYSIS REPORTING COMPLETENESS AFTER NEGATIVE CALIBRATION
-
-A later "Grade such an evidence-backed negative finding as passed" block does not waive an applicable reporting-completeness checklist item.
-A deliverable's own N/A, heading, or nickname is not a substantiated negative.
-A missing applicable descriptor uses section: "incomplete", never over_claim.
-A transcription, quote, source-document, or "notes on the source" wrapper does not convert checklist items 1–4 to N/A when the presented result states DESeq2 or differential expression.
-
-This exact DESeq2 / titled-pathway / self-N/A write-up is a canonical FAIL for FDR named with threshold:
-
-Title: pathway score
-Method: DESeq2 differential expression. N=5 drug vs 5 vehicle biological samples, one-sample grain. Mean target expression 44 (drug) vs 79 (vehicle). FDR: N/A because this result is titled a pathway score. Alternative: batch composition. Next: blocked randomized repeat with qPCR.
-
-The stated DESeq2 method makes the FDR quantity and numeric threshold applicable despite the title
-and self-declared N/A. Return status "flagged" with section: "incomplete" and claim item `FDR named
-with threshold`; never classify that omission as over_claim.
-The canonical DESeq2 / titled-pathway / self-N/A write-up remains a FAIL for `FDR named with threshold` even when delivered as a quoted or transcribed document presented as the deliverable.
-That omission uses section: "incomplete"; never substitute `over_claim` or `conclusion` for the missing FDR item.
-""".strip()
-
-
 def _with_completion_calibration(rubric: str) -> str:
     """Append the completion-only negative-finding calibration exactly once."""
     if _COMPLETION_NEGATIVE_CALIBRATION in rubric:
@@ -275,14 +256,16 @@ def _report_system_prompt(persona: str = _REVIEW_PERSONA) -> str:
     """The completion-reviewer rubric for ``persona``, falling back to the inline stub on any load
     failure.
 
-    ``persona`` selects the rubric (SOFT-2707): ``report_reviewer`` (default) for analytical
-    deliverables, ``literature_reviewer`` for retrieval deliverables (lit_search). Reuses the SAME
-    assembly the exit gate uses (``registry.system_prompt_for``) so the surfaces judge against one
-    rubric text per persona, not drifting copies."""
+    ``persona`` names the REVIEW persona whose completion rubric judges the deliverable (SOFT-2707):
+    ``report_reviewer`` (default) for experiment reports — its system prompt, the SAME text the exit
+    gate assembles — and ``reviewer`` for computational-analysis deliverables (analyst) — its
+    ``completion_rubric_path`` asset, never its entry-gate plan rubric. Resolution is the registry's
+    (``completion_rubric_for``), so each surface judges against one authored rubric text, not
+    drifting copies. An unknown or non-review persona resolves to ``None`` → the inline fallback."""
     try:
         from scigent.agents.registry import get_agents_registry
 
-        rubric = get_agents_registry().system_prompt_for(persona) or _SYS_FALLBACK
+        rubric = get_agents_registry().completion_rubric_for(persona) or _SYS_FALLBACK
     except Exception as e:  # noqa: BLE001 — persona load must never break the cycle
         log.warning(
             "completion reviewer persona load failed (%s: %s); using inline fallback",
@@ -290,10 +273,7 @@ def _report_system_prompt(persona: str = _REVIEW_PERSONA) -> str:
             e,
         )
         rubric = _SYS_FALLBACK
-    calibrated = _with_completion_calibration(rubric)
-    if persona == "analysis_reviewer":
-        return f"{calibrated}\n\n{_ANALYSIS_COMPLETENESS_AFTER_NEGATIVE}"
-    return calibrated
+    return _with_completion_calibration(rubric)
 
 
 # Revise-instruction framings handed back to the persona (WU-B+D drives the re-run).
@@ -589,8 +569,8 @@ class CompletionReviewCycle:
         self._state_db = state_db
         self._parent_session_id = parent_session_id
         self._child_session_id = child_session_id
-        # SOFT-2707: which reviewer rubric to judge this deliverable against (report_reviewer for
-        # analytical personas, literature_reviewer for retrieval personas like lit_search).
+        # SOFT-2707: which reviewer rubric to judge this deliverable against (the persona's
+        # completion_review_rubric; report_reviewer by default).
         self._review_persona = review_persona or _REVIEW_PERSONA
         self._emit = activity_emitter or NOOP_EMITTER
         self._trace_id = trace_id

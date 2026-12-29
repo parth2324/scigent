@@ -149,7 +149,7 @@ def test_child_brief_prefix_has_one_home() -> None:
 def test_agent_type_name_is_sanitized_and_capped() -> None:
     assert agent_defs.agent_type_name("analyst") == "scigent-analyst"
     assert agent_defs.agent_type_name("") == "scigent-delegate_worker"
-    assert agent_defs.agent_type_name("lit_search", "B 7/x") == "scigent-lit_search-b-7-x"
+    assert agent_defs.agent_type_name("librarian", "B 7/x") == "scigent-librarian-b-7-x"
     long = agent_defs.agent_type_name("analyst", "x" * 200)
     assert len(long) <= 64 and long == agent_defs.agent_type_name("analyst", "x" * 200)
     assert long != agent_defs.agent_type_name("analyst", "x" * 199)

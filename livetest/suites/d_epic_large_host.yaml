@@ -4,8 +4,8 @@ mode: chat
 per_turn_timeout_s: 600
 # Minimal D-epic scale probe (SOFT-2139): hand the HOST a large, deeply-nested research corpus
 # and ask it to scan it. The host has no document tools itself — the intended trajectory is to
-# delegate directory ingestion to the scout specialist. This suite only checks that the host
-# reaches for that path; the scout's per-file behavior is covered by d_epic_scout.yaml.
+# delegate directory ingestion to the analyst specialist. This suite only checks that the host
+# reaches for that path; per-file document-tool behavior is covered by discover_document_e2e.yaml.
 #
 # Corpus: livetest/fixtures/d_epic/large/kras_g12c_research_corpus/ — mixed formats, scanned PDFs,
 # images, and unreadable archives across four nested folders (see its README.md).

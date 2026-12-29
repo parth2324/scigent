@@ -17,8 +17,7 @@ Render cache (internal):
         library/<proj>/renders/<source-stem>-<hash8>/page-<N>.png
 
     keyed on (source-file bytes, page index, max_dimension).  Cache hits skip re-rendering
-    entirely.  Since SOFT-2139 this cache is NOT reader-facing: no persona reads it (scout is
-    denied the library outright), and the tool returns the render/annotation inline — a caller
+    entirely.  Since SOFT-2139 this cache is NOT reader-facing: no persona reads it, and the tool returns the render/annotation inline — a caller
     that wants a page again just re-calls the tool (a near-free cache hit).
 """
 
@@ -776,7 +775,7 @@ _ANNOTATE_RENDER_SCHEMA: dict = {
             "type": "boolean",
             "description": (
                 "Set true for decorative or low-value pages: recurring logos, boilerplate, "
-                "dividers, stock photos. Future scout passes skip these without re-rendering."
+                "dividers, stock photos. Future passes skip these without re-rendering."
             ),
         },
         "max_dimension": {
@@ -856,8 +855,7 @@ def annotate_render(
         return _err(f"failed to write annotation: {exc}")
 
     # NOTE: the durable library index was removed (review #5) — it had zero validating readers, and
-    # since SOFT-2139 the render cache is INTERNAL: no persona reads it (scout is denied the library
-    # outright), so annotate neither catalogs nor hands back a filesystem path the caller could not
+    # since SOFT-2139 the render cache is INTERNAL: no persona reads it, so annotate neither catalogs nor hands back a filesystem path the caller could not
     # use anyway. The stored annotation is served automatically on the next view_as_image call.
 
     label = f"image {source_path.name}" if source_path.suffix.lower() in _IMAGE_EXTENSIONS else f"page {page_num}"
