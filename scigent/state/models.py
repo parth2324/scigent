@@ -359,14 +359,11 @@ class Session_(Base):
     # written by ``StateDB.set_session_sort_keys``; a project change clears it in the same write
     # (``StateDB.move_session_to_project`` / ``delete_project``), and the facade may re-place it.
     sort_key: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
-    # Code-dev (revision a3f7c2e9d4b1; owner decisions Q1/Q2). ``active_dir`` is the session's logical
-    # working directory (absolute, normalized, symlinks unresolved; ``cd`` moves it); NULL = not a
-    # code session. ``write_root`` is where writes are pre-approved: the creation directory by
-    # default, changed only by the user, inherited by children and only narrowing. Both are set and
-    # validated in ``StateDB.create_session`` (the one child-minting seam) and the two setters. There
-    # is deliberately no depth column: ``scigent.delegation.depth`` owns the one depth counter.
+    # Revision a3f7c2e9d4b1: the session's active directory, a logical path (absolute, normalized,
+    # symlinks unresolved); NULL = none. Validated in ``StateDB.create_session`` (the one
+    # child-minting seam) and its setters. There is deliberately no depth column:
+    # ``scigent.delegation.depth`` owns the one depth counter.
     active_dir: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
-    write_root: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
 
 class SessionLedgerNode(Base):

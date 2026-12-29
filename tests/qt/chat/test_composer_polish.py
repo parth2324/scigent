@@ -42,9 +42,30 @@ def test_one_action_button_with_aliases_and_no_mention_button(fake_core, make_ch
     assert button.mode == int(DEFAULT_THROTTLE_MODE) and button.glyph_name == "throttle_auto"
     assert button.accessibleName() == "Send (Autonomous)"
     # no @ / Send / Stop / model / mode buttons: only the action button (its long press is the ONE
-    # autonomy-mode control) and the docked profile label
+    # autonomy-mode control), the + attach button, the active-dir chip and the docked profile label
     shown = {b.objectName() for b in composer.findChildren(QToolButton) if b.isVisible()}
-    assert shown <= {"actionButton", "profileButton"} and "actionButton" in shown
+    assert shown <= {"actionButton", "attachButton", "activeDirChip", "profileButton"}
+    assert {"actionButton", "attachButton"} <= shown
+
+
+def test_plus_button_grants_a_read_contract_and_attaches_the_path(fake_core, make_chat, qtbot, tmp_path) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    assert [a.text() for a in composer.attach_menu.actions()] == ["Attach Files…", "Attach Folder…"]
+    picked = tmp_path / "data.csv"
+    picked.write_text("a,b", encoding="utf-8")
+    composer.pick_files = lambda _parent: [str(picked)]
+    composer.attach_menu.actions()[0].trigger()
+    qtbot.waitUntil(lambda: composer.chips.paths() == [str(picked)], timeout=3000)
+    (contract,) = fake_core.list_access_contracts(SID)
+    assert (contract.path, contract.write, contract.scope) == (str(picked), False, "session")
+    composer.edit.setPlainText("summarise it")
+    composer.submit()
+    qtbot.waitUntil(lambda: bool(_sends(fake_core)), timeout=3000)
+    assert _sends(fake_core)[-1][1] == (SID, "summarise it", (str(picked),))
+    composer.pick_folder = lambda _parent: ["relative/dir"]  # refused: nothing is attached
+    composer.attach_menu.actions()[1].trigger()
+    qtbot.waitUntil(composer.error_label.isVisible, timeout=3000)
+    assert composer.chips.paths() == []
 
 
 def test_empty_composer_is_dimmed_but_enabled_and_click_is_a_noop(fake_core, make_chat, qtbot) -> None:

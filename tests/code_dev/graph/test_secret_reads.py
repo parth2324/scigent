@@ -61,7 +61,7 @@ class _Backend:
 
 def _wire(root: str) -> None:
     src = DiskTextSource()
-    view = AccessView(SID, os.path.normpath(root), Scope(os.path.normpath(root)))
+    view = AccessView(SID, os.path.normpath(root), Scope.over(os.path.normpath(root)))
     tools_read.install(backend=_Backend(view, GraphService(root, src), src), session_id=lambda: SID)
 
 

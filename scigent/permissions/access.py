@@ -1,22 +1,21 @@
-"""The exclusive access contract (owner decisions Q1/Q2, 2026-12-24).
+"""Session reach: where a session may read and write.
 
-* A session has a WRITE ROOT (picked at creation, set by the user or inherited; ``cd`` never moves it).
-  Writes inside it are pre-approved. Its ACTIVE DIRECTORY (which ``cd`` moves) is READ reach only: the
-  model must never widen its own write authority by moving (``code_dev/session_dir.py``).
-* Access OUTSIDE them needs an exclusive access contract: granted ONLY by the user, scoped to a folder and
-  all of its subfolders (never single files). ``write=False`` is read-only access.
-* Children inherit their parent's contracts and can only NARROW them: a child's effective contracts are
-  clipped to its parent's REACH (the parent's write root, its active directory read-only, plus the
-  parent's effective contracts),
-  then to the spawn-time narrowing the parent declared, if any.
-* ``..``: a child may reach above its spawn directory only as far as its parent's reach allows.
-* System paths (the hard-deny prefixes of ``kernel/fs_policy.py``) are never writable.
+* SCRATCHPAD: ``<session artifact dir>/scratchpad``, always read-write; every session has its own.
+* ACTIVE DIRECTORY: the session's nullable ``active_dir``; read-write while it is set.
+* ACCESS CONTRACTS: read-only or read-write over a folder (and every subfolder) or a single file. Only the
+  user grants them, in two scopes: PROJECT (every session of the project) and SESSION (e.g. an attached
+  file). A root session's effective contracts are its project's plus its own.
+* A child inherits its parent's effective contracts clipped to the parent's reach, adds its own session
+  contracts inside that reach, then keeps only what its spawn-time narrowing allows: it never widens.
+* Protected paths (``kernel/fs_policy.py``: system trees, agent settings, Scigent's own state) are never
+  writable; secret paths (``kernel/secret_paths.py``) are never reachable.
+* A child's active directory is clipped like its contracts: to the parent's reach, then its narrowing.
 
-The resolver is pure over its ports - ``ancestors(session_id)`` (the delegation chain, nearest first),
-``active_dir_of(session_id)`` (the session's current directory, or ``None`` when unknown) and
-``write_root_of(session_id)`` (its write root, or ``None``: then every write needs a contract) - plus the
-store. It never touches the filesystem beyond ``realpath`` (through
-:func:`scigent.code_dev.interfaces.dir_key`, the one definition of a directory's identity).
+Writable = scratchpad + active directory + read-write contracts; readable = writable + read contracts.
+
+The resolver is pure over its ports (lineage, active directory, scratchpad, project) and the store. It
+touches the filesystem only through ``realpath`` (:func:`scigent.code_dev.interfaces.dir_key`). The
+process ports are wired once at gateway start (:func:`install_ports`); unwired ports grant nothing.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias
 
 from scigent.code_dev.interfaces import (
     ACCESS_CONTRACT_REQUIRED,
@@ -34,12 +33,16 @@ from scigent.code_dev.interfaces import (
     AccessContract,
     dir_key,
 )
-from scigent.permissions.state import ContractRow, NarrowRow, PermissionState
+from scigent.permissions.state import ContractRow, ContractScope, NarrowRow, PermissionState
+
+if TYPE_CHECKING:
+    from scigent.permissions.broker import PermissionBroker
 
 AncestorsFn = Callable[[str], Iterable[str]]
-ActiveDirFn = Callable[[str], "str | None"]
+SessionPathFn = Callable[[str], "str | None"]
 
 MAX_CHAIN: Final = 64
+_Reach: TypeAlias = tuple[AccessContract, ...]
 
 
 class AccessError(ValueError):
@@ -52,7 +55,7 @@ class AccessError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class AccessVerdict:
-    """``allow`` / ``ask`` (the user must grant a contract) / ``deny``, with an ``interfaces`` code."""
+    """``allow`` / ``ask`` (a root session outside its reach) / ``deny``, with an ``interfaces`` code."""
 
     verdict: Literal["allow", "ask", "deny"]
     code: str | None = None
@@ -85,9 +88,26 @@ def is_system_path(path: str) -> bool:
     return any(_is_within(key, p) for p in protected_prefixes())
 
 
+def is_protected_write(path: str) -> bool:
+    """Never writable whatever the reach: a system tree, an agent settings file or Scigent's own state."""
+    from scigent.kernel.fs_policy import is_protected_write_path
+
+    return is_system_path(path) or is_protected_write_path(path)
+
+
+def _is_secret(path: str) -> bool:
+    from scigent.kernel.secret_paths import is_secret_path
+
+    return is_secret_path(path)
+
+
 def _contract(logical: str, write: bool, granted_at: float) -> AccessContract:
     norm = os.path.normpath(logical)
     return AccessContract(logical=norm, key=dir_key(norm), write=bool(write), granted_at=float(granted_at))
+
+
+def _covers(entries: Iterable[AccessContract], key: str, write: bool) -> bool:
+    return any(_is_within(key, c.key) and (c.write or not write) for c in entries)
 
 
 def clip(contracts: Iterable[AccessContract], reach: Iterable[AccessContract]) -> tuple[AccessContract, ...]:
@@ -117,13 +137,15 @@ class AccessResolver:
         state: PermissionState,
         *,
         ancestors: AncestorsFn,
-        active_dir_of: ActiveDirFn,
-        write_root_of: ActiveDirFn | None = None,
+        active_dir_of: SessionPathFn,
+        scratchpad_of: SessionPathFn | None = None,
+        project_of: SessionPathFn | None = None,
     ) -> None:
         self._state = state
         self._ancestors = ancestors
         self._active_dir_of = active_dir_of
-        self._write_root_of = write_root_of
+        self._scratchpad_of = scratchpad_of
+        self._project_of = project_of
 
     # -- lineage -----------------------------------------------------------------------------------
     def chain(self, session_id: str) -> list[str]:
@@ -143,141 +165,219 @@ class AccessResolver:
         return out
 
     @staticmethod
-    def _port_dir(port: ActiveDirFn | None, session_id: str) -> str | None:
+    def _port(port: SessionPathFn | None, session_id: str) -> str | None:
         if port is None:
             return None
         try:
-            logical = port(session_id)
+            value = port(session_id)
         except Exception:  # noqa: BLE001 - an unreadable port grants nothing
             return None
-        return logical if isinstance(logical, str) and logical else None
+        return value if isinstance(value, str) and value else None
 
-    def _active(self, session_id: str) -> AccessContract | None:
-        """The current directory: READ reach only (``cd`` moves it; it never carries write authority)."""
-        logical = self._port_dir(self._active_dir_of, session_id)
-        return None if logical is None else _contract(logical, False, 0.0)
+    def active_dir(self, session_id: str) -> str | None:
+        """The session's active directory (absolute), or ``None`` when unset."""
+        logical = self._port(self._active_dir_of, session_id)
+        return logical if logical is not None and os.path.isabs(logical) else None
 
-    def _write_root(self, session_id: str) -> AccessContract | None:
-        """The write root: the only own pre-approved write reach besides user write contracts."""
-        logical = self._port_dir(self._write_root_of, session_id)
-        if logical is None or not os.path.isabs(logical):
-            return None
-        return _contract(logical, True, 0.0)
+    def scratchpad(self, session_id: str) -> str | None:
+        """The session's own scratchpad directory, or ``None`` when unwired."""
+        logical = self._port(self._scratchpad_of, session_id)
+        return logical if logical is not None and os.path.isabs(logical) else None
+
+    def base_dir(self, session_id: str) -> str | None:
+        """Where the session's relative paths and path-less searches resolve: its active dir, else its scratchpad."""
+        return self.active_dir(session_id) or self.scratchpad(session_id)
+
+    def project_of(self, session_id: str) -> str | None:
+        return self._port(self._project_of, session_id)
+
+    def _own_roots(self, session_id: str, parent_reach: _Reach | None) -> _Reach:
+        pad = self.scratchpad(session_id)
+        active = self.active_dir(session_id)
+        own = () if pad is None else (_contract(pad, True, 0.0),)
+        if active is not None:
+            cur: _Reach = (_contract(active, True, 0.0),)
+            if parent_reach is not None:
+                cur = self._narrowed(session_id, clip(cur, parent_reach))
+            own += cur
+        return own
+
+    def _narrowed(self, session_id: str, entries: Iterable[AccessContract]) -> _Reach:
+        """``entries`` clipped to the child's spawn-time narrowing (unchanged when it declared none)."""
+        narrowing = self._state.narrowing(session_id)
+        if narrowing is None:
+            return tuple(entries)
+        return clip(entries, (_contract(n.logical, n.write, 0.0) for n in narrowing if n.logical))
 
     # -- contracts ---------------------------------------------------------------------------------
-    def own_contracts(self, session_id: str) -> tuple[AccessContract, ...]:
-        return tuple(_contract(r.logical, r.write, r.granted_at) for r in self._state.contracts(session_id))
+    def contracts(self, scope: ContractScope, owner: str) -> tuple[AccessContract, ...]:
+        """The user's stored contracts of one scope for one session or project."""
+        return tuple(_contract(r.logical, r.write, r.granted_at) for r in self._state.contracts(scope, owner))
 
-    def _effective_from_chain(self, chain: list[str]) -> tuple[AccessContract, ...]:
-        # chain is nearest-first; fold from the root down.
+    def _walk(self, chain: list[str]) -> tuple[tuple[AccessContract, ...], _Reach | None]:
+        """``(effective contracts, parent reach)`` for ``chain[0]``, folded from the root down."""
         eff: tuple[AccessContract, ...] = ()
-        parent: str | None = None
-        for sid in reversed(chain):
-            own = self.own_contracts(sid)
-            if parent is None:
-                eff = clip(own, own)  # dedupe
+        parent_reach: tuple[AccessContract, ...] | None = None
+        for depth, sid in enumerate(reversed(chain)):
+            own = self.contracts("session", sid)
+            if parent_reach is None:
+                project = self.project_of(sid)
+                both = (*(self.contracts("project", project) if project else ()), *own)
+                eff = clip(both, both)  # dedupe
             else:
-                reach = self._reach_of(parent, eff)
-                eff = clip((*eff, *own), reach)
-                narrowing = self._state.narrowing(sid)
-                if narrowing is not None:
-                    eff = clip(eff, (_contract(n.logical, n.write, 0.0) for n in narrowing))
-            parent = sid
-        return eff
-
-    def _reach_of(self, session_id: str, effective: tuple[AccessContract, ...]) -> tuple[AccessContract, ...]:
-        own = (self._write_root(session_id), self._active(session_id))
-        return (*(c for c in own if c is not None), *effective)
+                eff = self._narrowed(sid, clip((*eff, *own), parent_reach))
+            if depth < len(chain) - 1:
+                parent_reach = (*self._own_roots(sid, parent_reach), *eff)
+        return eff, parent_reach
 
     def effective_contracts(self, session_id: str) -> tuple[AccessContract, ...]:
-        """The contracts ``session_id`` may use: its own plus its parent's, clipped to the parent's reach
-        (any depth), then to its spawn-time narrowing."""
-        return self._effective_from_chain(self.chain(session_id))
+        """Project + session contracts for a root; for a child, its parent's clipped to the parent's reach
+        (any depth), plus its own inside that reach, then its spawn-time narrowing."""
+        return self._walk(self.chain(session_id))[0]
 
     def reach(self, session_id: str) -> tuple[AccessContract, ...]:
-        """Write root (writable) + active directory (read-only) + effective contracts."""
-        return self._reach_of(session_id, self.effective_contracts(session_id))
+        """Scratchpad and active directory (read-write, a child's clipped) + effective contracts."""
+        eff, parent_reach = self._walk(self.chain(session_id))
+        return (*self._own_roots(session_id, parent_reach), *eff)
 
-    def parent_reach(self, session_id: str) -> tuple[AccessContract, ...] | None:
-        """The parent's reach, or ``None`` for a root session."""
-        chain = self.chain(session_id)
-        if len(chain) < 2:
-            return None
-        parent_chain = chain[1:]
-        return self._reach_of(parent_chain[0], self._effective_from_chain(parent_chain))
+    def writable_roots(self, session_id: str) -> tuple[str, ...]:
+        """Every path the session may write under (folders and single files)."""
+        return tuple(dict.fromkeys(c.logical for c in self.reach(session_id) if c.write))
+
+    def readable_roots(self, session_id: str) -> tuple[str, ...]:
+        """Every path the session may read under (the writable ones included)."""
+        return tuple(dict.fromkeys(c.logical for c in self.reach(session_id)))
+
+    def is_child(self, session_id: str) -> bool:
+        return len(self.chain(session_id)) > 1
 
     # -- checks ------------------------------------------------------------------------------------
     def check(self, session_id: str, path: str, *, write: bool) -> AccessVerdict:
-        """May ``session_id`` read (or write) ``path``? ``ask`` means only a user contract would allow it."""
+        """May ``session_id`` read (or write) ``path``? Inside its reach: ``allow``. Outside: ``deny`` for a
+        delegated child, ``ask`` for a root (the caller decides what a root's ask means). A relative path
+        is taken against the active directory, else the scratchpad."""
         if not isinstance(path, str) or not path.strip() or "\x00" in path:
             return AccessVerdict("deny", INVALID_PATH, "invalid path")
         if not os.path.isabs(path):
-            active = self._active(session_id)
-            if active is None:
+            base = self.base_dir(session_id)
+            if base is None:
                 return AccessVerdict("deny", INVALID_PATH, f"relative path with no active directory: {path}")
-            path = os.path.join(active.logical, path)
-        key = dir_key(path)
-        if write and is_system_path(path):
-            return AccessVerdict("deny", PROTECTED_PATH, f"system path is never writable: {path}")
-        for c in self.reach(session_id):
-            if _is_within(key, c.key) and (c.write or not write):
-                return AccessVerdict("allow")
-        parent = self.parent_reach(session_id)
-        if parent is not None and not any(_is_within(key, c.key) and (c.write or not write) for c in parent):
-            return AccessVerdict(
-                "deny",
-                OUTSIDE_PARENT_SCOPE,
-                f"{'write' if write else 'read'} outside the parent's access scope: {path}",
-            )
-        return AccessVerdict(
-            "ask",
-            ACCESS_CONTRACT_REQUIRED,
-            f"{'write outside the write root' if write else 'read outside the active directory'} needs a user"
-            f" contract: {path}",
-        )
+            path = os.path.join(base, path)
+        if _is_secret(path):
+            return AccessVerdict("deny", PROTECTED_PATH, f"secret path is never reachable: {path}")
+        if write and is_protected_write(path):
+            return AccessVerdict("deny", PROTECTED_PATH, f"protected path is never writable: {path}")
+        op = "write" if write else "read"
+        if _covers(self.reach(session_id), dir_key(path), write):
+            return AccessVerdict("allow")
+        if self.is_child(session_id):
+            return AccessVerdict("deny", OUTSIDE_PARENT_SCOPE, f"{op} outside this delegated session's reach: {path}")
+        return AccessVerdict("ask", ACCESS_CONTRACT_REQUIRED, f"{op} outside the session's reach: {path}")
 
-    def may_reach(self, session_id: str, target: str) -> bool:
-        """The ``..`` rule: a child may move to ``target`` only inside its parent's reach. A root is bounded
-        only by the system-path rule here (its own ``cd`` policy lives with code-dev)."""
-        if not isinstance(target, str) or not target.strip():
-            return False
-        parent = self.parent_reach(session_id)
-        if parent is None:
-            return True
-        key = dir_key(target)
-        return any(_is_within(key, c.key) for c in parent)
+    def may_read(self, session_id: str, path: str) -> bool:
+        return self.check(session_id, path, write=False).allowed
+
+    def may_write(self, session_id: str, path: str) -> bool:
+        return self.check(session_id, path, write=True).allowed
 
     # -- grants (user only) ------------------------------------------------------------------------
-    def grant(self, session_id: str, path: str, *, write: bool, granted_by: str) -> AccessContract:
-        """Record a user-granted contract for ``session_id`` over ``path`` and its subfolders.
+    def grant(self, scope: ContractScope, owner: str, path: str, *, write: bool, granted_by: str) -> AccessContract:
+        """Record a user-granted contract over ``path`` (a folder and its subfolders, or one file) for a
+        session or a project.
 
-        Raises :class:`AccessError` unless ``granted_by == "user"``; for an invalid or relative path; for
-        a write contract over a system path; and, for a child, when ``path`` lies outside its parent's
-        reach (Q2 - the user grants the parent first; children only narrow)."""
+        Raises :class:`AccessError` unless ``granted_by == "user"``; for an invalid or relative path; for a
+        write contract over a system path; and, for a child session, when ``path`` lies outside its
+        parent's reach (the user grants the parent first; children only narrow)."""
         if granted_by != "user":
-            raise AccessError("NOT_USER", "only the user can grant an exclusive access contract")
+            raise AccessError("NOT_USER", "only the user can grant an access contract")
+        if scope not in ("session", "project") or not isinstance(owner, str) or not owner:
+            raise AccessError(INVALID_PATH, f"a contract needs a session or project owner, got {scope}:{owner!r}")
         if not isinstance(path, str) or not path.strip() or not os.path.isabs(path) or "\x00" in path:
-            raise AccessError(INVALID_PATH, f"a contract needs an absolute folder path, got {path!r}")
+            raise AccessError(INVALID_PATH, f"a contract needs an absolute path, got {path!r}")
         logical = os.path.normpath(path)
-        if write and is_system_path(logical):
-            raise AccessError(PROTECTED_PATH, f"a system path cannot be granted for writing: {logical}")
-        parent = self.parent_reach(session_id)
-        if parent is not None:
-            key = dir_key(logical)
-            if not any(_is_within(key, c.key) and (c.write or not write) for c in parent):
+        if write and is_protected_write(logical):
+            raise AccessError(PROTECTED_PATH, f"a protected path cannot be granted for writing: {logical}")
+        if scope == "session":
+            parent_reach = self._walk(self.chain(owner))[1]
+            if parent_reach is not None and not _covers(parent_reach, dir_key(logical), write):
                 raise AccessError(OUTSIDE_PARENT_SCOPE, f"outside the parent's access scope: {logical}")
-        row = ContractRow(session_id, logical, bool(write), self._state._clock())  # noqa: SLF001
+        row = ContractRow(owner, logical, bool(write), self._state._clock(), scope)  # noqa: SLF001
         self._state.put_contract(row)
         return _contract(row.logical, row.write, row.granted_at)
 
-    def revoke(self, session_id: str, path: str) -> bool:
-        return self._state.remove_contract(session_id, os.path.normpath(path))
+    def revoke(self, scope: ContractScope, owner: str, path: str) -> bool:
+        return self._state.remove_contract(scope, owner, os.path.normpath(path))
 
-    def narrow_child(self, child_session_id: str, folders: Iterable[tuple[str, bool]]) -> tuple[AccessContract, ...]:
-        """Spawn-time narrowing declared by the parent: the child keeps only contracts inside ``folders``.
-        Narrowing can never widen (the result is still clipped to the parent's reach)."""
-        rows = [
-            NarrowRow(child_session_id, os.path.normpath(p), bool(w)) for p, w in folders if isinstance(p, str) and p
-        ]
+    def narrow_child(self, child_session_id: str, access: Iterable[tuple[str, bool]]) -> tuple[AccessContract, ...]:
+        """Spawn-time narrowing declared by the parent: the child keeps only contracts inside ``access``
+        (``(path, write)`` pairs). It can never widen (the result is still clipped to the parent's reach)."""
+        kept = [(p, w) for p, w in access if isinstance(p, str) and p]
+        rows = [NarrowRow(child_session_id, os.path.normpath(p), bool(w)) for p, w in kept]
         self._state.set_narrowing(child_session_id, rows)
         return self.effective_contracts(child_session_id)
+
+
+# ---------------------------------------------------------------------------------- process wiring
+
+
+@dataclass(slots=True)
+class _Ports:
+    active_dir_of: SessionPathFn | None = None
+    scratchpad_of: SessionPathFn | None = None
+    project_of: SessionPathFn | None = None
+
+
+_ports = _Ports()
+
+
+def install_ports(
+    *,
+    active_dir_of: SessionPathFn | None = None,
+    scratchpad_of: SessionPathFn | None = None,
+    project_of: SessionPathFn | None = None,
+) -> None:
+    """Wire the process resolver's session ports (gateway start); ``None`` leaves a port as it is."""
+    if active_dir_of is not None:
+        _ports.active_dir_of = active_dir_of
+    if scratchpad_of is not None:
+        _ports.scratchpad_of = scratchpad_of
+    if project_of is not None:
+        _ports.project_of = project_of
+
+
+def reset_ports() -> None:
+    """Unwire every port (tests)."""
+    global _ports
+    _ports = _Ports()
+
+
+def resolver(b: PermissionBroker | None = None) -> AccessResolver:
+    """The process resolver over the broker's store and lineage and the installed session ports."""
+    from scigent.permissions.broker import broker
+
+    b = b or broker()
+    return AccessResolver(
+        b.state,
+        ancestors=b.ports.ancestors,
+        active_dir_of=_ports.active_dir_of or (lambda _sid: None),
+        scratchpad_of=_ports.scratchpad_of,
+        project_of=_ports.project_of,
+    )
+
+
+def session_reach(session_id: str) -> tuple[AccessContract, ...]:
+    """The session's reach over the process resolver: every tool's one answer to "where may it go"."""
+    return resolver().reach(session_id)
+
+
+def session_base_dir(session_id: str) -> str | None:
+    """The session's base directory over the process resolver (:meth:`AccessResolver.base_dir`)."""
+    return resolver().base_dir(session_id)
+
+
+ReachCheck = Callable[[str, bool], AccessVerdict]
+
+
+def reach_check(session_id: str) -> ReachCheck:
+    """``(path, write) -> verdict`` for one session over the process resolver (the tool gate's reach seam)."""
+    return lambda path, write: resolver().check(session_id, path, write=write)

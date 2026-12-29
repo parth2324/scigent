@@ -1,4 +1,4 @@
-"""Code-dev plan I8, UI side: the composer's active-dir chip.
+"""The composer's active-dir chip.
 
 Offscreen, FakeCore only (no database, no model calls). The folder chooser is injected, so no dialog
 ever opens.
@@ -18,9 +18,9 @@ from scigent.platforms.qt.chat.active_dir_chip import ActiveDirChip
 
 
 def _dir_session(fake_core, folder: str) -> c.SessionSummary:
-    """A session that carries a directory, as a code_dev session does."""
+    """A root session with an active directory."""
     sid = fake_core.create_session().id
-    return fake_core._update_session(sid, agent_id="code_dev", active_dir=folder, write_root=folder)
+    return fake_core._update_session(sid, active_dir=folder)
 
 
 @pytest.fixture
@@ -36,13 +36,14 @@ def _picker(answer: str | None, seen: list[tuple[str, str]]):
     return pick
 
 
-def test_chip_shows_only_for_code_sessions(fake_core, make_chat, qtbot, code_session) -> None:
+def test_chip_shows_on_every_root_session(fake_core, make_chat, qtbot, code_session) -> None:
     view = make_chat(fake_core, "sess_lactate")
     chip = view.active_dir_chip
-    QApplication.processEvents()
-    assert chip.status is None and chip.isHidden()
-    view.hub.set_active_session(code_session.id)
     qtbot.waitUntil(lambda: chip.status is not None, timeout=5000)
+    assert chip.isVisible() and chip.text() == chip_mod.NO_FOLDER and chip.status.active_dir is None
+    assert [a.text() for a in chip.menu.actions()] == [chip_mod.CHANGE_FOLDER]
+    view.hub.set_active_session(code_session.id)
+    qtbot.waitUntil(lambda: chip.status is not None and chip.status.active_dir is not None, timeout=5000)
     assert chip.isVisible() and chip.text() == Path(code_session.active_dir or "").name
     assert chip.state == "flushed" and code_session.active_dir in chip.toolTip()
     # docked in the composer's action row, left of the profile label
@@ -88,10 +89,17 @@ def test_change_folder_through_the_picker(fake_core, make_chat, qtbot, code_sess
     qtbot.waitUntil(lambda: chip.status is not None and chip.status.active_dir == str(target), timeout=5000)
     assert chip.text() == "sub"
 
-    chip.pick_dir = _picker(str(target), [])
+
+def test_unset_folder_can_be_chosen(fake_core, make_chat, qtbot, tmp_path: Path) -> None:
+    view = make_chat(fake_core, "sess_lactate")
+    chip = view.active_dir_chip
+    qtbot.waitUntil(lambda: chip.status is not None, timeout=5000)
+    seen: list[tuple[str, str]] = []
+    chip.pick_dir = _picker(str(tmp_path), seen)
     with qtbot.waitSignal(chip.changed, timeout=5000):
-        chip.choose_write_root()
-    qtbot.waitUntil(lambda: chip.status is not None and chip.status.write_root == str(target), timeout=5000)
+        chip.choose_active_dir()
+    assert seen == [(chip_mod.PICK_FOLDER_TITLE, "")]
+    qtbot.waitUntil(lambda: chip.text() == tmp_path.name, timeout=5000)
 
 
 def test_refused_change_is_reported(fake_core, make_chat, qtbot, code_session, tmp_path: Path) -> None:
@@ -120,9 +128,10 @@ def test_missing_folder_turns_the_dot_amber(fake_core, make_chat, qtbot, tmp_pat
     assert chip.state == "missing"
 
 
-def test_children_of_a_code_session_carry_the_directory(fake_core, code_session) -> None:
+def test_children_carry_the_directory_but_get_no_chip(fake_core, code_session) -> None:
     child = fake_core._new_child(code_session.id, code_session.id, "task", "analyst", fanout_id=None, depth=1)
     assert child.active_dir == code_session.active_dir and child.active_dir_label == "."
+    assert fake_core.get_code_dev_status(child.id) is None
 
 
 def test_chip_alone_follows_set_session(fake_core, hub, qtbot, code_session) -> None:

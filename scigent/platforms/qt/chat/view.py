@@ -2,7 +2,7 @@
 
 Composition (top → bottom): :class:`~.transcript.TranscriptView`, :class:`~.status.TurnStatusLine`,
 :class:`~.composer.Composer` (a rounded pane with the
-:class:`~.active_dir_chip.ActiveDirChip` (code sessions only), the
+:class:`~.active_dir_chip.ActiveDirChip` (root sessions only), the
 :class:`~.controls.RuntimeControlsBar` profile label, the :class:`~.context_ring.ContextRing` and any
 status the shell adds (:meth:`ChatView.add_status_widget` — the delegation status) docked in that order
 at the left of its action row, and its height capped at 40 % of this view:

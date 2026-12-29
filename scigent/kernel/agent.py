@@ -1080,6 +1080,15 @@ def _permission_gate_binding(session_id: str) -> Any:
         return None
 
 
+def _reach_seam(session_id: str) -> Any:
+    """The gate's Layer-0r reach check for ``session_id`` (``permissions/access.py``), or ``None`` without an id."""
+    if not session_id:
+        return None
+    from scigent.permissions.access import reach_check
+
+    return reach_check(session_id)
+
+
 def _end_code_dev_turn(session_id: str) -> None:
     """Tell code-dev this session's turn ended, so its sticky region edit leases drop now (owner
     decision Q6) instead of at the idle lapse. A no-op unless code-dev wired its backends; never
@@ -1758,6 +1767,7 @@ class ScigentAgent:
 
         self._cached_system_prompt: str | None = None
         self._cached_system_prompt_split: tuple[str, str] | None = None
+        self._cached_prompt_inputs: _prompt_assembly.PromptLayerInputs | None = None
         self._messages: list[dict[str, Any]] = []
         self._wire_messages: list[dict[str, Any]] = []  # pre-stripped for API calls
         # j10/j13 (lifecycle-state): index into _messages marking where loaded prior-session
@@ -2069,17 +2079,27 @@ class ScigentAgent:
         Layers absent in MVP (user_findings, agent-specific override, full tools registry) appear as
         empty sections so the downstream cache key matches when those layers fill in. Gathers
         :meth:`prompt_layer_inputs`, composes them with ``compose_system_prompt`` and caches the joined
-        prompt plus its (static L1–L9, dynamic L10) split for ``_system_prompt_for_send``.
+        prompt plus its (static L1–L9, dynamic L10) split for ``_system_prompt_for_send``. A cached prompt
+        whose L10 access paths no longer match the session's contracts gets a fresh L10 (static layers kept).
         """
+        inputs = getattr(self, "_cached_prompt_inputs", None)
         if self._cached_system_prompt is not None:
-            return self._cached_system_prompt
+            if inputs is None or not self.session_id:
+                return self._cached_system_prompt
+            paths = _prompt_assembly.render_access_paths(self.session_id)
+            if paths == inputs.access_paths:
+                return self._cached_system_prompt
+            inputs = dataclass_replace(inputs, access_paths=paths)
+        else:
+            inputs = self.prompt_layer_inputs()
 
-        composed = _prompt_assembly.compose_system_prompt(self.prompt_layer_inputs())
+        composed = _prompt_assembly.compose_system_prompt(inputs)
         static_text = composed.static
         dynamic_text = composed.dynamic
         prompt = composed.full
         self._cached_system_prompt = prompt
         self._cached_system_prompt_split = (static_text, dynamic_text)
+        self._cached_prompt_inputs = inputs
 
         # (Re)compute the overhead-aware compression threshold alongside caching the prompt, so it tracks
         # the prompt's lifecycle. Fixed prefix = this prompt + the (static) tools schema, neither of which
@@ -3046,6 +3066,7 @@ class ScigentAgent:
                 skill_gate=self._skill_gate,
                 # Throttling plan §D: mode policy + the permission broker (ancestor walk, then the user).
                 permission_broker=_permission_gate_binding(self.session_id),
+                reach=_reach_seam(self.session_id),
             )
             # The in-provider worker dispatch wiring (T3 registry_lookup, tool_exec capture, the
             # tool-cache resolver, the expand wire) — one builder, shared with the fan-out child path.
@@ -3337,11 +3358,12 @@ class ScigentAgent:
             logger.warning("Failed to emit denial span for %r", tool_name, exc_info=True)
 
     def _settle_gate_decision(self, tool_name: str, args: dict[str, Any], decision: GateDecision) -> str | None:
-        """The kernel tool loop's reading of one gate verdict: ``None`` for an allow, else the
+        """The kernel tool loop's reading of one gate verdict: ``None`` for an allow (an ``ask`` has no
+        broker on this loop, so it is refused), else the
         model-facing denial text, with the denied call's obs2b span emitted (the gate's own audit
         suppressed it). One home for a direct call (:meth:`_dispatch_tools_concurrent`) and a
         ``batch`` sub-call (:meth:`_run_batch`), so a denial reads identically on both."""
-        if decision.allow:
+        if decision.allow and not decision.ask:
             return None
         self._emit_denial_span(tool_name, args, decision.message or None)
         return decision.message or f"{tool_name}: denied by governance policy"
@@ -5300,7 +5322,7 @@ class ScigentAgent:
             # This private seam should run under the outer dispatcher; a direct caller that bypasses it
             # has no result to carry/tag the body, so the publisher re-arms instead of burning it.
             self._publish_escalated_skill_decision(decision, getattr(self._escalation_tls, "gate_decisions", None))
-            if not decision.allow:
+            if not decision.allow or decision.ask:
                 denial_text = f"request_tool: {name} denied: {decision.message}"
                 raise PermissionError(denial_text)
         # SOFT-2123: raise only on a BOUNDARY failure. A soft {ok:false} payload (boundary_ok True) is
@@ -6883,6 +6905,7 @@ class ScigentAgent:
         return ToolGate(
             consequential=CONSEQUENTIAL,
             write_policy=self._write_policy,  # Layer 0 (d1): per-session write/command sandbox
+            reach=_reach_seam(self.session_id),  # Layer 0r: the session's read/write reach
             reviewer=reviewer,  # Layer 2 (SOFT-1172): expensive-tool LLM review
             # #1037: process-wide Layer-2 policy, applied inside decide().
             reviewer_enabled=self.config.reviewer_enabled,

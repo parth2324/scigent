@@ -33,10 +33,12 @@ semantic_description: >
   A terminal result's text is the child's own final message; ok=false marks an error or stopped exit.
   The immediate background status=running acknowledgement is nonterminal.
 
-  active_dir (code sessions only): the child's starting directory, relative to your current
-  directory or absolute. Omitted, the child starts in your current directory. It must be that
-  directory, a subfolder of it, or a folder you already hold access to; anything else is refused
-  at once, before a child exists.
+  active_dir: the child's active directory, fixed for its whole run, relative to yours or
+  absolute. Omitted, the child gets yours. It must be your directory, a subfolder of it, or a
+  folder you already hold access to; anything else is refused at once, before a child exists.
+  contract: {access: [{path, access: "read" | "read_write"}]} narrows the folders and files the
+  child inherits from your access to those listed (a relative path is taken against the child's
+  active directory). It can only narrow, never widen; omitted, the child inherits all your access.
 # `used_for` is retrieval signal as well as prose — scigent/tools/registry.py folds it into the
 # find_tools/request_tool haystack — so it states APPLICABILITY, not a routing decision.
 used_for:

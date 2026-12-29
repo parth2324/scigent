@@ -24,6 +24,7 @@ import asyncio
 import copy
 import json
 import logging
+import os
 import re
 import threading
 from collections.abc import Callable
@@ -37,6 +38,7 @@ from pydantic import BaseModel, ConfigDict
 
 from scigent.kernel import command_policy, fuse_scope
 from scigent.kernel.secret_paths import secret_read_denial
+from scigent.kernel.policy_types import ALLOW
 from scigent.kernel.skill_gate import SkillGate, SkillGateBatch
 from scigent.review import (
     Reviewer,
@@ -568,6 +570,53 @@ def _normalize_tool_name(tool_name: str) -> str:
 _WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
 _WRITE_PATH_ARG = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
 
+# Layer 0r: every path-bearing builtin is judged by the session's reach (``permissions/access.py``).
+_REACH_PATH_ARG = {**_WRITE_PATH_ARG, "Read": "file_path", "Glob": "path", "Grep": "path"}
+_GLOB_CHARS = re.compile(r"[*?\[{]")
+
+
+def reach_verdict(
+    tool_name: str,
+    args: dict[str, Any],
+    reach: Callable[[str, bool], Any],
+    *,
+    cwd: str | os.PathLike[str] | None,
+    roots: tuple[str | os.PathLike[str], ...] = (),
+) -> tuple[str, str, str] | None:
+    """``(allow|ask|deny, reason, path)`` of a session's ``reach`` over one path-bearing builtin call, or
+    ``None`` for a tool with no paths. Relative paths resolve against ``cwd``; a target inside ``roots``
+    (the write policy's sanctioned roots) is in reach."""
+    if tool_name not in _REACH_PATH_ARG and tool_name != "Bash":
+        return None
+    from scigent.kernel.fs_policy import is_within_any
+
+    write = tool_name in _WRITE_TOOLS
+    result = ("allow", "", "")
+    for raw in _reach_targets(tool_name, args):
+        path = raw if cwd is None or os.path.isabs(raw) else os.path.join(cwd, raw)
+        if roots and is_within_any(path, roots):
+            continue
+        verdict = reach(path, write)
+        if verdict.verdict == "deny":
+            return "deny", verdict.reason, path
+        if verdict.verdict == "ask":
+            result = ("ask", verdict.reason, path)
+    return result
+
+
+def _reach_targets(tool_name: str, args: dict[str, Any]) -> list[str]:
+    """The paths one call touches: its path argument (a search root defaults to ``.``) and, for ``Glob``,
+    the fixed prefix of an absolute pattern; for ``Bash``, the command's path-looking words."""
+    if tool_name == "Bash":
+        command = args.get("command")
+        return list(command_policy.path_arguments(command)) if isinstance(command, str) else []
+    raw = args.get(_REACH_PATH_ARG[tool_name])
+    targets = [raw if isinstance(raw, str) and raw else "."]
+    pattern = args.get("pattern")
+    if tool_name == "Glob" and isinstance(pattern, str) and os.path.isabs(pattern):
+        targets.append(os.path.dirname(pattern[: m.start()]) if (m := _GLOB_CHARS.search(pattern)) else pattern)
+    return targets
+
 # Layer 0a (SOFT-3290): the two tools that carry a filesystem-reaching STRING the FUSE scope guard
 # judges, and the arg key each one carries it in. ``Bash`` is the load-bearing door; ``run_python``
 # is best-effort (an AST/text scan cannot see a path assembled at runtime). The code-dev ``bash`` tool
@@ -744,6 +793,8 @@ class GateDecision:
     # in-provider callback then waits on the permission broker (``scigent.permissions``). A deny is final
     # and never asks.
     ask: bool = False
+    # Set with ``ask`` for a root's write outside its reach: the path only the user may approve (never a tool grant).
+    ask_path: str = ""
 
 
 def _compose_tag(soul: str | None, reviewer: str | None, *, skill: str | None = None) -> str:
@@ -852,6 +903,9 @@ class ToolGate:
     allowed without review too. Read/Glob/Grep + ``mcp__scigent_tools__*`` have no Layer-0 opinion → fall
     through — except Layer 0s (TL-1, unconditional): a Read/Glob/Grep aimed at a protected secret
     location (:mod:`scigent.kernel.secret_paths`) is denied as ``layer0:secret-read``.
+    Layer 0r (when ``reach`` is wired): Read/Write/Edit/NotebookEdit/Glob/Grep targets and Bash path
+    arguments outside the session's reach are denied for a delegated child (``layer0:reach-deny``); a
+    root's write there that the write policy does not sanction is an ALLOW with ``ask`` (the user decides).
     Layer 1 (Phase C): CONSEQUENTIAL calls are soul-checked; red→deny; green falls THROUGH to
     Layer 2 (a tool can be both). Layer 2 (SOFT-1172/2471): attended red/yellow verdicts deny, while an
     unattended non-green verdict may proceed only when every issue is advisory. It ALWAYS reviews
@@ -883,6 +937,7 @@ class ToolGate:
         skill_gate: SkillGate | None = None,
         tool_precheck: Callable[[str, dict[str, Any]], None] | None = None,
         tool_precondition: Callable[[str, dict[str, Any]], None] | None = None,
+        reach: Callable[[str, bool], Any] | None = None,
     ) -> None:
         self._consequential = consequential
         self._audit = audit
@@ -939,6 +994,8 @@ class ToolGate:
         # manual has been resolved/delivered for this call.
         self._tool_precheck = tool_precheck
         self._tool_precondition = tool_precondition
+        # Layer 0r: ``(path, write) -> AccessVerdict`` of this session's reach (``access.reach_check``).
+        self._reach = reach
 
     def _reviewer_packet_namespaces_locked(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Return request-cached namespaces while the caller holds ``self._lock``.
@@ -1128,6 +1185,33 @@ class ToolGate:
         with ThreadPoolExecutor(max_workers=min(len(calls), max_workers), thread_name_prefix="scigent-gate") as ex:
             return list(ex.map(lambda c: self.decide(c[0], c[1], _skill_batch=skill_batch), calls))
 
+    def _reach_verdict(self, tool_name: str, args: dict[str, Any]) -> tuple[str, str, str] | None:
+        policy = self._write_policy
+        if self._reach is None:
+            return None
+        return reach_verdict(
+            tool_name, args, self._reach, cwd=policy.cwd if policy else None, roots=policy.roots if policy else ()
+        )
+
+    def _reach_outcome(
+        self, tool_name: str, args: dict[str, Any], reach: tuple[str, str, str], audit: Callable[..., None] | None
+    ) -> GateDecision:
+        """The audited Layer-0r verdict: a deny, or (a root's write outside its reach) an allow that asks."""
+        verdict, reason, path = reach
+        tag = f"layer0:reach-{verdict}"
+        if audit:
+            audit(
+                tool_name=tool_name,
+                args=args,
+                success=verdict == "ask",
+                error=reason,
+                result_summary=tag,
+                effective_ok=None if verdict == "ask" else False,
+            )
+        if verdict == "ask":
+            return GateDecision(True, reason, tag, ask=True, ask_path=path)
+        return GateDecision(False, reason, tag)
+
     def new_skill_batch(self) -> SkillGateBatch | None:
         """A fresh skill-claim batch for this gate (``None`` when no skill gate is wired). The per-agent
         rotation seam (:class:`AgentSkillBatches`) uses this instead of reaching into the gate."""
@@ -1259,12 +1343,27 @@ class ToolGate:
                     )
                 return GateDecision(False, _fuse.reason, "layer0:fuse-deny")
 
+        # Layer 0r — the session's reach (``permissions/access.py``). A read or a shell path argument
+        # outside it is refused only for a delegated child (a root keeps reading as before); a write
+        # outside it is refused for a child and asks the user for a root (below, after the write policy).
+        policy_writes = tool_name in _WRITE_TOOLS and self._write_policy is not None
+        reach = None if policy_writes else self._reach_verdict(tool_name, args)
+        if reach is not None and (reach[0] == "deny" or (reach[0] == "ask" and tool_name in _WRITE_TOOLS)):
+            return self._reach_outcome(tool_name, args, reach, _audit)
+
         # Layer 0 — builtin write/exec hard gate (d1). Active only when a WritePolicy is wired.
         if self._write_policy is not None:
             decision = None
             if tool_name in _WRITE_TOOLS:
                 raw_path = args.get(_WRITE_PATH_ARG[tool_name], "")
-                decision = self._write_policy.check_write(raw_path if isinstance(raw_path, str) else "")
+                raw_path = raw_path if isinstance(raw_path, str) else ""
+                decision = self._write_policy.check_write(raw_path)
+                if not decision.allow and self._write_policy.protected(raw_path) is None:
+                    reach = self._reach_verdict(tool_name, args)
+                    if reach is not None and reach[0] != "allow":
+                        return self._reach_outcome(tool_name, args, reach, _audit)
+                    if reach is not None:
+                        decision = ALLOW
             elif tool_name == "Bash":
                 raw_cmd = args.get("command", "")
                 raw_cmd = raw_cmd if isinstance(raw_cmd, str) else ""
@@ -1662,6 +1761,7 @@ def build_can_use_tool(
     tool_batch_precheck: Callable[[list[tuple[str, dict[str, Any]]]], None] | None = None,
     tool_precondition: Callable[[str, dict[str, Any]], None] | None = None,
     permission_broker: Any | None = None,
+    reach: Callable[[str, bool], Any] | None = None,
 ) -> Callable:
     """Return an async ``can_use_tool`` callback for ClaudeSDKClient — a thin adapter over
     :class:`ToolGate`. The gate holds all the layer logic; this shell offloads the (blocking) decision
@@ -1672,6 +1772,7 @@ def build_can_use_tool(
     ``permission_broker`` (throttling plan §D; a ``scigent.permissions.broker.GateBinding``): after a gate
     ALLOW, its mode policy may deny (final) or mark the decision ``ask``; an ``ask`` waits here, inside
     the turn, on the broker's resolution chain (ancestor walk, then the user; 60 minutes, then deny).
+    A root's write outside its reach (``GateDecision.ask_path``) asks only the user, by path.
     ``None`` keeps the gate's verdict as the whole answer.
     """
     from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
@@ -1695,6 +1796,7 @@ def build_can_use_tool(
         skill_gate=skill_gate,
         tool_precheck=tool_precheck,
         tool_precondition=tool_precondition,
+        reach=reach,
     )
 
     # Claude Code consults each tool_use separately even when one AssistantMessage proposed a
@@ -1797,8 +1899,13 @@ def build_can_use_tool(
                 return PermissionResultDeny(message=permission_broker.denial(tool_name))
             if verdict == "ask":
                 decision = _dc_replace(decision, ask=True)
-        if decision.ask and permission_broker is not None:
-            outcome = await permission_broker.resolve(tool_name, args, _ctx)
+        if decision.ask and permission_broker is None:
+            return PermissionResultDeny(message=decision.message or f"{tool_name}: needs the user's approval")
+        if decision.ask:
+            if decision.ask_path:
+                outcome = await permission_broker.resolve_outside(tool_name, args, decision.ask_path, _ctx)
+            else:
+                outcome = await permission_broker.resolve(tool_name, args, _ctx)
             if not outcome.allow:
                 return PermissionResultDeny(message=outcome.message, interrupt=bool(outcome.interrupt))
             if outcome.updated_input is not None:

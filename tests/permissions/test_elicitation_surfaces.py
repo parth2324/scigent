@@ -13,6 +13,7 @@ import pytest
 from scigent.code_dev import x4_adapters
 from scigent.code_dev.interfaces import BROKER_DENIED, OUTSIDE_PARENT_SCOPE
 from scigent.code_dev.x4_adapters import BrokerRequest
+from scigent.permissions import access
 from scigent.permissions import code_dev as cd_binding
 from scigent.permissions.broker import BrokerPorts, PermissionBroker, install_broker
 from scigent.permissions.state import PermissionState
@@ -118,13 +119,12 @@ async def test_snapshot_pending_elicitations_and_the_host_tool(rig) -> None:
     assert _pending_elicitations("root") == []
 
 
-async def test_code_dev_access_outside_goes_to_the_user_and_records_a_contract(rig, tmp_path: Path) -> None:
+async def test_code_dev_access_outside_asks_the_user_and_records_a_contract(rig, tmp_path: Path, monkeypatch) -> None:
     b, frames = rig
     root_ws, ext = tmp_path / "ws", tmp_path / "ext"
     (root_ws / "sub").mkdir(parents=True)
     ext.mkdir()
-    active = {"root": str(root_ws), "child": str(root_ws / "sub")}
-    cd_binding.install(active_dir_of=active.get)
+    _bind(monkeypatch, {"root": str(root_ws), "child": str(root_ws / "sub")})
     assert not x4_adapters.is_stubbed()["broker"]
     req = BrokerRequest("root", "access_outside", "code_open", path=str(ext / "f.py"), detail={"write": True})
     task = asyncio.create_task(x4_adapters.broker_ask(req))
@@ -132,8 +132,9 @@ async def test_code_dev_access_outside_goes_to_the_user_and_records_a_contract(r
     assert frames[0][2]["user_only"] and frames[0][2]["scopes"] == ["once"]
     b.answer_user(frames[0][2]["request_id"], allow=True)
     assert (await task).allowed
-    # the contract covers the folder; the child inherits it (narrowing only)
-    assert [c_.logical for c_ in x4_adapters.get_access_contracts("child")] == [os.path.normpath(str(ext))]
+    # the contract covers the folder; the child inherits it (narrowing only), beside its own active dir
+    reach = [c_.logical for c_ in x4_adapters.get_access_contracts("child")]
+    assert reach == [os.path.normpath(str(root_ws / "sub")), os.path.normpath(str(ext))]
     write = BrokerRequest("child", "write_outside", "code_edit", path=str(ext / "g.py"))
     assert (await x4_adapters.broker_ask(write)).allowed  # covered: no new prompt
     assert len({d["request_id"] for _s, _e, d in frames}) == 1
@@ -157,9 +158,8 @@ async def test_code_dev_other_categories_use_the_chain(rig) -> None:
     assert x4_adapters.get_mode("child") == 0
 
 
-def _bind(monkeypatch: pytest.MonkeyPatch, active: dict[str, str], roots: dict[str, str]) -> None:
-    monkeypatch.setattr(cd_binding, "_active_dir_of", active.get)
-    monkeypatch.setattr(cd_binding, "_write_root_of", roots.get)
+def _bind(monkeypatch: pytest.MonkeyPatch, active: dict[str, str]) -> None:
+    monkeypatch.setattr(access, "_ports", access._Ports(active_dir_of=active.get))  # noqa: SLF001
     cd_binding.install()
 
 
@@ -172,35 +172,13 @@ async def test_code_dev_write_outside_root_is_judged_as_a_write(rig, tmp_path: P
     ws, ext = tmp_path / "ws", tmp_path / "ext"
     ws.mkdir()
     ext.mkdir()
-    _bind(monkeypatch, {"root": str(ws)}, {"root": str(ws)})
-    cd_binding.resolver().grant("root", str(ext), write=False, granted_by="user")
-    view = AccessView("root", str(ws), Scope(root=str(ws), contracts=cd_binding.effective_contracts("root")))
+    _bind(monkeypatch, {"root": str(ws)})
+    cd_binding.resolver().grant("session", "root", str(ext), write=False, granted_by="user")
+    view = AccessView("root", str(ws), Scope.over(str(ws), contracts=cd_binding.resolver().effective_contracts("root")))
     task = asyncio.create_task(authorize("write", str(ext / "x.py"), view, tool_name="code_write_file", mode=1))
     await _wait(lambda: frames)  # a read-only contract did NOT answer the write
     assert not task.done()
     b.answer_user(frames[0][2]["request_id"], allow=True)
     assert (await task).allow
-    (contract,) = cd_binding.effective_contracts("root")
+    (contract,) = cd_binding.resolver().effective_contracts("root")
     assert contract.logical == os.path.normpath(str(ext)) and contract.write
-
-
-async def test_code_dev_cd_does_not_widen_write_authority(rig, tmp_path: Path, monkeypatch) -> None:
-    """Review finding 2: after ``cd`` into a read-only folder, a write there still asks the user."""
-    b, frames = rig
-    ws, ext = tmp_path / "ws", tmp_path / "ext"
-    ws.mkdir()
-    ext.mkdir()
-    active = {"root": str(ws)}
-    _bind(monkeypatch, active, {"root": str(ws)})
-    cd_binding.resolver().grant("root", str(ext), write=False, granted_by="user")
-    active["root"] = str(ext)  # cd
-    read = BrokerRequest("root", "access_outside", "code_open", path=str(ext / "y.py"), detail={"op": "read"})
-    assert (await x4_adapters.broker_ask(read)).allowed and not frames
-    write = BrokerRequest("root", "access_outside", "code_write_file", path=str(ext / "y.py"), detail={"op": "write"})
-    task = asyncio.create_task(x4_adapters.broker_ask(write))
-    await _wait(lambda: frames)
-    b.answer_user(frames[0][2]["request_id"], allow=False)
-    assert not (await task).allowed
-    # inside the unmoved write root a write is still pre-approved
-    own = BrokerRequest("root", "access_outside", "code_write_file", path=str(ws / "a.py"), detail={"write": True})
-    assert (await x4_adapters.broker_ask(own)).allowed

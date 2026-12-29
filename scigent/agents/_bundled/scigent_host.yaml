@@ -23,6 +23,7 @@ tool_scope:
   - stop_delegation            # SOFT-3071: ask a delegate to stop (cooperative — reports stopping vs stopped)
   - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)
   - list_background_activity   # SOFT-3307: one-call index of delegates + local scripts
+  - set_active_dir             # host-only: point the session at a folder the user referenced
   - memory
   - load_skill
   - run_python              # SOFT-3574: short synchronous glue/recovery over files already in hand

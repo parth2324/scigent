@@ -1,15 +1,13 @@
 """Per-call resolution of a session's directory and privileges (plan 06 3.3, item RT2).
 
 :func:`SessionDirectory.resolve` turns a session id into an :class:`ActiveDirView`: the session's
-current :class:`~scigent.code_dev.interfaces.ActiveDir`, its write root (the directory picked at
-creation, set by the user or inherited, never moved by ``cd``), the owning daemon root, and the
-:class:`~scigent.code_dev.authority.AccessView` that ``authority.check`` consumes. The view links the
-parent's scope, so a child reaches above its spawn directory only as far as its parent's privileges
-allow (owner decision Q2), and carries the user's exclusive access contracts (Q1) from
-:func:`scigent.code_dev.x4_adapters.get_access_contracts`.
+current :class:`~scigent.code_dev.interfaces.ActiveDir`, the owning daemon root, and the
+:class:`~scigent.code_dev.authority.AccessView` that ``authority.check`` consumes. The view's scope is
+the session's reach entries from :func:`scigent.code_dev.x4_adapters.get_access_contracts` (the
+access resolver's reach: scratchpad, active directory and effective contracts, a child's clipped).
 
 Rows come from a :data:`RowSource` (``session_id -> row | None``; a mapping, ORM row or dataclass with
-``active_dir``, ``write_root``, ``parent_session_id``, ``active_agent_id``). Until the integration
+``active_dir``, ``parent_session_id``, ``active_agent_id``). Until the integration
 wave (I3) wires ``StateDB.get_session`` the default source knows no session, so every call reads as a
 non-code session. A small TTL cache sits in front of the source; :meth:`SessionDirectory.invalidate`
 (called on every move) drops the session and every cached descendant.
@@ -17,10 +15,6 @@ non-code session. A small TTL cache sits in front of the source; :meth:`SessionD
 :class:`SessionDirectory` also implements ``workspace.cd_tool.CdBackend``: ``commit`` persists a move
 through a :data:`PersistFn` (I3's ``StateDB.set_session_active_dir``; unwired it raises, so the tool
 answers ``CD_NOT_SAVED``) and then re-attaches the runtime with ``CodeDevRuntime.move``.
-
-Write root fallback: ``write_root``, then ``active_dir_floor`` (plan 01's name for the creation dir).
-A row with neither has no own root, so every write needs a user contract: never fall back to
-``active_dir``, which ``cd`` moves (the model must not widen its own write authority).
 """
 
 from __future__ import annotations
@@ -103,11 +97,10 @@ def _as_dir(value: object) -> ActiveDir | None:
 
 @dataclass(frozen=True, slots=True)
 class ActiveDirView:
-    """Pinned (plan section 5): ``(active_dir, write_root, root)``; plus the session id and the
-    authority view built from the same row."""
+    """Pinned (plan section 5): ``(active_dir, root)``; plus the session id and the authority view
+    built from the same row."""
 
     active_dir: ActiveDir
-    write_root: ActiveDir | None
     root: DirKey  # the owning daemon root (maybe an ancestor of active_dir)
     session_id: str
     access: AccessView
@@ -160,40 +153,28 @@ class SessionDirectory:
             self._cache[session_id] = _Entry(view, lineage, now)
         return view
 
+    def active_dir(self, session_id: str) -> ActiveDir | None:
+        """The session row's active directory, read without building a view (the resolver's port)."""
+        row = self._row(session_id) if isinstance(session_id, str) and session_id else None
+        return None if row is None else _as_dir(_field(row, "active_dir"))
+
     def _row(self, session_id: str) -> Any:
         try:
             return self._rows(session_id)
         except Exception:  # noqa: BLE001 - a failing source reads as "no such session"
             return None
 
-    def _scope_chain(self, first_parent: object) -> tuple[Scope | None, tuple[str, ...]]:
-        """The parent's scope (with its own ancestors linked), walking up at most MAX_LINEAGE."""
-        rows: list[tuple[str, object]] = []
-        seen: set[str] = set()
+    def _ancestors(self, first_parent: object) -> tuple[str, ...]:
+        """The parent chain's ids (for descendant invalidation), walking up at most MAX_LINEAGE."""
+        out: list[str] = []
         pid = first_parent
-        while isinstance(pid, str) and pid and pid not in seen and len(rows) < MAX_LINEAGE:
-            seen.add(pid)
+        while isinstance(pid, str) and pid and pid not in out and len(out) < MAX_LINEAGE:
             row = self._row(pid)
             if row is None:
                 break
-            rows.append((pid, row))
+            out.append(pid)
             pid = _field(row, "parent_session_id")
-        scope: Scope | None = None
-        for sid, row in reversed(rows):
-            scope = self._scope(sid, row, scope)
-        return scope, tuple(sid for sid, _ in rows)
-
-    @staticmethod
-    def _write_root(row: object) -> ActiveDir | None:
-        return _as_dir(_field(row, "write_root", "active_dir_floor"))
-
-    def _scope(self, session_id: str, row: object, parent: Scope | None) -> Scope:
-        root = self._write_root(row)
-        return Scope(
-            root=root.logical if root is not None else None,
-            contracts=x4_adapters.get_access_contracts(session_id),
-            parent=parent,
-        )
+        return tuple(out)
 
     def _build(self, session_id: str) -> tuple[ActiveDirView | None, tuple[str, ...]]:
         row = self._row(session_id)
@@ -201,11 +182,13 @@ class SessionDirectory:
             return None, (session_id,)
         cur = _as_dir(_field(row, "active_dir"))
         parent_id = _field(row, "parent_session_id")
-        parent_scope, ancestors = self._scope_chain(parent_id)
-        lineage = (session_id, *ancestors)
+        lineage = (session_id, *self._ancestors(parent_id))
         if cur is None:
             return None, lineage
-        scope = self._scope(session_id, row, parent_scope)
+        scope = Scope(
+            contracts=x4_adapters.get_access_contracts(session_id),
+            is_child=isinstance(parent_id, str) and bool(parent_id),
+        )
         agent_id = _field(row, "agent_id")
         access = AccessView(
             session_id=session_id,
@@ -219,7 +202,6 @@ class SessionDirectory:
             root = cur.key
         view = ActiveDirView(
             active_dir=cur,
-            write_root=self._write_root(row),
             root=root,
             session_id=session_id,
             access=access,

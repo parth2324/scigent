@@ -345,7 +345,7 @@ def FIND(*a):
 def _wire(src, root: str, scope_root: str, active: str | None = None) -> GraphService:
     g = _service(src, root)
     act = os.path.normpath(active or scope_root)
-    view = AccessView(SID, act, Scope(os.path.normpath(scope_root)))
+    view = AccessView(SID, act, Scope.over(os.path.normpath(scope_root)))
     tools_read.install(backend=FakeBackend(view, g, src), session_id=lambda: SID)
     return g
 

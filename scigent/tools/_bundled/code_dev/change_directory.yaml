@@ -6,8 +6,8 @@ semantic_description: >
   Move your session's active directory.
 
   `path` is relative to your current active directory (`..` allowed) or absolute. It must be an
-  existing directory you may reach: a sub-agent cannot move above what its parent may reach.
-  Moving never changes files and never widens where you may write. Returns
+  existing directory you may reach. A delegated sub-agent cannot move: its directory is fixed
+  when it is spawned. Moving never changes files. Returns
   {ok, active_dir, previous}, or {ok: false, error, hint, path} when the move is refused (you stay
   where you were).
 used_for:
@@ -24,8 +24,8 @@ examples:
     output: '{ok: true, active_dir: "/home/u/repo/src", previous: "/home/u/repo/src/kernel"}'
     context: "Going back up one level"
   - input: {path: "../../other"}
-    output: '{ok: false, error: "OUTSIDE_PARENT_SCOPE", hint: "...", path: "/home/u/other"}'
-    context: "A sub-agent trying to leave what its parent may reach"
+    output: '{ok: false, error: "CHILD_DIR_FIXED", hint: "...", path: "../../other"}'
+    context: "A sub-agent trying to leave the directory it was given"
 latency_ms: 5
 compute_class: local
 volatile: true  # moves session state: a repeated call must run again, never come from the tool-result cache

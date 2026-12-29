@@ -285,7 +285,7 @@ def test_access_contracts_section_grants_and_revokes(qtbot, hub, fake_core, tmp_
     item = section.table.topLevelItem(0)
     assert item.text(0) == os.path.normpath(folder) and item.text(1) == "Read and write"
     assert section.status.text().startswith("Granted")
-    assert ("grant_access_contract", ("sess_lactate", folder, True)) in fake_core.calls
+    assert ("grant_access_contract", ("sess_lactate", folder, True, "session")) in fake_core.calls
     section.table.setCurrentItem(item)
     assert section.revoke_button.isEnabled()
     section.revoke_button.click()
@@ -332,11 +332,12 @@ def test_fake_core_permission_and_contract_contract(qtbot, hub, fake_core, recor
         fake_core.grant_access_contract("sess_lactate", "not/absolute")
     got = fake_core.grant_access_contract("sess_lactate", str(tmp_path / "b"))
     fake_core.grant_access_contract("sess_lactate", str(tmp_path / "a"), write=True)
-    assert [x.folder for x in fake_core.list_access_contracts("sess_lactate")] == sorted(
-        [str(tmp_path / "a"), got.folder], key=str.lower
+    assert [x.path for x in fake_core.list_access_contracts("sess_lactate")] == sorted(
+        [str(tmp_path / "a"), got.path], key=str.lower
     )
-    assert fake_core.revoke_access_contract("sess_lactate", got.folder) is True
-    assert fake_core.revoke_access_contract("sess_lactate", got.folder) is False
+    assert fake_core.list_access_contracts("sess_lactate", scope="project") == []
+    assert fake_core.revoke_access_contract("sess_lactate", got.path) is True
+    assert fake_core.revoke_access_contract("sess_lactate", got.path) is False
 
 
 def test_wire_maps_live_and_parked_rows() -> None:
@@ -369,15 +370,38 @@ def test_real_core_contracts_are_user_grants_over_the_resolver(monkeypatch, tmp_
     monkeypatch.setattr(RealCore, "_access_resolver", staticmethod(lambda: resolver))
     core = RealCore()
     granted = core.grant_access_contract("root", str(tmp_path / "shared"), write=True)
-    assert granted.write and granted.folder == os.path.normpath(str(tmp_path / "shared"))
-    assert state.contracts("root")[0].granted_by == "user"
-    assert [x.folder for x in core.list_access_contracts("root")] == [granted.folder]
+    assert granted.write and granted.path == os.path.normpath(str(tmp_path / "shared"))
+    assert state.contracts("session", "root")[0].granted_by == "user"
+    assert [x.path for x in core.list_access_contracts("root")] == [granted.path]
     with pytest.raises(c.CoreError):
         core.grant_access_contract("root", "relative")
     with pytest.raises(c.CoreError):  # Q2: a child may not be granted beyond its parent's reach
         core.grant_access_contract("kid", str(tmp_path / "elsewhere"))
-    assert core.revoke_access_contract("root", granted.folder) is True
+    assert core.revoke_access_contract("root", granted.path) is True
     assert core.list_access_contracts("root") == []
+
+
+def test_real_core_project_contracts_go_through_the_host(monkeypatch) -> None:
+    from scigent.platforms.qt.core.real_core import RealCore
+
+    calls: list[tuple] = []
+    rows = {"list_project_contracts": {"data": [{"path": "/d", "write": True, "granted_at": 2.0}]},
+            "grant_project_contract": {"path": "/d", "write": False, "granted_at": 3.0},
+            "revoke_project_contract": {"revoked": True}}  # fmt: skip
+
+    def call_host(name: str, *args, **kwargs):
+        calls.append((name, args, kwargs))
+        return rows[name]
+
+    core = RealCore()
+    monkeypatch.setattr(core, "_call_host", call_host)
+    (listed,) = core.list_access_contracts("7", scope="project")
+    assert (listed.owner, listed.path, listed.write, listed.scope) == ("7", "/d", True, "project")
+    assert core.grant_access_contract("7", "/d", scope="project").scope == "project"
+    assert core.revoke_access_contract("7", "/d", scope="project") is True
+    assert [(n, a) for n, a, _kw in calls] == [
+        ("list_project_contracts", (7,)), ("grant_project_contract", (7, "/d")), ("revoke_project_contract", (7, "/d"))
+    ]  # fmt: skip
 
 
 def test_real_core_pending_permissions_maps_broker_rows(monkeypatch) -> None:

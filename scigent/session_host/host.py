@@ -1093,8 +1093,8 @@ class SessionHost:
         return _page_envelope(data)
 
     def create_session(self, body: SessionCreateRequest | None = None) -> dict:
-        """Mint a session for the caller, optionally with initial runtime controls, a root persona and
-        (for a code-dev persona, required) its directory. ``{"id": sid}``."""
+        """Mint a session for the caller with optional runtime controls, root persona and active
+        directory (required for a code-dev persona); ``{"id": sid}``."""
         from scigent.code_dev.integration import ActiveDirError
 
         initial_runtime_controls: RuntimeControlsInitial | None = None
@@ -1119,9 +1119,7 @@ class SessionHost:
         return {"id": sid}
 
     def set_active_dir(self, session_id: str, body: SetActiveDirRequest) -> dict:
-        """Move a human-driven code session to another directory. Refused while a turn runs
-        (``busy``), on a child (machine-driven) and on a session without a directory.
-        ``{"id", "active_dir"}``."""
+        """Set a root session's active directory (refused on a child or mid-turn); ``{"id", "active_dir"}``."""
         from scigent.code_dev.integration import ActiveDirError
 
         row = self._owned_row(session_id)
@@ -1698,6 +1696,46 @@ class SessionHost:
                 "busy", "A session in this project is busy; wait for it to finish and try again.", "session_busy"
             ) from None
         return {"moved": list(members)}
+
+    # Access contracts: user-only grants of read or read-write reach (``scigent.permissions.access``).
+    def _owned_project_key(self, project_id: int) -> str:
+        state_db = self.state_db()
+        if state_db.get_project(int(project_id), self._caller_user_id_for_projects(state_db)) is None:
+            raise HostRefused("not_found", "That project no longer exists.", "project_not_found")
+        return str(int(project_id))
+
+    @staticmethod
+    def _grant_contract(scope: Literal["session", "project"], owner: str, path: str, write: bool) -> dict:
+        from scigent.permissions.access import AccessError, resolver
+
+        try:
+            c = resolver().grant(scope, owner, path, write=bool(write), granted_by="user")
+        except AccessError as exc:
+            raise HostRefused("invalid", str(exc), exc.code) from exc
+        return {"path": c.logical, "write": c.write, "granted_at": c.granted_at}
+
+    def list_project_contracts(self, project_id: int) -> dict:
+        """An owned project's access contracts: ``{"data": [{path, write, granted_at}]}``."""
+        from scigent.permissions.access import resolver
+
+        owner = self._owned_project_key(project_id)
+        rows = resolver().contracts("project", owner)
+        return {"data": [{"path": c.logical, "write": c.write, "granted_at": c.granted_at} for c in rows]}
+
+    def grant_project_contract(self, project_id: int, path: str, *, write: bool = False) -> dict:
+        """Grant every session of an owned project read (or read-write) reach over ``path``."""
+        return self._grant_contract("project", self._owned_project_key(project_id), path, write)
+
+    def revoke_project_contract(self, project_id: int, path: str) -> dict:
+        """Drop one of an owned project's access contracts: ``{"revoked": bool}``."""
+        from scigent.permissions.access import resolver
+
+        return {"revoked": resolver().revoke("project", self._owned_project_key(project_id), path)}
+
+    def grant_session_contract(self, session_id: str, path: str, *, write: bool = False) -> dict:
+        """Grant an owned session read (or read-write) reach over ``path``, e.g. a file the user attached."""
+        self._owned_row(session_id)
+        return self._grant_contract("session", session_id, path, write)
 
 
 __all__ = ["SessionHost", "WakeDrainSubscriber"]

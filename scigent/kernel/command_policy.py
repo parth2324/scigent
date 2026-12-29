@@ -389,3 +389,37 @@ def evaluate_bash(command: str, *, allowed_roots: Iterable[str | os.PathLike[str
     if not is_dang:
         return ALLOW
     return deny(f"dangerous: {ddesc}")
+
+
+
+_PATH_SPLIT = re.compile(r"[;&|()<>]+")
+_NULL_DEVICES = frozenset({"/dev/null", "nul", "nul:", "$null"})
+_CD_COMMANDS = frozenset({"cd", "pushd", "chdir", "set-location", "sl"})
+
+
+def path_arguments(command: str) -> tuple[str, ...]:
+    """Best-effort path-looking words of a shell command (absolute, ``~``, ``..``, a ``cd`` target or
+    containing a separator; URLs, flags and null devices skipped), ``~`` expanded, quotes and ``--opt=``
+    dropped; a word led by a variable (``$X``, ``%X%``) or an unexpandable ``~`` is placed under the
+    filesystem root, so it falls outside any narrower reach."""
+    words: list[str] = []
+    for token in _ARG_TOKEN.findall(command or ""):
+        quoted = token[:1] in "\"'" and token[-1:] == token[:1] and len(token) > 1
+        words.extend([token[1:-1]] if quoted else _PATH_SPLIT.split(token))
+    out: list[str] = []
+    prev = ""
+    for word in words:
+        word = word.strip("\"'`")
+        cd_target, prev = prev in _CD_COMMANDS, word.lower()
+        if word.startswith("-") and "=" in word:
+            word = word.split("=", 1)[1].strip("\"'")
+        if not word or word.startswith("-") or "://" in word or word.lower() in _NULL_DEVICES:
+            continue
+        if word.startswith("~"):
+            word = os.path.expanduser(word)
+        separated = "/" in word or "\\" in word
+        if word[:1] in "$%~" and (separated or cd_target):
+            out.append(os.path.join(os.path.abspath(os.sep), word))
+        elif os.path.isabs(word) or _DRIVE_ABS.match(word) or separated or cd_target or word == "..":
+            out.append(word)
+    return tuple(dict.fromkeys(out))

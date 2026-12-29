@@ -83,6 +83,7 @@ class PromptLayerInputs:
     session_id: str  # L10
     active_agent_id: str  # L10
     role: str  # L10
+    access_paths: str = ""  # L10 (the session's granted access paths; "" omits the block)
 
 
 @dataclass(frozen=True)
@@ -98,14 +99,24 @@ class ComposedSystemPrompt:
         return f"{self.static}\n{self.dynamic}"
 
 
-def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str) -> str:
-    """L10, the one renderer (per-SESSION tail: session id, persona, role)."""
-    return "\n".join(
-        [
-            L10_HEADING,
-            f"session_id: {session_id} · active_agent: {active_agent_id} · role: {role}",
-        ]
-    )
+def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str, access_paths: str = "") -> str:
+    """L10, the one renderer (per-SESSION tail: session id, persona, role, the session's access paths)."""
+    lines = [L10_HEADING, f"session_id: {session_id} · active_agent: {active_agent_id} · role: {role}"]
+    if access_paths:
+        lines += ["", "Access paths granted to this session:", access_paths]
+    return "\n".join(lines)
+
+
+def render_access_paths(session_id: str) -> str:
+    """The session's effective contracts, one ``- <path> (read|read-write)`` line each; ``""`` when none."""
+    try:
+        from scigent.permissions.access import resolver
+
+        rows = resolver().effective_contracts(session_id)
+    except Exception:  # noqa: BLE001 — never let the permission store break prompt assembly
+        logger.warning("L10 access paths unavailable; omitting", exc_info=True)
+        return ""
+    return "\n".join(f"- {c.logical} ({'read-write' if c.write else 'read'})" for c in rows)
 
 
 def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:
@@ -152,6 +163,7 @@ def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:
         session_id=inputs.session_id,
         active_agent_id=inputs.active_agent_id,
         role=inputs.role,
+        access_paths=inputs.access_paths,
     )
     return ComposedSystemPrompt(static="\n".join(parts), dynamic=dynamic)
 
@@ -416,4 +428,5 @@ def gather_prompt_layer_inputs(
         session_id=session_id,
         active_agent_id=active_agent_id,
         role=role,
+        access_paths=render_access_paths(session_id),
     )

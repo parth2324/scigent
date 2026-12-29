@@ -756,7 +756,7 @@ def branch_session(
     (SESSION_LEDGER.md section 7, question 3): the scigent cut is the end of the anchor turn.
 
     A code session's fork keeps working where the source is: the new row copies the source's
-    ``active_dir`` (its current directory, not its creation directory) and ``write_root``, by
+    ``active_dir`` (its current directory, not its creation directory), by
     ``StateDB.create_session``'s child inheritance (the one home of that rule).
     """
     if not user_initiated:

@@ -147,8 +147,8 @@ def _L(p: Path) -> str:
     return make_active_dir(str(p)).logical
 
 
-def _view(root: Path, cur: Path | None = None, *, parent: Scope | None = None) -> AccessView:
-    return AccessView(SID, _L(cur or root), Scope(root=_L(root), parent=parent))
+def _view(root: Path, cur: Path | None = None) -> AccessView:
+    return AccessView(SID, _L(cur or root), Scope.over(_L(root)))
 
 
 def _store_backend(root: Path, cur: Path | None = None, **kw: Any) -> FakeBackend:
@@ -257,12 +257,11 @@ def test_read_outside_root_allowed_when_broker_grants(repo: Path) -> None:
     assert isinstance(out, str) and "outside" in out
 
 
-def test_child_cannot_read_beyond_parent_scope(repo: Path) -> None:
-    parent = Scope(root=_L(repo))
-    view = AccessView(SID, _L(repo / "src"), Scope(root=_L(repo / "src"), parent=parent))
+def test_child_cannot_read_beyond_its_reach(repo: Path) -> None:
+    view = AccessView(SID, _L(repo / "src"), Scope.over(_L(repo / "src"), is_child=True))
     be = FakeBackend(view, BufferStore())
-    ok = run(code_read_async("../long.txt", session_id=SID, backend=be))  # parent's root: reachable (Q2)
-    assert isinstance(ok, str)
+    out = run(code_read_async("../long.txt", session_id=SID, backend=be))
+    assert out["error"] == OUTSIDE_PARENT_SCOPE
     out = run(code_read_async("../../other/secret.txt", session_id=SID, backend=be))
     assert out["error"] == OUTSIDE_PARENT_SCOPE
 
@@ -396,7 +395,7 @@ def test_write_outside_root_denied_and_nothing_applied(repo: Path) -> None:
     out = run(code_write_file_async("../other/secret.txt", "pwn\n", session_id=SID, backend=be))
     assert out["error"] == ACCESS_CONTRACT_REQUIRED and reg.ops == []
     child = FakeBackend(
-        AccessView(SID, _L(repo / "src"), Scope(root=_L(repo / "src"), parent=Scope(root=_L(repo)))), reg
+        AccessView(SID, _L(repo / "src"), Scope.over(_L(repo / "src"), is_child=True)), reg
     )
     out = run(code_create_async("../../other/x.txt", "pwn\n", session_id=SID, backend=child))
     assert out["error"] == OUTSIDE_PARENT_SCOPE and reg.ops == []

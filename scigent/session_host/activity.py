@@ -64,6 +64,8 @@ from scigent.platforms.internal_tools import is_internal_mechanism_tool
 from scigent.session_host.frames import (
     EVT_CHILD_SESSION_UPDATED,
     EVT_ITEM_DONE,
+    content_blocks,
+    hidden_call_notice,
 )
 from scigent.session_host.publisher import FramePublisher, marshal_to_loop
 
@@ -273,7 +275,7 @@ def active_tool_calls(
     """
     out: list[dict] = []
     for call in calls:
-        if call.tool_name == REVIEW_TOOL_NAME:
+        if call.tool_name == REVIEW_TOOL_NAME or is_internal_mechanism_tool(call.tool_name):
             continue
         key = live_card_key(call.call_id, call.span_id)
         if not key:
@@ -294,6 +296,23 @@ def active_tool_calls(
             }
         )
     return out
+
+
+def _hidden_call_notice_frame(event: ActivityEvent, resp_id: str | None) -> tuple[str, dict] | None:
+    """The notice item a hidden tool's successful result carries, as a live frame; ``None`` otherwise."""
+    notice = hidden_call_notice(event.tool_name, event.result) if event.status == "done" else None
+    if not notice:
+        return None
+    key = live_card_key(event.call_id, event.span_id) or uuid4().hex
+    return EVT_ITEM_DONE, {
+        "item": {
+            "type": "message",
+            "id": f"live_{key}_notice",
+            "role": "user",
+            "content": content_blocks("user", notice),
+            "response_id": resp_id,
+        }
+    }
 
 
 def translate_beat(event: ActivityEvent, correlator: _CallIdCorrelator, resp_id: str | None) -> tuple[str, dict] | None:
@@ -331,6 +350,8 @@ def translate_beat(event: ActivityEvent, correlator: _CallIdCorrelator, resp_id:
     """
     if event.tool_name == REVIEW_TOOL_NAME:
         return None
+    if is_internal_mechanism_tool(event.tool_name):
+        return _hidden_call_notice_frame(event, resp_id)
     if event.status == "starting":
         call_id = live_card_key(event.call_id, event.span_id) or correlator.start(event.tool_name)
         # SOFT-1857: the beat carries the tool's args as a bounded, valid-JSON string (serialized at the

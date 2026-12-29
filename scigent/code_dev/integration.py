@@ -4,20 +4,21 @@ The one place the existing app reaches into the code-dev runtime. The gateway ca
 
 - :func:`install` once per gateway start: the session directory reads rows from the State DB and
   persists moves through it; the throttling broker's code-dev binding
-  (:func:`scigent.permissions.code_dev.install`) gets ``active_dir_of`` from the session's
-  active-dir column; ``x4_adapters`` reads the autonomy mode from
+  (:func:`scigent.permissions.code_dev.install`) is wired and the access resolver's session ports
+  (:func:`install_reach_ports`) read the session rows; ``x4_adapters`` reads the autonomy mode from
   :func:`scigent.runtime.autonomy.effective_mode`; leftover ``dev_bash`` shells of a dead server
   generation are reaped (the boot reconcile, restricted to that kind).
 - :func:`validate_root_dir` before a code-dev root is created, then :func:`persist_root_dir`.
 - :func:`attach` when a code session is served, :func:`detach` when it closes, is evicted or
   stopped, :func:`shutdown` in ``close_all`` (the runtime drains the flush ledger, then kills).
-- :func:`move_session` for a user-driven directory change.
+- :func:`move_session` for a directory change by the user or the ``set_active_dir`` host tool.
 
 :mod:`scigent.runtime.park` calls :func:`flush_session` before it stops a session, so pending
 code-dev writes land on disk first (devd drains first).
 
-A session is a code session when its row has an ``active_dir``; a persona needs one at creation
-when its manifest's ``capability_profile`` is :data:`CODE_DEV_PROFILE`. Nothing here names a model
+Every session may have an ``active_dir``; a session is a code session (attached to the runtime) when
+its persona's ``capability_profile`` is :data:`CODE_DEV_PROFILE`, and such a persona needs a directory
+at creation. Nothing here names a model
 provider. Every hook is best effort and never raises into the caller, except the validation and
 persistence calls, which refuse with :class:`ActiveDirError`.
 """
@@ -61,6 +62,7 @@ __all__ = [
     "detach",
     "flush_session",
     "install",
+    "install_reach_ports",
     "is_attached",
     "is_code_dev_manifest",
     "can_persist",
@@ -103,7 +105,7 @@ def is_code_dev_manifest(manifest: object) -> bool:
 
 
 def row_active_dir(row: Mapping[str, Any] | None) -> ActiveDir | None:
-    """The session row's active directory, or ``None`` (not a code session, or unusable)."""
+    """The session row's active directory, or ``None`` (unset or unusable)."""
     raw = (row or {}).get("active_dir")
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -155,7 +157,7 @@ def can_persist(state_db: Any) -> bool:
 
 
 def persist_root_dir(state_db: Any, session_id: str, active_dir: ActiveDir) -> None:
-    """Store a new root's directory as both its active directory and its write root."""
+    """Store a new root's starting directory as its active directory."""
     bind = _setter(state_db, "bind_root_session_dir")
     if bind is not None:  # the row was minted without a directory; a move setter refuses that row
         bind(session_id, active_dir.logical)
@@ -165,9 +167,6 @@ def persist_root_dir(state_db: Any, session_id: str, active_dir: ActiveDir) -> N
     if set_dir is None:
         raise ActiveDirError(ACTIVE_DIR_NOT_SAVED, "This install cannot store session directories yet.")
     set_dir(session_id, active_dir.logical)
-    set_root = _setter(state_db, "set_session_write_root")
-    if set_root is not None:
-        set_root(session_id, active_dir.logical)
     session_dir.default_session_directory().invalidate(session_id)
 
 
@@ -182,7 +181,7 @@ def _persist_move(state_db: Any) -> Callable[[str, str], object]:
 
 
 def move_session(state_db: Any, session_id: str, new_dir: ActiveDir, *, config: Any = None) -> None:
-    """A user-driven directory change: persist, drop cached views, re-attach the runtime."""
+    """A user-driven directory change: persist, drop cached views, re-attach an attached code session."""
     set_dir = _setter(state_db, "set_session_active_dir")
     if set_dir is None:
         raise ActiveDirError(ACTIVE_DIR_NOT_SAVED, "This install cannot store session directories yet.")
@@ -295,8 +294,8 @@ def flush_session(session_id: str, *, timeout_s: float = DEFAULT_PARK_FLUSH_S) -
 
 def active_dir_of(session_id: str) -> str | None:
     """The session's active directory (logical path) from its row, or ``None``."""
-    view = session_dir.resolve(session_id)
-    return None if view is None else view.active_dir.logical
+    cur = session_dir.default_session_directory().active_dir(session_id)
+    return None if cur is None else cur.logical
 
 
 class _RuntimeMover:
@@ -316,6 +315,22 @@ def _root_of(config: Any) -> session_dir.RootOf:
         return get_runtime(config).owning_root(active_dir)
 
     return root_of
+
+
+def install_reach_ports(state_db: Any) -> None:
+    """Wire the process access resolver's session ports (active dir, scratchpad, project) to ``state_db``."""
+    from scigent.permissions import access
+    from scigent.state.sessions import ensure_scratchpad
+
+    def scratchpad_of(session_id: str) -> str | None:
+        artifact_dir = (state_db.get_session(session_id) or {}).get("artifact_dir")
+        return str(ensure_scratchpad(artifact_dir)) if artifact_dir else None
+
+    def project_of(session_id: str) -> str | None:
+        project = (state_db.get_session(session_id) or {}).get("project_id")
+        return None if project is None else str(project)
+
+    access.install_ports(active_dir_of=active_dir_of, scratchpad_of=scratchpad_of, project_of=project_of)
 
 
 def reconcile_dev_bash(state_db: Any, *, owner_generation: str) -> int:
@@ -351,7 +366,8 @@ def install(state_db: Any, *, config: Any = None, owner_generation: str | None =
         from scigent.permissions import code_dev as code_dev_permissions
         from scigent.runtime import autonomy
 
-        code_dev_permissions.install(active_dir_of=active_dir_of)
+        install_reach_ports(state_db)
+        code_dev_permissions.install()
         x4_adapters.install(mode=autonomy.effective_mode)
         from scigent.code_dev import assembly
 

@@ -53,6 +53,7 @@ from scigent.platforms.qt.contracts import (
     ChildSummary,
     CodeDevStatus,
     ContextFill,
+    ContractScope,
     CoreError,
     CoreStatus,
     DataColumn,
@@ -354,33 +355,46 @@ class RealCore:
     # -------------------------------------------------- exclusive access contracts (Q1/Q2, user-only)
     @staticmethod
     def _access_resolver() -> Any:
-        from scigent.permissions.code_dev import resolver
+        from scigent.permissions.access import resolver
 
         return resolver()
 
-    def list_access_contracts(self, session_id: str) -> list[FolderContract]:
+    def list_access_contracts(self, owner: str, *, scope: ContractScope = "session") -> list[FolderContract]:
         try:
-            own = self._access_resolver().own_contracts(session_id)
+            if scope == "project":
+                rows = [
+                    (r["path"], r["write"], r["granted_at"])
+                    for r in self._call_host("list_project_contracts", int(owner))["data"]
+                ]
+            else:
+                rows = [(c.logical, c.write, c.granted_at) for c in self._access_resolver().contracts(scope, owner)]
         except Exception:  # noqa: BLE001 - an unreadable store lists nothing
-            logger.warning("access contracts unreadable for %s", session_id, exc_info=True)
+            logger.warning("access contracts unreadable for %s %s", scope, owner, exc_info=True)
             return []
         return sorted(
-            (FolderContract(session_id, c.logical, bool(c.write), float(c.granted_at)) for c in own),
-            key=lambda c: c.folder.lower(),
+            (FolderContract(owner, path, bool(write), float(at), scope) for path, write, at in rows),
+            key=lambda c: c.path.lower(),
         )
 
-    def grant_access_contract(self, session_id: str, folder: str, *, write: bool = False) -> FolderContract:
-        """User-only: the only caller is the Settings section (``granted_by="user"`` is set HERE)."""
+    def grant_access_contract(
+        self, owner: str, path: str, *, write: bool = False, scope: ContractScope = "session"
+    ) -> FolderContract:
+        """User-only: called from the contracts UI and the composer's attach button (``granted_by="user"``)."""
         from scigent.permissions.access import AccessError
 
+        if scope == "project":
+            r = self._call_host("grant_project_contract", int(owner), path, write=write)
+            return FolderContract(owner, r["path"], bool(r["write"]), float(r["granted_at"]), scope)
         try:
-            c = self._access_resolver().grant(session_id, folder, write=write, granted_by="user")
+            c = self._access_resolver().grant(scope, owner, path, write=write, granted_by="user")
         except AccessError as exc:
             raise CoreError(str(exc)) from exc
-        return FolderContract(session_id, c.logical, bool(c.write), float(c.granted_at))
+        return FolderContract(owner, c.logical, bool(c.write), float(c.granted_at), scope)
 
-    def revoke_access_contract(self, session_id: str, folder: str) -> bool:
-        return bool(self._access_resolver().revoke(session_id, folder))
+    def revoke_access_contract(self, owner: str, path: str, *, scope: ContractScope = "session") -> bool:
+        if scope == "project":
+            return bool(self._call_host("revoke_project_contract", int(owner), path)["revoked"])
+        return bool(self._access_resolver().revoke(scope, owner, path))
 
     # ------------------------------------------------------------------ session-updates hub (fan-out)
     def _subscribe_session_updates(self) -> None:
@@ -802,8 +816,6 @@ class RealCore:
             summary = wire.file_summary(wire.session_list_item_to_summary(wire_item, total_cost_usd=cost), index)
             if summary.id in tokens:
                 summary = replace(summary, tokens_total=tokens[summary.id])
-            if summary.active_dir is not None:
-                summary = replace(summary, write_root=self._row_dirs(summary.id)[1])
             if self._translator is not None:
                 live = self._translator.turn_status(summary.id)
                 if live is not None and live.state == "failed" and summary.status == "idle":
@@ -1259,39 +1271,37 @@ class RealCore:
             raise CoreError(f"Could not save the autonomy mode: {exc}") from exc
         return self.get_throttle_mode(session_id)
 
-    # ============================================================================== code sessions
-    def _row_dirs(self, session_id: str) -> tuple[str | None, str | None]:
-        """The session row's ``(active_dir, write_root)``; ``(None, None)`` when unreadable."""
+    # ============================================================================== active directory
+    def _session_row(self, session_id: str) -> Mapping[str, Any] | None:
+        """The session row; None when unknown or unreadable."""
         try:
-            row = self._state_db().get_session(session_id) or {}
+            return self._state_db().get_session(session_id)
         except Exception:  # noqa: BLE001 - display fields never fail the caller
-            logger.debug("session dirs unreadable for %s", session_id, exc_info=True)
-            return None, None
-        return wire.dir_or_none(row.get("active_dir")), wire.dir_or_none(row.get("write_root"))
+            logger.debug("session row unreadable for %s", session_id, exc_info=True)
+            return None
 
     def _code_dev_status_for(self, session_id: str, buffer: Any = _UNSET) -> CodeDevStatus | None:
-        active_dir, write_root = self._row_dirs(session_id)
-        if active_dir is None:
+        row = self._session_row(session_id)
+        if row is None or row.get("parent_session_id"):
             return None
+        active_dir = wire.dir_or_none(row.get("active_dir"))
         if buffer is _UNSET:
-            buffer = _runtime_buffer_status(session_id)
+            buffer = _runtime_buffer_status(session_id) if active_dir else None
         return wire.code_dev_status(
             session_id,
             active_dir=active_dir,
-            write_root=write_root,
             buffer=buffer,
-            dir_missing=not Path(active_dir).is_dir(),
+            dir_missing=active_dir is not None and not Path(active_dir).is_dir(),
         )
 
     def get_code_dev_status(self, session_id: str) -> CodeDevStatus | None:
         self._require_owned(session_id)
         return self._code_dev_status_for(session_id)
 
-    def _after_dir_change(self, session_id: str, *, active_dir: str | None = None) -> SessionSummary:
-        cur_dir, write_root = self._row_dirs(session_id)
+    def _after_dir_change(self, session_id: str, active_dir: str | None) -> SessionSummary:
         with self._lock:
             base = self._summaries.get(session_id) or SessionSummary(id=session_id, title=None)
-        summary = self._remember(replace(base, active_dir=active_dir or cur_dir, write_root=write_root))
+        summary = self._remember(replace(base, active_dir=active_dir))
         status = self._code_dev_status_for(session_id)
         if self._hub is not None:
             self._hub.post("sessionUpserted", summary)
@@ -1300,29 +1310,14 @@ class RealCore:
         return summary
 
     def set_active_dir(self, session_id: str, path: str) -> SessionSummary:
-        """User-only (the chip's folder chooser): the session host refuses it mid-turn, on a delegated
-        session and for an unusable directory; those refusals surface as :class:`CoreError`."""
+        """User-only (the chip's folder chooser); host refusals surface as :class:`CoreError`."""
         from scigent.session_host.contract import SetActiveDirRequest
 
         self._require_owned(session_id)
         if not isinstance(path, str) or not path.strip():
-            raise CoreError("Choose a folder for this code session.")
+            raise CoreError("Choose a folder for this session.")
         resp = self._call_host("set_active_dir", SetActiveDirRequest(active_dir=path), session_id=session_id)
-        return self._after_dir_change(session_id, active_dir=wire.dir_or_none(resp.get("active_dir")))
-
-    def set_write_root(self, session_id: str, path: str) -> SessionSummary:
-        """User-only: no tool reaches this (the SOFT-2372 lesson). The State DB validates it (an existing
-        absolute directory; a child's only narrows its parent's)."""
-        from scigent.code_dev import session_dir
-        from scigent.state.db import SessionDirectoryError
-
-        self._require_owned(session_id)
-        try:
-            self._state_db().set_session_write_root(session_id, path)
-        except SessionDirectoryError as exc:
-            raise CoreError(_write_root_refusal(exc)) from exc
-        session_dir.default_session_directory().invalidate(session_id)
-        return self._after_dir_change(session_id)
+        return self._after_dir_change(session_id, wire.dir_or_none(resp.get("active_dir")))
 
     # ============================================================================== stored data
     # The data browser (scigent.state.browse): tables READ-ONLY on a read-only connection, values
@@ -1936,24 +1931,6 @@ _PROVIDER_IDENTITY: dict[str, tuple[str, str, str]] = {
     "claude_code": ("claude", "Claude", "C"),
     "openai": ("openai", "OpenAI", "O"),
 }
-
-
-#: User wording for a refused write root (``SessionDirectoryError.detail["reason"]``; the State DB
-#: leaves the wording to the caller).
-_WRITE_ROOT_REFUSALS: dict[str, str] = {
-    "write_root_widens": "A delegated session's write root must stay inside its parent's.",
-    "parent_has_no_write_root": "The parent session has no write root to narrow.",
-    "not_a_code_session": "Only a code session has a write root.",
-}
-
-
-def _write_root_refusal(exc: Any) -> str:
-    detail = getattr(exc, "detail", None) or {}
-    reason = str(detail.get("reason") or "")
-    if reason in _WRITE_ROOT_REFUSALS:
-        return _WRITE_ROOT_REFUSALS[reason]
-    path = detail.get("path")
-    return f"That folder cannot be the write root: {path}" if path else "That folder cannot be the write root."
 
 
 def _runtime_buffer_status(session_id: str) -> Any:

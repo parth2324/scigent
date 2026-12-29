@@ -35,7 +35,7 @@ def _logical(p: Path) -> str:
 
 @pytest.mark.parametrize("persona", ["scigent_host", "analyst", "librarian", "", None])
 def test_empty_for_non_code_personas(repo: Path, persona: str | None) -> None:
-    row = {"active_agent_id": persona, "active_dir": str(repo), "write_root": str(repo)}
+    row = {"active_agent_id": persona, "active_dir": str(repo)}
     assert active_dir_turn_lines(row, is_code=_code) == []
 
 
@@ -49,13 +49,13 @@ def test_empty_for_row_without_the_column() -> None:
 
 
 def test_root_line(repo: Path) -> None:
-    lines = active_dir_turn_lines(_row("code_dev", str(repo), write_root=str(repo)), is_code=_code)
+    lines = active_dir_turn_lines(_row("code_dev", str(repo)), is_code=_code)
     assert lines == [f"{TURN_LINE_PREFIX}{_logical(repo)}"]
 
 
 def test_child_line_names_its_place_under_the_parent(repo: Path) -> None:
     child = repo / "src" / "pkg"
-    row = _row("code_dev", str(child), write_root=str(child))
+    row = _row("code_dev", str(child))
     by_path = active_dir_turn_lines(row, parent=str(repo), is_code=_code)
     by_row = active_dir_turn_lines(row, parent={"active_dir": str(repo)}, is_code=_code)
     by_obj = active_dir_turn_lines(row, parent=make_active_dir(str(repo)), is_code=_code)
@@ -63,16 +63,10 @@ def test_child_line_names_its_place_under_the_parent(repo: Path) -> None:
 
 
 def test_child_equal_to_parent_or_outside_it_has_no_parent_note(repo: Path, tmp_path_factory) -> None:
-    row = _row("code_dev", str(repo), write_root=str(repo))
+    row = _row("code_dev", str(repo))
     assert active_dir_turn_lines(row, parent=str(repo), is_code=_code) == [f"{TURN_LINE_PREFIX}{_logical(repo)}"]
     other = tmp_path_factory.mktemp("elsewhere")
     assert "inside parent" not in active_dir_turn_lines(row, parent=str(other), is_code=_code)[0]
-
-
-def test_write_root_shown_only_when_it_differs(repo: Path) -> None:
-    sub = repo / "src"
-    lines = active_dir_turn_lines(_row("code_dev", str(sub), write_root=str(repo)), is_code=_code)
-    assert lines == [f"{TURN_LINE_PREFIX}{_logical(sub)} (write root: {_logical(repo)})"]
 
 
 def test_buffer_note(repo: Path) -> None:
@@ -102,10 +96,10 @@ def test_missing_directory_note_and_probe_opt_out(repo: Path) -> None:
 def test_all_notes_in_fixed_order(repo: Path) -> None:
     child = repo / "src" / "pkg"
     status = BufferStatus(root=str(repo), pending_regions=1, pending_bytes=1, failed_regions=1, last_flush_ts=None)
-    row = _row("code_dev", str(child), write_root=str(repo / "src"))
+    row = _row("code_dev", str(child))
     (line,) = active_dir_turn_lines(row, parent=str(repo), buffer=status, is_code=_code)
     assert line == (
-        f"{TURN_LINE_PREFIX}{_logical(child)} (inside parent's ./src/pkg; write root: {_logical(repo / 'src')}; "
+        f"{TURN_LINE_PREFIX}{_logical(child)} (inside parent's ./src/pkg; "
         "buffer: 1 pending, 1 failed)"
     )
 

@@ -1,7 +1,7 @@
 """Workstream D flags-off seam (WAVE2 I1): with every wave-2 flag off the spawn path is wave 1.
 
-* ``delegate_parallel``'s advertised schema is byte-identical to wave 1 (``legacy`` AND ``fresh``),
-  and only ``auto``/``fork`` add the ``context`` property;
+* ``delegate_parallel``'s advertised schema is wave 1 plus ``active_dir`` / ``contract`` (``legacy``
+  AND ``fresh``), and only ``auto``/``fork`` add the ``context`` property;
 * the tool never consults the router, the supervisor or the fan-out modules, and returns the wave-1
   golden envelope;
 * ``_run_one_brief``'s runtime envelope is a straight call (no capacity manager, no ContextVar);
@@ -17,7 +17,9 @@ from typing import Any
 import pytest
 from spawn_fanout.spawn_support import Harness
 
-#: The wave-1 ``briefs`` schema, verbatim (spawn.py before wave 2).
+from scigent.delegation.child_contract import child_contract_schema
+
+#: The wave-1 ``briefs`` schema plus the child's ``active_dir`` and ``contract``.
 WAVE1_BRIEFS_SCHEMA = {
     "type": "array",
     "description": "List of sub-task briefs to run concurrently.",
@@ -27,6 +29,8 @@ WAVE1_BRIEFS_SCHEMA = {
             "task": {"type": "string", "description": "The sub-task instruction (required)."},
             "persona": {"type": "string", "description": "Optional registered specialist persona name."},
             "tool_allowlist": {"type": "string", "description": "Optional comma-separated tool names (ad-hoc child)."},
+            "active_dir": {"type": "string", "description": "Optional child active directory (as in delegate_task)."},
+            "contract": child_contract_schema(),
         },
         "required": ["task"],
     },
@@ -57,7 +61,7 @@ def test_briefs_schema_adds_context_only_for_inherit_capable_modes(mode: str) ->
 
     schema = spawn.delegate_parallel_briefs_schema(mode)
     props = schema["items"]["properties"]
-    assert list(props) == ["task", "persona", "tool_allowlist", "context"]
+    assert list(props) == ["task", "persona", "tool_allowlist", "active_dir", "contract", "context"]
     assert props["context"]["enum"] == ["fresh", "inherit"]
     assert schema["items"]["required"] == ["task"]
 

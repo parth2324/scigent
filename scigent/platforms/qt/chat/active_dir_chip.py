@@ -1,21 +1,20 @@
-"""``ActiveDirChip``: a code session's directory and edit buffer, docked in the composer's action row.
+"""``ActiveDirChip``: a root session's active directory and edit buffer, docked in the composer's action row.
 
-Code-dev plan I8 (owner decisions Q1/Q2). Shown only for a code session
-(``CoreFacade.get_code_dev_status`` is not None); hidden otherwise. It reads as a flat, muted label:
-a small dot and the directory's last component (``CodeDevStatus.label``). The dot is calm by design:
-no animation, one colour per :attr:`~scigent.platforms.qt.contracts.CodeDevStatus.state`:
+Shown for every root session (``CoreFacade.get_code_dev_status`` is not None); hidden for a delegated
+one. It reads as a flat, muted label: a small dot and the directory's last component
+(``CodeDevStatus.label``), or "No folder" while unset. The dot is calm by design: no animation, one
+colour per :attr:`~scigent.platforms.qt.contracts.CodeDevStatus.state`:
 
 * ``flushed`` muted grey (everything is on disk),
 * ``pending`` the accent (edits are being written; every edit flushes as soon as it can),
 * ``failed`` the failed colour (a write could not land; it stays until resolved),
 * ``missing`` amber (the folder no longer exists).
 
-The tooltip carries the full path, the write root and the buffer line.
+The tooltip carries the full path and the buffer line.
 
-Clicking it opens a small menu: **Change folder...** and **Change write root...**, each a folder
-chooser (:func:`pick_directory`). These are USER-ONLY actions: the chip is the only caller of
-``set_active_dir`` / ``set_write_root`` in the UI, and no tool reaches them. A refusal (a turn is running,
-an unusable folder) is reported through ``failed`` (the chat view shows a toast).
+Clicking it opens a small menu with **Change folder...**, a folder chooser (:func:`pick_directory`). The
+chip is the UI's only caller of ``set_active_dir``. A refusal (a turn is running, an unusable folder) is
+reported through ``failed`` (the chat view shows a toast).
 
 It follows ``hub.codeDevStatusChanged`` for its session (the runtime's coalesced buffer updates), and
 re-reads when the session's turn settles (a ``cd`` by the model moves the directory) or its rail row
@@ -25,7 +24,7 @@ changes.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent
@@ -48,9 +47,8 @@ DOT = 7
 
 #: UI text, one home: the chip's menu and the folder chooser titles.
 CHANGE_FOLDER = "Change folder..."
-CHANGE_WRITE_ROOT = "Change write root..."
-PICK_FOLDER_TITLE = "Choose the folder for this code session"
-PICK_WRITE_ROOT_TITLE = "Choose where this session may write without asking"
+NO_FOLDER = "No folder"
+PICK_FOLDER_TITLE = "Choose the folder for this session"
 
 _STATE_TEXT: dict[str, str] = {
     "flushed": "All edits are on disk",
@@ -78,18 +76,15 @@ def dot_color(state: str) -> QColor:
 
 
 def describe(status: CodeDevStatus) -> str:
-    """The chip tooltip: full path, write root, buffer line."""
-    lines = [status.active_dir]
-    if status.write_root and status.write_root != status.active_dir:
-        lines.append(f"Writes allowed in: {status.write_root}")
+    """The chip tooltip: full path and buffer line."""
+    if not status.active_dir:
+        return f"{NO_FOLDER}: the session works in its scratchpad\nClick to choose a folder"
     buffer = _STATE_TEXT.get(status.state, "")
     if status.state == "pending":
         buffer += f" ({status.pending_regions} pending)"
     elif status.state == "failed":
         buffer += f" ({status.failed_regions} failed)"
-    lines.append(buffer)
-    lines.append("Click to change the folder or the write root")
-    return "\n".join(line for line in lines if line)
+    return "\n".join(line for line in (status.active_dir, buffer, "Click to change the folder") if line)
 
 
 class ActiveDirChip(QToolButton):
@@ -121,7 +116,6 @@ class ActiveDirChip(QToolButton):
         self.menu = QMenu(self)
         self.menu.setObjectName("activeDirMenu")
         self.folder_action = self.menu.addAction(CHANGE_FOLDER, self.choose_active_dir)
-        self.write_root_action = self.menu.addAction(CHANGE_WRITE_ROOT, self.choose_write_root)
         self.clicked.connect(self.open_menu)
 
         hub.codeDevStatusChanged.connect(self._on_status)
@@ -162,9 +156,9 @@ class ActiveDirChip(QToolButton):
             self.menu.hide()
             self.hide()
             return
-        self.setText(status.label)
+        self.setText(status.label or NO_FOLDER)
         self.setToolTip(describe(status))
-        self.setAccessibleName(f"Code session folder: {status.label}")
+        self.setAccessibleName(f"Session folder: {status.label or NO_FOLDER}")
         self.setAccessibleDescription(_STATE_TEXT.get(status.state, ""))
         self.updateGeometry()
         self.show()
@@ -203,29 +197,19 @@ class ActiveDirChip(QToolButton):
         self.menu.popup(self.mapToGlobal(QPoint(0, -self.menu.sizeHint().height() - SHAPE.space_xs)))
 
     def choose_active_dir(self) -> None:
-        """USER-ONLY: pick a folder and move the session there."""
+        """USER-ONLY: pick a folder and make it the session's active directory."""
         if self.status is None:
             return
-        picked = self.pick_dir(self.window(), PICK_FOLDER_TITLE, self.status.active_dir)
-        if picked:
-            self._call(self.core.set_active_dir, picked, "Could not change the folder")
-
-    def choose_write_root(self) -> None:
-        """USER-ONLY: pick where the session may write without asking."""
-        if self.status is None:
+        picked = self.pick_dir(self.window(), PICK_FOLDER_TITLE, self.status.active_dir or "")
+        if not picked:
             return
-        picked = self.pick_dir(self.window(), PICK_WRITE_ROOT_TITLE, self.status.write_root or self.status.active_dir)
-        if picked:
-            self._call(self.core.set_write_root, picked, "Could not change the write root")
-
-    def _call(self, method: Callable[[str, str], Any], path: str, title: str) -> None:
         sid = self.session_id
         run_async(
-            method,
+            self.core.set_active_dir,
             sid,
-            path,
+            picked,
             on_result=lambda summary: self._on_changed(sid, summary),
-            on_error=lambda exc: self.failed.emit(title, str(exc) or type(exc).__name__),
+            on_error=lambda exc: self.failed.emit("Could not change the folder", str(exc) or type(exc).__name__),
             context=self,
         )
 

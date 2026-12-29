@@ -1,4 +1,4 @@
-"""WS3: the ``change_directory`` tool (result shape, Q1/Q2 bounds, seams, manifest)."""
+"""WS3: the ``change_directory`` tool (result shape, Q1 bounds, a child never moves, seams, manifest)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from scigent.code_dev.interfaces import (
     BROKER_DENIED,
     CHANGE_DIRECTORY,
     INVALID_PATH,
-    OUTSIDE_PARENT_SCOPE,
     AccessContract,
     ActiveDir,
     dir_key,
@@ -24,6 +23,7 @@ from scigent.code_dev.workspace import cd_tool
 from scigent.code_dev.workspace.active_dir import make_active_dir
 from scigent.code_dev.workspace.cd_tool import (
     CD_NOT_SAVED,
+    CHILD_DIR_FIXED,
     CODE_DEV_UNAVAILABLE,
     change_directory,
     change_directory_async,
@@ -72,7 +72,7 @@ def _L(p: Path) -> str:
 
 
 def _root_view(root: Path, cur: Path | None = None, contracts: tuple[AccessContract, ...] = ()) -> AccessView:
-    return AccessView(SID, _L(cur or root), Scope(root=_L(root), contracts=contracts))
+    return AccessView(SID, _L(cur or root), Scope.over(_L(root), contracts=contracts))
 
 
 def _run(path: str, backend: FakeBackend) -> dict:
@@ -178,9 +178,25 @@ def test_root_inside_contract_needs_no_ask(tree: Path) -> None:
 
     x4_adapters.install(broker=broker)
     other = tree / "other"
-    contract = AccessContract(_L(other), dir_key(other), write=False, granted_at=time.time())
+    contract = AccessContract(_L(other), dir_key(other), write=True, granted_at=time.time())
     be = FakeBackend(_root_view(tree / "repo", contracts=(contract,)))
     assert _run("../other/lib", be)["active_dir"] == _L(tree / "other/lib")
+
+
+def test_root_cd_into_a_read_only_contract_asks_for_write(tree: Path) -> None:
+    asked: list[x4_adapters.BrokerRequest] = []
+
+    async def broker(req: x4_adapters.BrokerRequest) -> x4_adapters.BrokerAnswer:
+        asked.append(req)
+        return x4_adapters.BrokerAnswer(allowed=False, code=BROKER_DENIED, reason="no")
+
+    x4_adapters.install(broker=broker)
+    other = tree / "other"
+    contract = AccessContract(_L(other), dir_key(other), write=False, granted_at=time.time())
+    be = FakeBackend(_root_view(tree / "repo", contracts=(contract,)))
+    _assert_refusal(_run("../other/lib", be), ACCESS_CONTRACT_REQUIRED)
+    (req,) = asked
+    assert req.detail["write"] is True and be.commits == []
 
 
 def test_broker_refusal_reason_does_not_change_the_code(tree: Path) -> None:
@@ -191,29 +207,24 @@ def test_broker_refusal_reason_does_not_change_the_code(tree: Path) -> None:
     _assert_refusal(_run("../other", FakeBackend(_root_view(tree / "repo"))), ACCESS_CONTRACT_REQUIRED)
 
 
-# --- Q2: a child is bounded by its parent's privileges ------------------------------------------
+# --- a child's directory is fixed at spawn ---------------------------------------------------------
 
 
-def _child_view(parent_root: Path, child_root: Path, cur: Path | None = None) -> AccessView:
-    parent = Scope(root=_L(parent_root))
-    return AccessView(SID, _L(cur or child_root), Scope(root=_L(child_root), parent=parent), agent_id="child")
+def _child_view(reach_root: Path, child_root: Path, cur: Path | None = None) -> AccessView:
+    inherited = AccessContract(_L(reach_root), dir_key(reach_root), write=False, granted_at=time.time())
+    scope = Scope.over(_L(child_root), contracts=(inherited,), is_child=True)
+    return AccessView(SID, _L(cur or child_root), scope, agent_id="child")
 
 
-def test_child_may_go_above_spawn_dir_within_parent_reach(tree: Path) -> None:
-    be = FakeBackend(_child_view(tree / "repo", tree / "repo/src"))
-    assert _run("..", be)["active_dir"] == _L(tree / "repo")
-    assert _run("docs", be)["active_dir"] == _L(tree / "repo/docs")
-
-
-def test_child_beyond_parent_reach_is_denied_without_asking(tree: Path) -> None:
+@pytest.mark.parametrize("target", ["pkg", "..", "../../other"])
+def test_a_child_never_moves(tree: Path, target: str) -> None:
     async def broker(req):  # pragma: no cover - must not be called
-        raise AssertionError("a child outside its parent's reach is denied, never asked")
+        raise AssertionError("a child's cd is refused, never asked")
 
     x4_adapters.install(broker=broker)
     be = FakeBackend(_child_view(tree / "repo", tree / "repo/src"))
-    out = _run("../../other", be)
-    _assert_refusal(out, OUTSIDE_PARENT_SCOPE)
-    assert out["path"] == _L(tree / "other") and be.commits == []
+    _assert_refusal(_run(target, be), CHILD_DIR_FIXED)
+    assert be.commits == []
 
 
 def test_symlink_escape_is_judged_by_real_path(tree: Path) -> None:
@@ -222,8 +233,12 @@ def test_symlink_escape_is_judged_by_real_path(tree: Path) -> None:
         link.symlink_to(tree / "other", target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
-    be = FakeBackend(_child_view(tree / "repo", tree / "repo/src"))
-    _assert_refusal(_run("escape", be), OUTSIDE_PARENT_SCOPE)
+
+    async def broker(req):
+        return x4_adapters.BrokerAnswer(allowed=False, code=BROKER_DENIED, reason="no")
+
+    x4_adapters.install(broker=broker)
+    _assert_refusal(_run("escape", FakeBackend(_root_view(tree / "repo" / "src"))), ACCESS_CONTRACT_REQUIRED)
 
 
 # --- Q5: cd changes nothing on disk, so mode 0 allows it -----------------------------------------

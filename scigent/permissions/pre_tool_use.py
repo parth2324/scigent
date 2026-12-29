@@ -11,8 +11,9 @@ auto-allowed tools (Read / Glob / Grep, read-only Bash) live. The secret-read ch
 modules add theirs with :func:`register_check` (a check returns a refusal string or ``None`` and must be
 cheap and synchronous: no network, no model).
 
-The one audited exception to "never allow" is the fan-out gate's ``Agent`` rewrite (``updatedInput``),
-which is its own hook in its own process and is not composed through here.
+The audited exceptions to "never allow" are the fan-out gate's ``updatedInput`` rewrites (the ``Agent``
+dispatch, and a child's auto-allowed read pointed at its base dir), which is its own hook and is not
+composed through here.
 """
 
 from __future__ import annotations
@@ -37,6 +38,20 @@ def _secret_read_check(tool_name: str, tool_input: dict[str, Any], cwd: str | No
     from scigent.kernel.secret_paths import secret_read_denial
 
     return secret_read_denial(tool_name, tool_input, cwd=cwd)
+
+
+def _reach_check(session_id: str) -> PreToolCheck:
+    """Refuse a delegated child's path outside its reach, auto-allowed reads included (``permissions/access.py``)."""
+
+    def check(tool_name: str, tool_input: dict[str, Any], cwd: str | None) -> str | None:
+        from scigent.kernel.gates import reach_verdict
+        from scigent.permissions.access import reach_check
+
+        roots = (cwd,) if cwd else ()
+        verdict = reach_verdict(tool_name, tool_input, reach_check(session_id), cwd=cwd, roots=roots)
+        return verdict[1] if verdict is not None and verdict[0] == "deny" else None
+
+    return check
 
 
 def register_check(name: str, check: PreToolCheck) -> None:
@@ -79,8 +94,11 @@ def never_allow(output: Any) -> dict[str, Any]:
     return {}
 
 
-async def universal_pre_tool_use(hook_input: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
-    """PreToolUse for every tool: the first refusal of :func:`checks` as a deny, else ``{}``.
+async def universal_pre_tool_use(
+    hook_input: Any, tool_use_id: str | None, context: Any, *, session_id: str | None = None
+) -> dict[str, Any]:
+    """PreToolUse for every tool: the first refusal of :func:`checks` (plus the reach check of
+    ``session_id``, when given) as a deny, else ``{}``.
 
     Registered with ``on_failure="block"``: a raising check fails closed (the CLI does not run the tool).
     ``cwd`` is the worker's cwd from the hook input, so relative paths resolve where the tool would."""
@@ -89,7 +107,8 @@ async def universal_pre_tool_use(hook_input: Any, tool_use_id: str | None, conte
     raw = data.get("tool_input")
     tool_input = dict(raw) if isinstance(raw, Mapping) else {}
     cwd = data.get("cwd") or None
-    for name, check in checks():
+    session_checks = [("reach", _reach_check(session_id))] if session_id else []
+    for name, check in [*checks(), *session_checks]:
         reason = check(tool_name, tool_input, cwd)
         if reason:
             logger.warning("worker %s call refused by the universal PreToolUse check %s", tool_name, name)
@@ -97,8 +116,13 @@ async def universal_pre_tool_use(hook_input: Any, tool_use_id: str | None, conte
     return {}
 
 
-def universal_hooks() -> dict[str, list[Any]]:
-    """``{"PreToolUse": [HookMatcher(matcher=None -> universal_pre_tool_use, fail closed)]}``."""
+def universal_hooks(session_id: str | None = None) -> dict[str, list[Any]]:
+    """``{"PreToolUse": [HookMatcher(matcher=None -> universal_pre_tool_use, fail closed)]}``, bound to
+    ``session_id`` for its reach check when given."""
     from claude_agent_sdk import HookMatcher  # type: ignore[import-not-found]
 
-    return {"PreToolUse": [HookMatcher(matcher=None, hooks=[universal_pre_tool_use], on_failure="block")]}
+    async def bound(hook_input: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        return await universal_pre_tool_use(hook_input, tool_use_id, context, session_id=session_id)
+
+    hook = bound if session_id else universal_pre_tool_use
+    return {"PreToolUse": [HookMatcher(matcher=None, hooks=[hook], on_failure="block")]}

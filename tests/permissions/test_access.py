@@ -1,5 +1,5 @@
-"""Exclusive access contract (owner decisions Q1/Q2): user-only folder grants, narrowing inheritance,
-and the ``..`` reach bound - at any depth."""
+"""Session reach: scratchpad, active directory, and user-granted PROJECT / SESSION access contracts (folders or
+single files), inherited by children and only narrowed - at any depth."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from scigent.code_dev.interfaces import ACCESS_CONTRACT_REQUIRED, OUTSIDE_PARENT_SCOPE, PROTECTED_PATH
+from scigent.permissions import access
 from scigent.permissions.access import AccessError, AccessResolver, clip, is_system_path, protected_prefixes
 from scigent.permissions.state import PermissionState
 
@@ -22,96 +23,98 @@ def _ancestors(sid: str):
         yield sid
 
 
+def _n(p: Path) -> str:
+    return os.path.normpath(str(p))
+
+
 @pytest.fixture
 def tree(tmp_path: Path):
-    dirs = {name: tmp_path / name for name in ("root_ws", "ext", "other")}
+    dirs = {name: tmp_path / name for name in ("ws", "ext", "other", "pads")}
     for d in dirs.values():
         (d / "sub" / "deep").mkdir(parents=True)
-    active = {
-        "root": str(dirs["root_ws"]),
-        "child": str(dirs["root_ws"] / "sub"),
-        "grand": str(dirs["root_ws"] / "sub" / "deep"),
-        "great": str(dirs["root_ws"] / "sub" / "deep"),
-    }
+    active: dict[str, str] = {"root": str(dirs["ws"]), "child": str(dirs["ws"] / "sub")}
+    pads = {sid: str(dirs["pads"] / sid) for sid in ("root", "child", "grand", "great")}
     state = PermissionState.memory()
-    roots = dict(active)  # each session's write root starts where its active dir does; cd moves only `active`
-    res = AccessResolver(state, ancestors=_ancestors, active_dir_of=active.get, write_root_of=roots.get)
-    return res, dirs, state
+    res = AccessResolver(
+        state, ancestors=_ancestors, active_dir_of=active.get, scratchpad_of=pads.get, project_of=lambda _s: "7"
+    )
+    return res, dirs, active, pads
 
 
 def test_only_the_user_grants(tree) -> None:
-    res, dirs, _ = tree
+    res, dirs, _, _ = tree
     with pytest.raises(AccessError) as err:
-        res.grant("root", str(dirs["ext"]), write=True, granted_by="child")
+        res.grant("session", "root", str(dirs["ext"]), write=True, granted_by="child")
     assert err.value.code == "NOT_USER"
     with pytest.raises(AccessError):
-        res.grant("root", "relative/dir", write=False, granted_by="user")
+        res.grant("session", "root", "relative/dir", write=False, granted_by="user")
 
 
-def test_inside_active_dir_is_preapproved_outside_needs_a_contract(tree) -> None:
-    res, dirs, _ = tree
-    assert res.check("root", str(dirs["root_ws"] / "a.py"), write=True).allowed
+def test_scratchpad_and_active_dir_are_writable_outside_asks_a_root(tree) -> None:
+    res, dirs, active, pads = tree
+    assert res.may_write("root", os.path.join(pads["root"], "notes.md"))
+    assert res.may_write("root", str(dirs["ws"] / "a.py"))
     v = res.check("root", str(dirs["ext"] / "a.py"), write=False)
     assert v.verdict == "ask" and v.code == ACCESS_CONTRACT_REQUIRED
-    res.grant("root", str(dirs["ext"]), write=False, granted_by="user")
-    # the contract covers the folder and every subfolder
-    assert res.check("root", str(dirs["ext"] / "sub" / "deep" / "x.txt"), write=False).allowed
-    # read-only contract: a write still needs a write contract from the user
-    assert res.check("root", str(dirs["ext"] / "x.txt"), write=True).verdict == "ask"
+    active.pop("root")  # no active dir: only the scratchpad remains, and relative paths land there
+    assert not res.may_write("root", str(dirs["ws"] / "a.py"))
+    assert res.may_write("root", "notes.md")
+    assert res.writable_roots("root") == (_n(Path(pads["root"])),)
+
+
+def test_project_and_session_contracts_add_up(tree) -> None:
+    res, dirs, _, pads = tree
+    res.grant("project", "7", str(dirs["ext"]), write=False, granted_by="user")
+    single = dirs["other"] / "data.csv"
+    res.grant("session", "root", str(single), write=True, granted_by="user")
+    assert res.may_read("root", str(dirs["ext"] / "sub" / "deep" / "x.txt"))  # a folder covers every subfolder
+    assert res.check("root", str(dirs["ext"] / "x.txt"), write=True).verdict == "ask"  # read-only contract
+    assert res.may_write("root", str(single))  # a single-file contract covers that file only
+    assert res.check("root", str(dirs["other"] / "next.csv"), write=False).verdict == "ask"
+    assert set(res.readable_roots("root")) == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(dirs["ext"]), _n(single)}
+    assert set(res.writable_roots("root")) == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(single)}
+    assert res.revoke("project", "7", str(dirs["ext"]))
+    assert res.check("root", str(dirs["ext"] / "x.txt"), write=False).verdict == "ask"
 
 
 def test_children_inherit_at_any_depth_and_only_narrow(tree) -> None:
-    res, dirs, _ = tree
-    res.grant("root", str(dirs["ext"]), write=True, granted_by="user")
+    res, dirs, _, pads = tree
+    res.grant("project", "7", str(dirs["ext"]), write=True, granted_by="user")
     for sid in ("child", "grand", "great"):
-        assert [c.logical for c in res.effective_contracts(sid)] == [os.path.normpath(str(dirs["ext"]))]
-        assert res.check(sid, str(dirs["ext"] / "f"), write=True).allowed
-    # the parent narrows the grandchild to ext/sub, read-only
+        assert [c.logical for c in res.effective_contracts(sid)] == [_n(dirs["ext"])]
+        assert res.may_write(sid, str(dirs["ext"] / "f"))
+        assert res.may_write(sid, os.path.join(pads[sid], "f"))  # each child has its own scratchpad
+        assert not res.may_read(sid, os.path.join(pads["root"], "f"))  # ...and not its parent's
     res.narrow_child("grand", [(str(dirs["ext"] / "sub"), False)])
     eff = res.effective_contracts("grand")
-    assert [(c.logical, c.write) for c in eff] == [(os.path.normpath(str(dirs["ext"] / "sub")), False)]
-    # ... and the narrowing propagates to ITS children
-    assert res.effective_contracts("great") == eff
+    assert [(c.logical, c.write) for c in eff] == [(_n(dirs["ext"] / "sub"), False)]
+    assert res.effective_contracts("great") == eff  # the narrowing propagates down
     assert res.check("great", str(dirs["ext"] / "f"), write=False).verdict == "deny"
-    # narrowing can never widen beyond the parent's reach
-    res.narrow_child("child", [(str(dirs["other"]), True)])
+    res.narrow_child("child", [(str(dirs["other"]), True)])  # narrowing never widens
     assert res.effective_contracts("child") == ()
 
 
-def test_child_grant_is_bounded_by_the_parent_reach(tree) -> None:
-    res, dirs, _ = tree
-    with pytest.raises(AccessError) as err:
-        res.grant("child", str(dirs["other"]), write=False, granted_by="user")
-    assert err.value.code == OUTSIDE_PARENT_SCOPE
-    v = res.check("child", str(dirs["other"] / "x"), write=False)
+def test_a_child_is_denied_outside_its_reach_never_asked(tree) -> None:
+    res, dirs, _, _ = tree
+    assert res.may_write("child", str(dirs["ws"] / "sub" / "a.py"))  # its own active dir
+    v = res.check("child", str(dirs["ws"] / "top.py"), write=True)  # the parent's, not its own
     assert v.verdict == "deny" and v.code == OUTSIDE_PARENT_SCOPE
-    # inside the parent's active dir but outside the child's own: the user may grant it
-    v = res.check("child", str(dirs["root_ws"] / "top.py"), write=True)
-    assert v.verdict == "ask"
-    res.grant("child", str(dirs["root_ws"]), write=True, granted_by="user")
-    assert res.check("child", str(dirs["root_ws"] / "top.py"), write=True).allowed
+    with pytest.raises(AccessError) as err:
+        res.grant("session", "child", str(dirs["other"]), write=False, granted_by="user")
+    assert err.value.code == OUTSIDE_PARENT_SCOPE
+    res.grant("session", "child", str(dirs["ws"]), write=True, granted_by="user")  # inside the parent's reach
+    assert res.may_write("child", str(dirs["ws"] / "top.py"))
 
 
-def test_dotdot_reach_bound(tree) -> None:
-    res, dirs, _ = tree
-    # the grandchild spawned in root_ws/sub/deep may go up to root_ws/sub (its parent's dir), not above
-    assert res.may_reach("grand", str(dirs["root_ws"] / "sub"))
-    assert not res.may_reach("grand", str(dirs["root_ws"]))
-    res.grant("root", str(dirs["ext"]), write=False, granted_by="user")
-    # the parent inherited ext, so the grandchild may reach it too
-    assert res.may_reach("grand", str(dirs["ext"] / "sub"))
-    assert not res.may_reach("grand", str(dirs["other"]))
-    assert res.may_reach("root", str(dirs["other"]))  # a root's own cd policy lives with code-dev
-
-
-def test_system_paths_are_never_writable(tree) -> None:
-    res, _, _ = tree
+def test_system_and_secret_paths(tree, tmp_path: Path) -> None:
+    res, dirs, _, _ = tree
     system = protected_prefixes()[0]
     assert is_system_path(os.path.join(system, "x"))
     with pytest.raises(AccessError) as err:
-        res.grant("root", system, write=True, granted_by="user")
+        res.grant("session", "root", system, write=True, granted_by="user")
     assert err.value.code == PROTECTED_PATH
     assert res.check("root", os.path.join(system, "x"), write=True).code == PROTECTED_PATH
+    assert res.check("root", str(dirs["ws"] / ".env"), write=False).code == PROTECTED_PATH
 
 
 def test_contracts_persist_outside_scigent_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,24 +124,26 @@ def test_contracts_persist_outside_scigent_home(tmp_path: Path, monkeypatch: pyt
     assert refused.refused
     res = AccessResolver(refused, ancestors=_ancestors, active_dir_of=lambda _s: None)
     with pytest.raises(Exception):
-        res.grant("root", str(tmp_path), write=False, granted_by="user")
+        res.grant("session", "root", str(tmp_path), write=False, granted_by="user")
     ok = PermissionState(tmp_path / "settings" / "permissions.json")
     AccessResolver(ok, ancestors=_ancestors, active_dir_of=lambda _s: None).grant(
-        "root", str(tmp_path / "ext"), write=True, granted_by="user"
+        "project", "3", str(tmp_path / "ext"), write=True, granted_by="user"
     )
     again = PermissionState(tmp_path / "settings" / "permissions.json")
-    assert [r.logical for r in again.contracts("root")] == [os.path.normpath(str(tmp_path / "ext"))]
+    assert [r.logical for r in again.contracts("project", "3")] == [_n(tmp_path / "ext")]
+    assert again.contracts("session", "3") == []
     raw = (tmp_path / "settings" / "permissions.json").read_bytes()
     assert b"\r\n" not in raw
 
 
-def test_forged_non_user_contract_rows_are_ignored(tmp_path: Path) -> None:
+def test_forged_non_user_rows_are_ignored_and_unscoped_rows_are_session_rows(tmp_path: Path) -> None:
     path = tmp_path / "permissions.json"
     path.write_text(
-        '{"contracts": [{"session_id": "root", "logical": "/x", "write": true, "granted_by": "agent"}]}',
+        '{"contracts": [{"session_id": "root", "logical": "/x", "write": true, "granted_by": "agent"},'
+        ' {"session_id": "root", "logical": "/y", "write": false}]}',
         encoding="utf-8",
     )
-    assert PermissionState(path).contracts("root") == []
+    assert [r.logical for r in PermissionState(path).contracts("session", "root")] == ["/y"]
 
 
 def test_clip_shrinks_and_downgrades(tmp_path: Path) -> None:
@@ -151,23 +156,11 @@ def test_clip_shrinks_and_downgrades(tmp_path: Path) -> None:
     assert clip([_contract(str(tmp_path / "b"), True, 0)], [sub]) == ()
 
 
-def test_cd_moves_read_reach_never_write_authority(tmp_path: Path) -> None:
-    """Review finding 2: the active dir (moved by ``cd``) is read reach only; only the write root, user
-    write contracts and inherited parent write reach authorize a write."""
-    ws, ext = tmp_path / "ws", tmp_path / "ext"
-    ws.mkdir()
-    ext.mkdir()
-    active = {"root": str(ws)}
-    state = PermissionState.memory()
-    res = AccessResolver(state, ancestors=_ancestors, active_dir_of=active.get, write_root_of={"root": str(ws)}.get)
-    res.grant("root", str(ext), write=False, granted_by="user")
-    assert res.check("root", str(ws / "a.py"), write=True).allowed
-    active["root"] = str(ext)  # the model cd's into a folder it may only read
-    assert res.check("root", str(ext / "y.py"), write=False).allowed
-    v = res.check("root", str(ext / "y.py"), write=True)
-    assert v.verdict == "ask" and v.code == ACCESS_CONTRACT_REQUIRED
-    assert res.check("root", str(ws / "a.py"), write=True).allowed  # the write root did not move
-    # no write root at all (unwired): even the active dir is read-only
-    bare = AccessResolver(state, ancestors=_ancestors, active_dir_of=active.get)
-    assert bare.check("root", str(ext / "y.py"), write=True).verdict == "ask"
-    assert bare.check("root", str(ext / "y.py"), write=False).allowed
+def test_process_resolver_uses_installed_ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scigent.permissions.broker import BrokerPorts, PermissionBroker
+
+    monkeypatch.setattr(access, "_ports", access._Ports())  # noqa: SLF001 - restored after
+    b = PermissionBroker(PermissionState.memory(), BrokerPorts(ancestors=_ancestors))
+    assert access.resolver(b).reach("root") == ()  # unwired ports grant nothing
+    access.install_ports(active_dir_of=lambda _s: str(tmp_path), scratchpad_of=lambda _s: str(tmp_path / "pad"))
+    assert access.resolver(b).writable_roots("root") == (_n(tmp_path / "pad"), _n(tmp_path))

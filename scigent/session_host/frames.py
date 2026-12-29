@@ -15,6 +15,7 @@ import math
 import re
 from typing import Any
 
+from scigent.platforms.internal_tools import is_internal_mechanism_tool
 from scigent.session_host.contract import ConversationItemModel
 
 # SOFT-2569: the persisted-user-row decode moved to `scigent.state.transcript` so the kernel
@@ -415,10 +416,39 @@ def _tool_call_items(row: dict[str, Any], response_id: str) -> list[Conversation
             },
         )
         for n, block in enumerate(_blocks_of_type(row, "tool_use"))
+        if not is_internal_mechanism_tool(block.get("name"))
     ]
 
 
-def _tool_output_items(row: dict[str, Any], response_id: str) -> list[ConversationItemModel]:
+#: The one hidden tool whose result may post a notice to the user.
+NOTICE_TOOL_NAME = "set_active_dir"
+
+
+def hidden_call_notice(tool_name: str | None, output: str | None) -> str | None:
+    """The top-level ``notice`` string of a ``set_active_dir`` result, else ``None``."""
+    if tool_name != NOTICE_TOOL_NAME:
+        return None
+    try:
+        result = json.loads(output or "")
+    except ValueError:
+        return None
+    notice = result.get("notice") if isinstance(result, dict) else None
+    return notice if isinstance(notice, str) and notice else None
+
+
+def _hidden_calls(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """``{tool_use id: tool name}`` for the hidden internal and host-only calls in ``rows``."""
+    return {
+        str(block.get("id")): str(block.get("name"))
+        for row in rows
+        for block in _blocks_of_type(row, "tool_use")
+        if is_internal_mechanism_tool(block.get("name"))
+    }
+
+
+def _tool_output_items(
+    row: dict[str, Any], response_id: str, hidden_calls: dict[str, str] | None = None
+) -> list[ConversationItemModel]:
     """The ``function_call_output`` items for a tool-result row (one per block).
 
     Paired to its ``function_call`` by ``call_id`` (``tool_result.tool_use_id`` ==
@@ -429,9 +459,16 @@ def _tool_output_items(row: dict[str, Any], response_id: str) -> list[Conversati
     ``is_error`` is emitted ONLY when true, mirroring ``translate_beat`` exactly."""
     items: list[ConversationItemModel] = []
     for n, block in enumerate(_blocks_of_type(row, "tool_result")):
+        output = _tool_result_output(block.get("content"))
+        hidden_name = (hidden_calls or {}).get(block.get("tool_use_id"))
+        if hidden_name is not None:
+            notice = None if block.get("is_error") else hidden_call_notice(hidden_name, output)
+            if notice:
+                items.append(_message_item(f"{message_item_id(row['id'])}_out_{n}_notice", "user", notice, response_id))
+            continue
         data: dict[str, Any] = {
             "call_id": block.get("tool_use_id") or "",
-            "output": _tool_result_output(block.get("content")),
+            "output": output,
         }
         if block.get("is_error"):
             data["is_error"] = True
@@ -520,7 +557,9 @@ def _thinking_duration(value: Any) -> float | None:
     return seconds
 
 
-def _row_to_items(row: dict[str, Any], response_id: str) -> list[ConversationItemModel]:
+def _row_to_items(
+    row: dict[str, Any], response_id: str, hidden_calls: dict[str, str] | None = None
+) -> list[ConversationItemModel]:
     """One transcript row → one or (for a co-folded supervisor turn) two conversation items.
 
     A ``role=="user"`` row whose text leads with an agent-injected notice
@@ -553,7 +592,7 @@ def _row_to_items(row: dict[str, Any], response_id: str) -> list[ConversationIte
     if _is_tool_result_row(row):
         # NEVER falls through to `_message_item`: a tool-result row's text flattens to ""
         # and would render as a blank user bubble (SOFT-1769).
-        return _tool_output_items(row, response_id)
+        return _tool_output_items(row, response_id, hidden_calls)
     blocks = _decoded_blocks(row["content"])
     # Decoded-vs-JSON-string guard: a caller that read rows straight off StateDB gets the
     # string form, whose `content_to_text` is the raw JSON. Flatten the decoded blocks.
@@ -589,7 +628,7 @@ def _row_to_items(row: dict[str, Any], response_id: str) -> list[ConversationIte
     # An assistant row that is ONLY tool_use blocks (the claude_code worker shape, and the
     # common API shape when the model calls a tool without narrating) has no text: emitting
     # a message item for it would be a blank assistant bubble. The tool cards ARE the row.
-    if calls and not text:
+    if not text and (calls or _blocks_of_type(row, "tool_use")):
         return [*reasoning, *calls]
     return [*reasoning, _message_item(message_item_id(row["id"]), row["role"], text, response_id), *calls]
 
@@ -669,6 +708,7 @@ def messages_to_items(
     reverse the clients apply (``sessionsApi``/``sharesApi``).
     """
     group_id_by_row = group_ids_by_row(rows)
+    hidden_calls = _hidden_calls(rows)
     # `/items` windows newest-first and the frontend reverses the WHOLE page back to
     # chronological (`sessionsApi.fetchSessionItemsPage`). So when the caller hands us
     # descending rows, a row's several items must be emitted in reverse too — otherwise
@@ -678,7 +718,7 @@ def messages_to_items(
     for row in rows:
         if row["id"] not in group_id_by_row:
             continue
-        row_items = _row_to_items(row, group_id_by_row[row["id"]])
+        row_items = _row_to_items(row, group_id_by_row[row["id"]], hidden_calls)
         items.extend(reversed(row_items) if descending else row_items)
     if attachments:
         for item in items:

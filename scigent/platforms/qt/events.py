@@ -51,7 +51,7 @@ SIGNAL_SPECS: dict[str, str] = {
     # workspace
     "workspaceChanged": "(session_id: str, aspect: WorkspaceAspect)",
     # code sessions
-    "codeDevStatusChanged": "(CodeDevStatus) — a code session's directory or edit buffer changed (the active-dir chip)",
+    "codeDevStatusChanged": "(CodeDevStatus) — a root session's active directory or edit buffer changed (the active-dir chip)",
     # UI intents (GUI thread only)
     "activeSessionChanged": "(session_id: str) — '' means none",
     "openFileRequested": "(session_id: str, path: str)",

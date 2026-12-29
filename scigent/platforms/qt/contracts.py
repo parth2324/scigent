@@ -45,6 +45,8 @@ DeltaKind: TypeAlias = Literal["text", "thinking"]
 #: A code session's buffer as the active-dir chip shows it (:attr:`CodeDevStatus.state`): every edit
 #: lands on disk as soon as it can (flush-ASAP), so ``pending`` means "being written", not "held back".
 CodeDevState: TypeAlias = Literal["flushed", "pending", "failed", "missing"]
+#: Who an access contract belongs to: one session, or every session of one project.
+ContractScope: TypeAlias = Literal["session", "project"]
 
 #: Fallback runtime-control vocabularies, plain data so this module never imports the core. The model
 #: list is provider vocabulary (X1): RealCore serves the worker provider's real list per session in
@@ -86,12 +88,8 @@ class SessionSummary:
     #: index-less moved session lands on top of its group). Persisted core-side; see
     #: :func:`sorted_by_sort_key`, the one ordering rule.
     sort_key: float | None = None
-    #: a code session's directory (absolute logical path; moves with the session's ``cd``); None for
-    #: every other session. Changed by the user only through :meth:`CoreFacade.set_active_dir`.
+    #: the session's active directory (absolute logical path); None while unset.
     active_dir: str | None = None
-    #: where a code session's writes are pre-approved (absolute; the creation directory by default);
-    #: None when unknown or not a code session. Changed by the user only (:meth:`CoreFacade.set_write_root`).
-    write_root: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,27 +469,26 @@ PERMISSION_SCOPES: tuple[str, ...] = ("once", "node", "subtree")
 
 @dataclass(frozen=True, slots=True)
 class FolderContract:
-    """An exclusive access contract (owner decision Q1): access to ``folder`` and every subfolder,
-    outside the session's active directory. Granted and revoked ONLY by the user (Settings, Access
-    contracts); ``write=False`` is read-only access. Children inherit and can only narrow (Q2)."""
+    """A user-granted access contract over ``path`` (a file, or a folder with all its subfolders) for one
+    session or one project's sessions; ``write=False`` is read-only."""
 
-    session_id: str
-    folder: str
+    owner: str
+    path: str
     write: bool
     granted_at: float = 0.0
+    scope: ContractScope = "session"
 
 
 @dataclass(frozen=True, slots=True)
 class CodeDevStatus:
-    """A code session's directory and edit buffer, for the composer's active-dir chip (host: the
-    session row's ``active_dir`` / ``write_root`` + the code-dev runtime's ``BufferStatus``).
+    """A root session's active directory and edit buffer, for the composer's active-dir chip.
 
-    ``root`` is the directory whose daemons serve the session (maybe an ancestor of ``active_dir``);
-    the counts cover that whole root. ``failed_regions`` stays until the conflict is resolved."""
+    ``active_dir`` is None while unset. ``root`` is the directory whose daemons serve the session (maybe
+    an ancestor of ``active_dir``); the counts cover that whole root. ``failed_regions`` stays until the
+    conflict is resolved."""
 
     session_id: str
-    active_dir: str
-    write_root: str | None = None
+    active_dir: str | None
     root: str | None = None
     pending_regions: int = 0
     pending_bytes: int = 0
@@ -512,10 +509,12 @@ class CodeDevStatus:
 
     @property
     def label(self) -> str:
-        """The chip text: the directory's last component (the drive / root itself when it has none)."""
+        """The chip text: the directory's last component (the drive / root itself when it has none); "" when unset."""
+        if not self.active_dir:
+            return ""
         path = self.active_dir.rstrip("\\/")
         tail = path.replace("\\", "/").rsplit("/", 1)[-1]
-        return tail or self.active_dir or "?"
+        return tail or self.active_dir
 
 
 @dataclass(frozen=True, slots=True)
@@ -1324,18 +1323,20 @@ class CoreFacade(Protocol):
         False when the request is no longer pending (answered, timed out, parked)."""
         ...
 
-    def list_access_contracts(self, session_id: str) -> list[FolderContract]:
-        """The session's own user-granted folder contracts, sorted by folder. Never raises."""
+    def list_access_contracts(self, owner: str, *, scope: ContractScope = "session") -> list[FolderContract]:
+        """The access contracts of one session or one project (``owner`` is its id), sorted by path. Never raises."""
         ...
 
-    def grant_access_contract(self, session_id: str, folder: str, *, write: bool = False) -> FolderContract:
-        """USER-ONLY: grant ``session_id`` access to the absolute ``folder`` and its subfolders. Only the
-        UI calls this (never an agent). :class:`CoreError` when refused (relative path, a system path for
-        writing, outside the parent's reach for a child)."""
+    def grant_access_contract(
+        self, owner: str, path: str, *, write: bool = False, scope: ContractScope = "session"
+    ) -> FolderContract:
+        """USER-ONLY: grant a session or project reach over the absolute ``path`` (a file, or a folder and
+        its subfolders). :class:`CoreError` when refused (relative path, a system path for writing,
+        outside the parent's reach for a child)."""
         ...
 
-    def revoke_access_contract(self, session_id: str, folder: str) -> bool:
-        """USER-ONLY: drop the session's contract over ``folder``. False when there was none."""
+    def revoke_access_contract(self, owner: str, path: str, *, scope: ContractScope = "session") -> bool:
+        """USER-ONLY: drop the contract over ``path``. False when there was none."""
         ...
 
     def usage_state(self, session_id: str) -> UsageLimitState:
@@ -1343,22 +1344,16 @@ class CoreFacade(Protocol):
         Cheap; never raises (nothing known = ``UsageLimitState()``)."""
         ...
 
-    # code sessions (code-dev plan I8; owner decisions Q1/Q2) -------------------------------------
+    # active directory (owner decisions Q1/Q2) -----------------------------------------------------
     def get_code_dev_status(self, session_id: str) -> CodeDevStatus | None:
-        """The code session's directory and buffer (None for a session that is not a code session).
-        Cheap; live changes arrive as ``codeDevStatusChanged``."""
+        """A root session's active directory (maybe unset) and buffer; None for a delegated or unknown
+        session. Cheap; live changes arrive as ``codeDevStatusChanged``."""
         ...
 
     def set_active_dir(self, session_id: str, path: str) -> SessionSummary:
-        """USER-ONLY: move a code session to the existing absolute directory ``path`` (the chip's folder
-        chooser). :class:`CoreError` while a turn runs, on a non-code or delegated session, or for an
-        unusable directory. Posts ``sessionUpserted`` + ``codeDevStatusChanged``."""
-        ...
-
-    def set_write_root(self, session_id: str, path: str) -> SessionSummary:
-        """USER-ONLY (never a tool): set where the code session's writes are pre-approved. A child's may
-        only narrow its parent's. :class:`CoreError` when refused. Posts ``sessionUpserted`` +
-        ``codeDevStatusChanged``."""
+        """USER-ONLY: set a root session's active directory to the existing absolute ``path`` (the chip's
+        folder chooser). :class:`CoreError` while a turn runs, on a delegated session, or for an unusable
+        directory. Posts ``sessionUpserted`` + ``codeDevStatusChanged``."""
         ...
 
     # stored data (the data browser; READ-ONLY except the memory edits) ---------------------------

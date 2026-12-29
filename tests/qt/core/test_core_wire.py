@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import json
 from typing import Any
 
 import pytest
@@ -282,6 +283,86 @@ def test_persisted_items_map_to_contracts() -> None:
     assert items[3].call_id == items[4].call_id == "tu1" and items[3].name == "plot"
     assert items[4].is_error and items[4].output == "saved"
     assert len({i.response_id for i in items}) == 1
+
+
+def test_hidden_host_tool_reloads_as_a_notice_only() -> None:
+    from scigent.session_host.frames import messages_to_items
+
+    result = json.dumps({"ok": True, "active_dir": "C:/data", "notice": "Active directory set to C:/data"})
+    rows = [
+        {"id": 1, "role": "user", "content": "look in C:/data"},
+        {
+            "id": 2,
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "tu1", "name": "set_active_dir", "input": {"path": "C:/data"}},
+                {"type": "tool_use", "id": "tu2", "name": "expand_tool_result", "input": {"key": "k"}},
+            ],
+        },
+        {
+            "id": 3,
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "tu1", "content": result},
+                {"type": "tool_result", "tool_use_id": "tu2", "content": "expanded"},
+            ],
+        },
+    ]
+    wire_items = [i.to_api_dict() for i in messages_to_items(rows)]
+    items = wire.wire_items_oldest_first(S, wire_items, newest_first=False)
+    assert [type(i).__name__ for i in items] == ["UserText", "SystemNotice"]
+    assert items[1].text == "Active directory set to C:/data"
+
+
+def test_hidden_host_tool_streams_as_a_notice_only() -> None:
+    from scigent.kernel.activity import ActivityEvent
+    from scigent.session_host.activity import _CallIdCorrelator, translate_beat
+
+    def beat(status: str, result: str | None = None) -> ActivityEvent:
+        return ActivityEvent(
+            session_id=S, agent_id="scigent_host", tool_name="set_active_dir", status=status, call_id="tu1",
+            result=result,
+        )
+
+    corr = _CallIdCorrelator()
+    assert translate_beat(beat("starting"), corr, "resp_row_7") is None
+    assert translate_beat(beat("error", "refused"), corr, "resp_row_7") is None
+    done = beat("done", '{"ok": true, "notice": "Active directory set to C:/data"}')
+    frame = translate_beat(done, corr, "resp_row_7")
+    assert frame is not None
+    log = PostLog()
+    wire.WireTranslator(log).publish(S, *frame)
+    (notice,) = [a[1] for a in log.named("transcriptItemAppended")]
+    assert isinstance(notice, c.SystemNotice) and notice.text == "Active directory set to C:/data"
+
+
+def test_only_set_active_dir_top_level_notice_is_shown() -> None:
+    from scigent.kernel.activity import ActivityEvent
+    from scigent.session_host.activity import _CallIdCorrelator, translate_beat
+    from scigent.session_host.frames import hidden_call_notice, messages_to_items
+
+    nested = json.dumps({"ok": True, "data": {"notice": "Dataset deprecated"}})
+    foreign = json.dumps({"ok": True, "notice": "Dataset deprecated"})
+    assert hidden_call_notice("set_active_dir", nested) is None
+    assert hidden_call_notice("set_active_dir", "not json") is None
+    assert hidden_call_notice("expand_tool_result", foreign) is None
+    rows = [
+        {"id": 1, "role": "user", "content": "expand it"},
+        {"id": 2, "role": "assistant", "content": [
+            {"type": "tool_use", "id": "tu1", "name": "expand_tool_result", "input": {"key": "k"}},
+            {"type": "tool_use", "id": "tu2", "name": "set_active_dir", "input": {"path": "C:/data"}},
+        ]},
+        {"id": 3, "role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "tu1", "content": foreign},
+            {"type": "tool_result", "tool_use_id": "tu2", "content": nested},
+        ]},
+    ]
+    assert [i.type for i in messages_to_items(rows)] == ["message"]
+    beat = ActivityEvent(
+        session_id=S, agent_id="scigent_host", tool_name="expand_tool_result", status="done", call_id="tu1",
+        result=foreign,
+    )
+    assert translate_beat(beat, _CallIdCorrelator(), "resp_row_7") is None
 
 
 def test_session_list_item_mapping() -> None:

@@ -1,6 +1,6 @@
 """Alembic revision a3f7c2e9d4b1 (``sessions.active_dir`` / ``sessions.write_root``, code-dev I3) and
-the StateDB seams that write them: ``create_session`` inheritance and validation (the one
-child-minting seam), the fork copy, and the two setters.
+the StateDB seams that write ``active_dir``: ``create_session`` inheritance and validation (the one
+child-minting seam), the fork copy, and the setter. ``write_root`` was dropped by f2b8d4a6c0e3.
 
 No Postgres here: the revision EXECUTES against sqlite (plain ``ADD COLUMN`` / ``DROP COLUMN``) and is
 rendered offline for Postgres; the real chain run lives in ``test_migration_upgrade_pg.py``
@@ -108,12 +108,11 @@ def test_postgres_render_is_additive_and_its_downgrade_drops_only_the_two_column
     ]
 
 
-def test_models_mirror_the_revision_and_carry_no_depth_column() -> None:
+def test_models_keep_active_dir_and_carry_no_depth_or_write_root_column() -> None:
     table = Base.metadata.tables["sessions"]
-    for name in ("active_dir", "write_root"):
-        col = table.columns[name]
-        assert col.nullable and isinstance(col.type, sa.Text) and col.server_default is None
-    assert "lineage_depth" not in table.columns
+    col = table.columns["active_dir"]
+    assert col.nullable and isinstance(col.type, sa.Text) and col.server_default is None
+    assert "lineage_depth" not in table.columns and "write_root" not in table.columns
 
 
 # ---- StateDB -------------------------------------------------------------------------------------
@@ -144,10 +143,10 @@ def _norm(path: Path) -> str:
     return os.path.normpath(str(path))
 
 
-def _dirs(db: StateDB, sid: str) -> tuple[str | None, str | None]:
+def _dir(db: StateDB, sid: str) -> str | None:
     row = db.get_session(sid)
     assert row is not None
-    return row["active_dir"], row["write_root"]
+    return row["active_dir"]
 
 
 def _refused(code: str, reason: str, fn, *args, **kwargs) -> SessionDirectoryError:
@@ -161,44 +160,38 @@ def _refused(code: str, reason: str, fn, *args, **kwargs) -> SessionDirectoryErr
 def test_non_code_root_and_child_store_no_directories(db: StateDB) -> None:
     root = db.create_session()
     child = db.create_session(parent_session_id=root, spawn_kind="delegate")
-    assert _dirs(db, root) == (None, None) and _dirs(db, child) == (None, None)
+    assert _dir(db, root) is None and _dir(db, child) is None
 
 
-def test_root_write_root_defaults_to_the_creation_directory(db: StateDB, tree: dict[str, Path]) -> None:
+def test_root_stores_the_creation_directory(db: StateDB, tree: dict[str, Path]) -> None:
     sid = db.create_session(active_agent_id="code_dev", active_dir=str(tree["repo"]) + os.sep)
-    assert _dirs(db, sid) == (_norm(tree["repo"]), _norm(tree["repo"]))
+    assert _dir(db, sid) == _norm(tree["repo"])
     row = db.get_session(sid)
-    assert row is not None and "lineage_depth" not in row
-
-
-def test_root_may_take_a_user_picked_write_root(db: StateDB, tree: dict[str, Path]) -> None:
-    sid = db.create_session(active_dir=str(tree["pkg"]), write_root=str(tree["repo"]))
-    assert _dirs(db, sid) == (_norm(tree["pkg"]), _norm(tree["repo"]))
+    assert row is not None and "lineage_depth" not in row and "write_root" not in row
 
 
 def test_root_refusals_write_no_row(db: StateDB, tree: dict[str, Path]) -> None:
     _refused(INVALID_PATH, "not_absolute_or_invalid", db.create_session, active_dir="relative/dir")
     _refused(INVALID_PATH, "not_a_directory", db.create_session, active_dir=str(tree["repo"] / "missing"))
-    _refused(INVALID_PATH, "write_root_without_active_dir", db.create_session, write_root=str(tree["repo"]))
     with db._engine.connect() as conn:  # type: ignore[attr-defined]
         assert conn.execute(sa.text("SELECT COUNT(*) FROM sessions")).scalar_one() == 0
 
 
-def test_child_inherits_both_by_default(db: StateDB, tree: dict[str, Path]) -> None:
+def test_child_inherits_the_parents_current_dir(db: StateDB, tree: dict[str, Path]) -> None:
     root = db.create_session(active_dir=str(tree["repo"]))
     db.set_session_active_dir(root, str(tree["pkg"]))  # the parent moved: children start where it IS
     child = db.create_session(parent_session_id=root, spawn_kind="delegate")
-    assert _dirs(db, child) == (_norm(tree["pkg"]), _norm(tree["repo"]))
+    assert _dir(db, child) == _norm(tree["pkg"])
     grandchild = db.create_session(parent_session_id=child, spawn_kind="delegate")
-    assert _dirs(db, grandchild) == (_norm(tree["pkg"]), _norm(tree["repo"]))
+    assert _dir(db, grandchild) == _norm(tree["pkg"])
 
 
 def test_child_dir_resolves_relative_to_the_parents_current_dir(db: StateDB, tree: dict[str, Path]) -> None:
     root = db.create_session(active_dir=str(tree["repo"]))
     child = db.create_session(parent_session_id=root, spawn_kind="delegate", active_dir="pkg")
-    assert _dirs(db, child) == (_norm(tree["pkg"]), _norm(tree["repo"]))
+    assert _dir(db, child) == _norm(tree["pkg"])
     same = db.create_session(parent_session_id=root, spawn_kind="delegate", active_dir=str(tree["repo"]))
-    assert _dirs(db, same)[0] == _norm(tree["repo"])
+    assert _dir(db, same) == _norm(tree["repo"])
 
 
 def test_child_dir_outside_the_parent_is_refused(db: StateDB, tree: dict[str, Path]) -> None:
@@ -229,21 +222,6 @@ def test_child_dir_outside_the_parent_is_refused(db: StateDB, tree: dict[str, Pa
     )
 
 
-def test_child_write_root_only_narrows(db: StateDB, tree: dict[str, Path]) -> None:
-    root = db.create_session(active_dir=str(tree["repo"]))
-    child = db.create_session(parent_session_id=root, spawn_kind="delegate", write_root=str(tree["pkg"]))
-    assert _dirs(db, child) == (_norm(tree["repo"]), _norm(tree["pkg"]))
-    err = _refused(
-        OUTSIDE_PARENT_SCOPE,
-        "write_root_widens",
-        db.create_session,
-        parent_session_id=child,
-        spawn_kind="delegate",
-        write_root=str(tree["repo"]),
-    )
-    assert err.detail["parent"] == _norm(tree["pkg"])
-
-
 def test_a_non_code_parent_cannot_grant_a_directory(db: StateDB, tree: dict[str, Path]) -> None:
     root = db.create_session()
     _refused(
@@ -256,13 +234,13 @@ def test_a_non_code_parent_cannot_grant_a_directory(db: StateDB, tree: dict[str,
     )
 
 
-def test_fork_copies_the_sources_current_dir_and_write_root(
+def test_fork_copies_the_sources_current_dir(
     db: StateDB, tree: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The transcript clone takes a Postgres advisory lock; the row mint is what is under test here.
     monkeypatch.setattr(db, "_clone_join_rows_in_conn", lambda session, **kw: 0)
     monkeypatch.setattr(db, "_copy_ledger_prefix_in_conn", lambda session, **kw: 0)
-    source = db.create_session(active_dir=str(tree["repo"]), write_root=str(tree["repo"]))
+    source = db.create_session(active_dir=str(tree["repo"]))
     db.set_session_active_dir(source, str(tree["deep"]))
     fork = db.create_fork_session(
         source,
@@ -275,35 +253,21 @@ def test_fork_copies_the_sources_current_dir_and_write_root(
     )
     row = db.get_session(fork)
     assert row is not None and row["spawn_kind"] == "fork"
-    assert (row["active_dir"], row["write_root"]) == (_norm(tree["deep"]), _norm(tree["repo"]))
+    assert row["active_dir"] == _norm(tree["deep"])
     detach = db.create_session(parent_session_id=source, spawn_kind="detach")
-    assert _dirs(db, detach) == (_norm(tree["deep"]), _norm(tree["repo"]))
+    assert _dir(db, detach) == _norm(tree["deep"])
 
 
-def test_set_active_dir_moves_only_the_active_dir(db: StateDB, tree: dict[str, Path]) -> None:
+def test_set_active_dir_moves_the_active_dir(db: StateDB, tree: dict[str, Path]) -> None:
     sid = db.create_session(active_dir=str(tree["pkg"]))
     db.set_session_active_dir(sid, str(tree["other"]))  # bounds are authority's job, not the store's
-    assert _dirs(db, sid) == (_norm(tree["other"]), _norm(tree["pkg"]))
+    assert _dir(db, sid) == _norm(tree["other"])
     _refused(INVALID_PATH, "not_absolute_or_invalid", db.set_session_active_dir, sid, "rel")
     plain = db.create_session()
-    _refused(INVALID_PATH, "not_a_code_session", db.set_session_active_dir, plain, str(tree["repo"]))
+    db.set_session_active_dir(plain, str(tree["repo"]))  # any session may have an active directory
+    assert _dir(db, plain) == _norm(tree["repo"])
     with pytest.raises(LookupError):
         db.set_session_active_dir("deadbeef", str(tree["repo"]))
-
-
-def test_set_write_root_narrows_children_and_frees_roots(db: StateDB, tree: dict[str, Path]) -> None:
-    root = db.create_session(active_dir=str(tree["pkg"]))
-    db.set_session_write_root(root, str(tree["repo"]))  # the user may widen a root
-    assert _dirs(db, root)[1] == _norm(tree["repo"])
-    child = db.create_session(parent_session_id=root, spawn_kind="delegate")
-    db.set_session_write_root(child, str(tree["deep"]))
-    assert _dirs(db, child)[1] == _norm(tree["deep"])
-    _refused(OUTSIDE_PARENT_SCOPE, "write_root_widens", db.set_session_write_root, child, str(tree["other"]))
-    _refused(INVALID_PATH, "not_a_directory", db.set_session_write_root, child, str(tree["repo"] / "missing"))
-    plain = db.create_session()
-    _refused(INVALID_PATH, "not_a_code_session", db.set_session_write_root, plain, str(tree["repo"]))
-    with pytest.raises(LookupError):
-        db.set_session_write_root("deadbeef", str(tree["repo"]))
 
 
 def test_session_directory_reads_and_persists_through_the_store(db: StateDB, tree: dict[str, Path]) -> None:
@@ -313,5 +277,5 @@ def test_session_directory_reads_and_persists_through_the_store(db: StateDB, tre
     view = directory.resolve(child)
     assert view is not None
     assert view.active_dir.logical == _norm(tree["pkg"])
-    assert view.write_root is not None and view.write_root.logical == _norm(tree["repo"])
+    assert view.access.active_dir == _norm(tree["pkg"])
     assert directory.resolve(db.create_session()) is None  # a non-code session has no view

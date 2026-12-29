@@ -40,6 +40,7 @@ MAX_TERMINAL_REQUESTS: Final = 200
 MAX_STORED_VALUE_CHARS: Final = 2000
 
 GrantScope: TypeAlias = Literal["node", "subtree"]
+ContractScope: TypeAlias = Literal["session", "project"]
 RequestStatus: TypeAlias = Literal["pending", "allowed", "denied", "timed_out", "parked", "cancelled"]
 OPEN_STATUSES: Final = frozenset({"pending", "parked"})
 
@@ -75,12 +76,13 @@ class ToolGrant:
 
 @dataclass(frozen=True, slots=True)
 class ContractRow:
-    """A stored exclusive access contract (see :mod:`scigent.permissions.access`)."""
+    """A stored access contract (:mod:`scigent.permissions.access`); ``owner`` is a session or project id."""
 
-    session_id: str
+    owner: str
     logical: str
     write: bool
     granted_at: float
+    scope: ContractScope = "session"
     granted_by: Literal["user"] = "user"
 
 
@@ -322,21 +324,25 @@ class PermissionState:
         return int(self._mutate(_rm))
 
     # -- contracts ---------------------------------------------------------------------------------
-    def contracts(self, session_id: str | None = None) -> list[ContractRow]:
+    @staticmethod
+    def _contract_key(r: Mapping[str, Any]) -> tuple[str, Any]:
+        """``(scope, owner)`` of a stored contract row (a row from before scopes is a session row)."""
+        return str(r.get("scope") or "session"), r.get("owner", r.get("session_id"))
+
+    def contracts(self, scope: ContractScope = "session", owner: str | None = None) -> list[ContractRow]:
+        """The user's contracts of ``scope``, for ``owner`` only when given."""
         with self._lock:
             rows = list(self._load()["contracts"])
         out: list[ContractRow] = []
         for r in rows:
-            if session_id is not None and r.get("session_id") != session_id:
+            row_scope, row_owner = self._contract_key(r)
+            if row_scope != scope or (owner is not None and row_owner != owner):
                 continue
             if r.get("granted_by", "user") != "user":
                 continue  # only the user grants contracts; anything else in the file is ignored
             try:
-                out.append(
-                    ContractRow(
-                        str(r["session_id"]), str(r["logical"]), bool(r.get("write")), float(r.get("granted_at") or 0.0)
-                    )
-                )
+                granted_at = float(r.get("granted_at") or 0.0)
+                out.append(ContractRow(str(row_owner), str(r["logical"]), bool(r.get("write")), granted_at, scope))
             except (KeyError, TypeError, ValueError):
                 continue
         return out
@@ -346,17 +352,19 @@ class PermissionState:
             doc["contracts"] = [
                 c
                 for c in doc["contracts"]
-                if not (c.get("session_id") == row.session_id and c.get("logical") == row.logical)
+                if not (self._contract_key(c) == (row.scope, row.owner) and c.get("logical") == row.logical)
             ]
             doc["contracts"].append(asdict(row))
 
         self._mutate(_put)
 
-    def remove_contract(self, session_id: str, logical: str) -> bool:
+    def remove_contract(self, scope: ContractScope, owner: str, logical: str) -> bool:
         def _rm(doc: dict[str, Any]) -> bool:
             before = len(doc["contracts"])
             doc["contracts"] = [
-                c for c in doc["contracts"] if not (c.get("session_id") == session_id and c.get("logical") == logical)
+                c
+                for c in doc["contracts"]
+                if not (self._contract_key(c) == (scope, owner) and c.get("logical") == logical)
             ]
             return len(doc["contracts"]) != before
 

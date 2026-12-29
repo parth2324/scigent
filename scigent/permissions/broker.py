@@ -39,7 +39,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -603,6 +603,31 @@ class GateBinding:
         return await self._broker.resolve(
             self.session_id, tool_name, args, agent_id=agent_id if isinstance(agent_id, str) else None
         )
+
+    async def resolve_outside(
+        self, tool_name: str, args: Mapping[str, Any] | None, path: str, ctx: Any = None
+    ) -> PermissionOutcome:
+        """A root's write to ``path`` outside its reach: a user-only ask; an approval records a session write
+        contract over exactly that path, so no tool grant ever opens other paths."""
+        from scigent.permissions.access import AccessError, resolver
+
+        agent_id = getattr(ctx, "agent_id", None)
+        outcome = await self._broker.resolve(
+            self.session_id,
+            tool_name,
+            args,
+            agent_id=agent_id if isinstance(agent_id, str) else None,
+            user_only=True,
+            category="access_outside",
+        )
+        if not outcome.allow:
+            return outcome
+        try:
+            resolver(self._broker).grant("session", self.session_id, path, write=True, granted_by="user")
+        except AccessError as exc:
+            return PermissionOutcome(False, str(exc), decided_by="user", request_id=outcome.request_id)
+        # The approval covers this path only, so an edited input (another path) is not carried.
+        return replace(outcome, updated_input=None)
 
 
 # ---------------------------------------------------------------------------------- process broker

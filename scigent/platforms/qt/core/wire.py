@@ -344,12 +344,11 @@ def dir_label(active_dir: str | None, parent_dir: str | None) -> str | None:
 def code_dev_status(
     session_id: str,
     *,
-    active_dir: str,
-    write_root: str | None = None,
+    active_dir: str | None,
     buffer: Any = None,
     dir_missing: bool = False,
 ) -> CodeDevStatus:
-    """A code session's row fields + the runtime's ``BufferStatus`` (None = nothing buffered / not
+    """A root session's active directory + the runtime's ``BufferStatus`` (None = nothing buffered / not
     attached) -> :class:`CodeDevStatus`."""
 
     def count(name: str) -> int:
@@ -363,7 +362,6 @@ def code_dev_status(
     return CodeDevStatus(
         session_id=session_id,
         active_dir=active_dir,
-        write_root=write_root,
         root=str(root) if root else None,
         pending_regions=count("pending_regions"),
         pending_bytes=count("pending_bytes"),
@@ -969,6 +967,16 @@ class WireTranslator:
                 # recorder's result node): refresh it mid-turn rather
                 # than only at turn end. The panel debounces and skips an unchanged revision.
                 posts.append(("workspaceChanged", (sid, "ledger")))
+            elif kind == "message" and item.get("role") == "user" and str(item.get("id") or "").endswith("_notice"):
+                posts.extend(self._close_segments(sid, st))
+                notice = SystemNotice(
+                    id=str(item["id"]),
+                    session_id=sid,
+                    response_id=item.get("response_id") or st.resp_id,
+                    text=blocks_text(item.get("content")),
+                    kind="notice",
+                )
+                posts.append(("transcriptItemAppended", (sid, notice)))
             elif kind == "message":
                 text = blocks_text(item.get("content"))
                 if st.text is not None:

@@ -5,7 +5,7 @@
 * :mod:`~.cards` - :class:`PermissionCardStack`: approve / deny / always cards above the composer, with
   the 60-minute countdown and which agent (and which ancestor) is asking.
 * :mod:`~.badges` - the Subagents tree badges (``ChildTreeModel.set_permission_badges``).
-* :mod:`~.contracts_section` - the Settings "Access contracts" section (user-only folder grants).
+* :mod:`~.contracts_section` - the "Access contracts" section (user-only grants, per session or per project).
 * :mod:`~.install` - :func:`install_permission_ui`, the one call the main window makes.
 
 UI text here is for the user only: nothing in this package is model-facing.

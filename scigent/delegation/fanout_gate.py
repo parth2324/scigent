@@ -204,6 +204,9 @@ class ChildGateEntry:
     #: X3: this child's delegation depth (host = 0, so a delegate is >= 1), stored at its creation.
     #: Its ``delegate_*`` calls are admitted only while ``depth < max_delegation_depth``.
     depth: int = 1
+    #: The child's base directory (active dir, else scratchpad); its relative paths and path-less
+    #: searches resolve there, never the CLI's cwd. ``None`` (or no answer) keeps the CLI's cwd.
+    base_dir: Callable[[], str | None] | None = None
 
 
 class ToolUseBindingTable:
@@ -381,22 +384,23 @@ class _Verdict:
     allow: bool
     reason: str = ""
     child_session_id: str | None = None
-    #: The hook's ``cwd`` (the CLI's working directory), so the second layer resolves the same paths.
+    #: The base relative paths resolved against (the child's base dir, else the hook's ``cwd``), so the
+    #: second layer resolves the same paths.
     cwd: str | None = None
 
 
 #: Path-carrying argument of each builtin the child gate judges by location.
 _PATH_ARGS = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path", "Read": "file_path"}
 _ROOT_ARGS = {"Glob": "path", "Grep": "path"}
+#: Builtins the CLI runs without asking ``can_use_tool``: only PreToolUse can rewrite their input.
+_AUTO_ALLOWED = frozenset({"Read", "Glob", "Grep"})
 
 
 def _resolve_against_cwd(tool: str, tool_input: Mapping[str, Any], cwd: Any) -> dict[str, Any]:
-    """``tool_input`` (copied) with its relative path made absolute against the CLI's ``cwd``.
+    """``tool_input`` (copied) with its relative path, or a search's omitted root, made absolute against ``cwd``.
 
-    The child's ``ToolGate`` resolves a relative path against its own artifact dir, but the CLI
-    running the call (B, or the Q-11 host) resolves it against ITS cwd, reported in the hook input.
-    Judge the path the tool will actually touch. Only the gate's copy changes, never the call.
-    """
+    ``cwd`` is the child's base dir (the call is rewritten to match), else the CLI's own cwd from the
+    hook input, so the gate judges the path the tool will actually touch."""
     args = dict(tool_input)
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
         return args
@@ -411,6 +415,18 @@ def _resolve_against_cwd(tool: str, tool_input: Mapping[str, Any], cwd: Any) -> 
     if isinstance(raw, str) and not raw.startswith("~") and not os.path.isabs(raw):
         args[key] = os.path.join(cwd, raw)
     return args
+
+
+def _child_base(entry: ChildGateEntry) -> str | None:
+    """The child's absolute base dir, or ``None`` (unwired, unset or unreadable)."""
+    if entry.base_dir is None:
+        return None
+    try:
+        base = entry.base_dir()
+    except Exception:  # noqa: BLE001 — an unreadable base keeps the CLI's cwd
+        logger.warning("fan-out gate: base dir of %s unreadable", entry.child_session_id, exc_info=True)
+        return None
+    return base if isinstance(base, str) and os.path.isabs(base) else None
 
 
 class FanoutGate:
@@ -642,7 +658,8 @@ class FanoutGate:
         if entry.tool_gate is None or not callable(getattr(entry.tool_gate, "cheap_decide", None)):
             return self._denied(tid, agent_id, tool, DENY_GATE_ERROR, sid)
         cwd = hook_input.get("cwd")
-        cwd = cwd if isinstance(cwd, str) else None
+        base = _child_base(entry)
+        cwd = base or (cwd if isinstance(cwd, str) else None)
         gate_args = _resolve_against_cwd(tool, tool_input, cwd)
         decision = await self._run_in_child(entry, entry.tool_gate.cheap_decide, tool, gate_args, _pool="cheap")
         if not getattr(decision, "allow", False):
@@ -652,6 +669,15 @@ class FanoutGate:
         if refused is not None:
             return self._denied(tid, agent_id, tool, refused, sid)
         self._record(tid, _Verdict(agent_id, tool, True, child_session_id=sid, cwd=cwd))
+        if base and tool in _AUTO_ALLOWED and gate_args != dict(tool_input):
+            # An auto-allowed read never reaches can_use_tool, so the hook alone points it at the child's base.
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "updatedInput": gate_args,
+                }
+            }
         return {}  # no opinion: the CLI's own permission flow (can_use_tool for non-auto tools) follows
 
     async def _await_join(self, agent_id: str, tid: str) -> Any:
@@ -790,6 +816,8 @@ class FanoutGate:
             decision = await self._run_in_child(entry, entry.tool_gate.decide, tool_name, gate_args, _skill_batch=batch)
             if not getattr(decision, "allow", False):
                 return PermissionResultDeny(message=getattr(decision, "message", "") or DENY_GATE_ERROR)
+            if gate_args != dict(tool_input or {}):
+                return PermissionResultAllow(updated_input=gate_args)  # the path the gate judged
             return PermissionResultAllow()
         except Exception:  # noqa: BLE001 — fail closed
             logger.exception(

@@ -7,39 +7,29 @@ canonical two-state :class:`scigent.kernel.policy_types.Decision`.
 
 The rules
 ---------
-A session's privileges are a :class:`Scope`: its ``root`` (the directory picked at creation, set only
-by the user or inherited; the model cannot move it, so ``change_directory`` never widens authority)
-plus its user-granted exclusive :class:`~scigent.code_dev.interfaces.AccessContract` s, each covering a
-folder and every subfolder (Q1). A child's scope carries its parent's scope.
-
-- ``owns(path, write)``: inside the session's own root or a covering contract (``write`` needs a
-  write contract), AND the parent owns it too (children inherit and only narrow, Q2). Pre-approved.
-- ``reaches(path, write)``: owns it, or some ancestor does (Q2: a child reaches above its spawn
-  directory only as far as its parent's privileges allow).
+A session's privileges are a :class:`Scope`: its reach entries from ``permissions/access.py``
+(scratchpad, active directory and user-granted :class:`~scigent.code_dev.interfaces.AccessContract` s,
+each covering a folder and every subfolder or one file; a child's are already clipped and narrowed).
+``owns(path, write)`` is pre-approved.
 
 =======  ====================================================================================
 op       decision
 =======  ====================================================================================
-read     ALLOW if reached; root outside: ASK the user for a contract (``access_outside``,
-cd       ``ACCESS_CONTRACT_REQUIRED``); child outside its parent's reach: DENY
-         ``OUTSIDE_PARENT_SCOPE``.
+read     ALLOW if owned; root outside: ASK the user for a contract (``access_outside``,
+         ``ACCESS_CONTRACT_REQUIRED``); child outside: DENY ``OUTSIDE_PARENT_SCOPE``.
+cd       as ``read`` but needs write reach: the new active directory is read-write.
 write    protected prefix or agent settings file: DENY ``PROTECTED_PATH`` (no contract lifts it);
-         owned: ALLOW (per-turn mode-0 caps are :mod:`.workspace.step_policy`'s job); reached through
-         an ancestor: ASK the ancestor walk (``write_outside``), ALLOW at mode 3 where the host holds
-         the permission; root outside: ASK the user for a write contract (mode 3 does not lift it,
-         contracts are user-only); child outside: DENY ``OUTSIDE_PARENT_SCOPE``.
-bash     the command's cwd follows the ``read`` rule; then ``command_policy.evaluate_bash`` (DENY
+         owned (write): ALLOW (per-turn mode-0 caps are :mod:`.workspace.step_policy`'s job); root
+         outside: ASK the user for a write contract; child outside: DENY ``OUTSIDE_PARENT_SCOPE``.
+bash     the command's cwd follows the ``read`` rule; a child's path arguments outside its reach
+         DENY ``OUTSIDE_PARENT_SCOPE`` (best effort); then ``command_policy.evaluate_bash`` (DENY
          ``COMMAND_DENIED``); then the mode: at mode 0 only a ``read_only`` command is allowed, any
          other (or unclassified) command ASKs (``shell``). Modes 1-3 and ``None`` allow.
 =======  ====================================================================================
 
-An unknown mode (``None``: not yet persisted core-side) applies no mode limit, except that it never
-counts as mode 3 (no autonomous grant of an ancestor's write).
-
-Protected prefixes (system trees and the installed scigent package) are imported from
-``kernel/fs_policy.py``, not copied, and are applied to writes, as fs_policy applies them to its own
-write branch. Reads outside the session's scope already need a user contract, so a read of a system
-tree is never silent.
+Protected writes (system trees, the installed scigent package, agent settings and Scigent's own state)
+are ``kernel/fs_policy.is_protected_write_path``, not copied. Reads outside the session's scope already
+need a user contract, so a read of a system tree is never silent.
 """
 
 from __future__ import annotations
@@ -58,6 +48,7 @@ from scigent.code_dev.interfaces import (
     OUTSIDE_PARENT_SCOPE,
     PROTECTED_PATH,
     AccessContract,
+    dir_key,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +64,6 @@ COMMAND_DENIED = "COMMAND_DENIED"
 """``command_policy.evaluate_bash`` refused the command. Not yet in ``interfaces.ERROR_CODES`` (K0's
 file); Wave 5 moves it there."""
 
-_MODE_AUTONOMOUS = 3
 _MODE_STEP = 0
 
 
@@ -84,41 +74,24 @@ _MODE_STEP = 0
 
 @dataclass(frozen=True, slots=True)
 class Scope:
-    """One session's privileges, linked to its parent's (``None`` for a root session)."""
+    """One session's privileges: its reach entries (``permissions/access.py``'s ``session_reach``)."""
 
-    root: str | None  # absolute directory picked at creation (user-set or inherited); None = none
     contracts: tuple[AccessContract, ...] = ()
-    parent: Scope | None = None
+    is_child: bool = False
 
-    def _own(self, path: str, write: bool) -> bool:
-        if self.root and _within(path, self.root):
-            return True
-        return any((c.write or not write) and _within(path, c.logical) for c in self.contracts)
+    @classmethod
+    def over(cls, folder: str, contracts: Iterable[AccessContract] = (), *, is_child: bool = False) -> Scope:
+        """A scope with ``folder`` read-write plus ``contracts`` (a fixed reach, e.g. in tests)."""
+        entry = AccessContract(logical=os.path.normpath(folder), key=dir_key(folder), write=True, granted_at=0.0)
+        return cls((entry, *contracts), is_child=is_child)
 
     def owns(self, path: str, *, write: bool) -> bool:
-        """Pre-approved: covered by this session's own grants and by every ancestor's."""
-        if not self._own(path, write):
-            return False
-        return self.parent is None or self.parent.owns(path, write=write)
-
-    def reaches(self, path: str, *, write: bool) -> bool:
-        """Owned here or by some ancestor (the bound of Q2)."""
-        node: Scope | None = self
-        while node is not None:
-            if node.owns(path, write=write):
-                return True
-            node = node.parent
-        return False
-
-    @property
-    def is_child(self) -> bool:
-        return self.parent is not None
+        """Pre-approved: inside a covering entry (``write`` needs a write entry)."""
+        return any((c.write or not write) and _within(path, c.logical) for c in self.contracts)
 
     def roots(self) -> tuple[str, ...]:
         """Own write-capable directories (for ``evaluate_bash``'s in-tree delete allowance)."""
-        out = [self.root] if self.root else []
-        out.extend(c.logical for c in self.contracts if c.write)
-        return tuple(out)
+        return tuple(c.logical for c in self.contracts if c.write)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,17 +149,21 @@ def protected_prefixes() -> tuple[str, ...]:
 
 
 def _is_protected_write(path: str) -> bool:
-    from scigent.kernel.fs_policy import is_agent_settings_path, is_within_any
+    from scigent.kernel.fs_policy import is_protected_write_path
 
-    if is_agent_settings_path(path):
-        return True
-    return is_within_any(path, tuple(Path(p) for p in _protected_prefixes()))
+    return is_protected_write_path(path)
 
 
 def _evaluate_bash(command: str, roots: Iterable[str]) -> Decision:
     from scigent.kernel.command_policy import evaluate_bash
 
     return evaluate_bash(command, allowed_roots=tuple(roots))
+
+
+def _path_arguments(command: str, cwd: str) -> tuple[str, ...]:
+    from scigent.kernel.command_policy import path_arguments
+
+    return tuple(os.path.normpath(os.path.join(cwd, p)) for p in path_arguments(command))
 
 
 # --------------------------------------------------------------------------------------------
@@ -217,17 +194,14 @@ def _normalize_mode(mode: object) -> int | None:
     return mode
 
 
-def _check_reach(op: Op, path: str, scope: Scope) -> AuthorityDecision:
-    if scope.reaches(path, write=False):
+def _check_reach(op: Op, path: str, scope: Scope, *, write: bool = False) -> AuthorityDecision:
+    if scope.owns(path, write=write):
         return _ALLOW
     if scope.is_child:
-        return _deny(OUTSIDE_PARENT_SCOPE, f"{op} outside the parent's access scope: {path}", path)
-    return _ask(
-        "access_outside",
-        ACCESS_CONTRACT_REQUIRED,
-        f"{op} outside the active directory needs an access contract: {path}",
-        path,
-    )
+        return _deny(OUTSIDE_PARENT_SCOPE, f"{op} outside this delegated session's reach: {path}", path)
+    need = "a write access contract" if write else "an access contract"
+    reason = f"{op} outside the session's reach needs {need}: {path}"
+    return _ask("access_outside", ACCESS_CONTRACT_REQUIRED, reason, path)
 
 
 def check(
@@ -256,25 +230,12 @@ def check(
     scope = view.scope
 
     if op in ("read", "cd"):
-        return _check_reach(op, norm, scope)
+        return _check_reach(op, norm, scope, write=op == "cd")
 
     if op == "write":
         if _is_protected_write(norm):
             return _deny(PROTECTED_PATH, f"write to a protected path: {norm}", norm)
-        if scope.owns(norm, write=True):
-            return _ALLOW
-        if scope.reaches(norm, write=True):  # only possible for a child: an ancestor holds it
-            if mode == _MODE_AUTONOMOUS:
-                return _ALLOW
-            return _ask("write_outside", OUTSIDE_PARENT_SCOPE, f"write outside this session's directory: {norm}", norm)
-        if scope.is_child:
-            return _deny(OUTSIDE_PARENT_SCOPE, f"write outside the parent's access scope: {norm}", norm)
-        return _ask(
-            "access_outside",
-            ACCESS_CONTRACT_REQUIRED,
-            f"write outside the active directory needs a write access contract: {norm}",
-            norm,
-        )
+        return _check_reach("write", norm, scope, write=True)
 
     # bash
     reach = _check_reach("bash", norm, scope)
@@ -282,6 +243,11 @@ def check(
         return reach
     if not isinstance(command, str) or not command.strip():
         return _deny(COMMAND_DENIED, "empty shell command", norm)
+    if scope.is_child:
+        for arg in _path_arguments(command, norm):
+            outside = _check_reach("bash", arg, scope)
+            if not outside.allowed:
+                return outside
     policy = _evaluate_bash(command, scope.roots())
     if not policy.allow:
         return _deny(COMMAND_DENIED, policy.reason, norm)
@@ -330,7 +296,7 @@ async def authorize(
                 agent_id=view.agent_id,
                 # The broker must judge (and record any grant for) a write as a write: without the flag a
                 # read-only contract would satisfy it and a prompt would store a read-only grant.
-                detail={"op": op, "write": op == "write"},
+                detail={"op": op, "write": op in ("write", "cd")},
             )
         )
         if answer.allowed:

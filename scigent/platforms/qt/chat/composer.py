@@ -1,7 +1,7 @@
 """The composer: multi-line input, ``/`` command menu, ``@`` file mentions, attachments, one action button.
 
 A rounded :class:`~scigent.platforms.qt.panes.PaneFrame` nested in the chat pane (UI_POLISH §5/§5a,
-UI_PHASE_B §2.4): chips → edit (frameless, ``bare``) → action row ``[accessory | stretch | action]``.
+UI_PHASE_B §2.4): chips → edit (frameless, ``bare``) → action row ``[+ | accessory | stretch | action]``.
 The accessories are the profile label, the context ring and the delegation status the chat view docks
 (:meth:`Composer.add_accessory`). The ONE
 :class:`~.action_button.ActionButton` sends when idle (its glyph shows the session's throttle mode),
@@ -22,7 +22,9 @@ message sent in this session.
 ``list_slash_commands``; anything else goes through ``send_message``. ``@`` opens a workspace
 browser fed by ``search_files`` / ``list_files``: Enter on a folder drills in, Tab attaches it whole;
 a file attaches on Enter/Tab/click. Attachments ride in ``send_message(attachments=...)`` as
-workspace-relative paths and show as removable chips. While a turn runs the message is queued by the
+workspace-relative paths and show as removable chips. The **+** button picks files or a folder anywhere
+on disk: each pick is granted to the session as a read access contract and attached as its absolute
+path. While a turn runs the message is queued by the
 core (``SendResult.queued``) and listed under the composer until the core consumes it. Enter / Send
 while the previous ``send_message`` is still in flight is never dropped: the message is cleared from the
 edit, listed as queued at once and sent (in order) when the in-flight call returns; if that call fails,
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -42,11 +45,13 @@ from PySide6.QtGui import QFontMetrics, QKeyEvent, QKeySequence, QPainter, QPale
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QSizePolicy,
     QStyle,
@@ -313,7 +318,7 @@ class AttachmentChips(QWidget):
             chip.setObjectName("attachmentChip")
             chrome.set_variant(chip, "chip")
             chip.setFixedHeight(SHAPE.chip_h + 2 * _RING_MARGIN)
-            name = path.rstrip("/").rsplit("/", 1)[-1] or path
+            name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or path
             chip.setText(f"{name}  ×")
             chip.setToolTip(f"{path} — click to remove")
             chip.setAutoRaise(False)
@@ -321,6 +326,17 @@ class AttachmentChips(QWidget):
             self._layout.insertWidget(self._layout.count() - 1, chip)
         self.setVisible(bool(self._paths))
         self.changed.emit()
+
+
+def pick_files(parent: QWidget | None) -> list[str]:
+    """The file chooser (several at once); empty when cancelled."""
+    return QFileDialog.getOpenFileNames(parent, "Attach files")[0]
+
+
+def pick_folder(parent: QWidget | None) -> list[str]:
+    """The folder chooser; empty when cancelled."""
+    picked = QFileDialog.getExistingDirectory(parent, "Attach a folder", "", QFileDialog.Option.ShowDirsOnly)
+    return [picked] if picked else []
 
 
 def _merge_drafts(draft: str, restored: str) -> str:
@@ -367,6 +383,22 @@ class Composer(PaneFrame):
         self.edit.setAccessibleName("Message")  # a placeholder is not a name for screen readers
         self.edit.setToolTip("Enter to send · Shift+Enter for a new line · / for commands · @ to attach files")
         self.chips = AttachmentChips(self)
+        #: the choosers behind the + button (tests replace them): absolute paths, empty when cancelled
+        self.pick_files: Callable[[QWidget | None], list[str]] = pick_files
+        self.pick_folder: Callable[[QWidget | None], list[str]] = pick_folder
+        self.attach_button = QToolButton(self)
+        self.attach_button.setObjectName("attachButton")
+        chrome.set_variant(self.attach_button, "flat")
+        self.attach_button.setText("+")
+        self.attach_button.setToolTip("Attach files or a folder")
+        self.attach_button.setAccessibleName("Attach files or a folder")
+        self.attach_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.attach_menu = QMenu(self.attach_button)
+        self.attach_menu.setObjectName("attachMenu")
+        self.attach_menu.addAction("Attach Files…", lambda: self.attach(self.pick_files(self.window())))
+        self.attach_menu.addAction("Attach Folder…", lambda: self.attach(self.pick_folder(self.window())))
+        self.attach_button.setMenu(self.attach_menu)
+        self.attach_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.queued_label = QLabel(self)
         self.queued_label.setObjectName("queuedLabel")
         self.queued_label.setWordWrap(True)
@@ -392,6 +424,7 @@ class Composer(PaneFrame):
         self._accessories = QHBoxLayout()
         self._accessories.setContentsMargins(0, 0, 0, 0)
         self._accessories.setSpacing(SHAPE.space_xs)
+        row.addWidget(self.attach_button, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addLayout(self._accessories)
         row.addStretch(1)
         row.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignBottom)
@@ -612,6 +645,20 @@ class Composer(PaneFrame):
         preview = "; ".join(q if len(q) <= 60 else q[:57] + "…" for q in items)
         self.queued_label.setText(f"Queued ({len(items)}): {preview}")
         self.queued_label.show()
+
+    # ------------------------------------------------------------------------------------ attach
+    def attach(self, paths: list[str]) -> None:
+        """Grant each picked path to the session (a read access contract), then attach it."""
+        sid = self.session_id
+        for path in paths if sid else ():
+            run_async(
+                self.core.grant_access_contract,
+                sid,
+                path,
+                on_result=lambda c, s=sid: self._restore(s, "", [c.path]),
+                on_error=lambda exc, p=path: self._show_error(f"Could not attach {p}: {exc}"),
+                context=self,
+            )
 
     # ------------------------------------------------------------------------------------ sending
     def _update_send_enabled(self) -> None:

@@ -11,7 +11,7 @@ contributor is a no-op for the science personas and for rows that predate the ``
 
 Shape (a single line; the parenthesised notes appear only when they apply)::
 
-    Active directory: /abs/repo/src (inside parent's ./src; write root: /abs/repo; buffer: 3 pending, 1 failed)
+    Active directory: /abs/repo/src (inside parent's ./src; buffer: 3 pending, 1 failed)
     Active directory: /abs/gone (missing: call change_directory)
 """
 
@@ -43,7 +43,6 @@ PersonaPredicate = Callable[["str | None"], bool]
 
 _FIELD_PERSONA = "active_agent_id"
 _FIELD_ACTIVE_DIR = "active_dir"
-_FIELD_WRITE_ROOT = "write_root"
 
 
 def _field(obj: object, name: str) -> Any:
@@ -110,8 +109,6 @@ def active_dir_turn_lines(
 
     - ``inside parent's ./sub`` when ``parent`` (the parent's row, or its directory) is given and the
       session sits strictly below it;
-    - ``write root: <path>`` when the row's ``write_root`` differs from the active directory (a ``cd``
-      never moves the write root, so the model sees where pre-approved writes stop);
     - ``buffer: N pending[, M failed]`` from ``buffer`` when anything is pending or failed;
     - ``missing: call change_directory`` when ``is_dir`` says the directory is gone (pass
       ``is_dir=None`` to skip the probe).
@@ -135,9 +132,6 @@ def active_dir_turn_lines(
     par = _parent_dir(parent)
     if par is not None and par.key != cur.key and is_within(cur.key, par.key):
         notes.append(f"inside parent's {display(cur, relative_to=par)}")
-    root = _as_active_dir(_field(session_row, _FIELD_WRITE_ROOT))
-    if root is not None and root.key != cur.key:
-        notes.append(f"write root: {root.logical}")
     if buffer is not None and (buffer.pending_regions > 0 or buffer.failed_regions > 0):
         text = f"buffer: {max(buffer.pending_regions, 0)} pending"
         if buffer.failed_regions > 0:

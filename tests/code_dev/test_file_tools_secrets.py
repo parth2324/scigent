@@ -79,7 +79,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _backend(scope_root: Path, cur: Path | None = None) -> _Backend:
     lg = make_active_dir(str(cur or scope_root)).logical
-    return _Backend(AccessView(SID, lg, Scope(root=make_active_dir(str(scope_root)).logical)))
+    return _Backend(AccessView(SID, lg, Scope.over(make_active_dir(str(scope_root)).logical)))
 
 
 def run(coro: Any) -> Any:

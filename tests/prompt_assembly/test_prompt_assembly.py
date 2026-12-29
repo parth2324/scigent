@@ -8,6 +8,7 @@ slot, and the (static, dynamic) split around L10.
 from __future__ import annotations
 
 import ast
+import os
 import re
 from dataclasses import fields, replace
 from pathlib import Path
@@ -139,6 +140,66 @@ def test_soul_is_stripped_and_split_is_exact() -> None:
     assert composed.dynamic == (
         "## L10 — Runtime metadata\nsession_id: sid · active_agent: analyst · role: user"
     )
+
+
+def test_project_access_paths_end_the_prompt(monkeypatch) -> None:
+    from scigent.permissions import access
+    from scigent.permissions.access import AccessResolver
+    from scigent.permissions.state import ContractRow, PermissionState
+
+    state = PermissionState(None)
+    state.put_contract(ContractRow("7", "/data/study", True, 1.0, "project"))
+    state.put_contract(ContractRow("7", "/data/refs", False, 2.0, "project"))
+    res = AccessResolver(state, ancestors=lambda _s: [], active_dir_of=lambda _s: None, project_of=lambda _s: "7")
+    monkeypatch.setattr(access, "resolver", lambda *_a, **_k: res)
+    paths = pa.render_access_paths("sid")
+    assert set(paths.splitlines()) == {
+        f"- {os.path.normpath('/data/study')} (read-write)",
+        f"- {os.path.normpath('/data/refs')} (read)",
+    }
+    composed = pa.compose_system_prompt(_inputs(access_paths=paths))
+    assert composed.full.endswith(f"Access paths granted to this session:\n{paths}")
+    assert pa.compose_system_prompt(_inputs()).static == composed.static
+
+
+def test_access_paths_are_the_sessions_effective_contracts(monkeypatch) -> None:
+    from scigent.permissions import access
+    from scigent.permissions.access import AccessResolver
+    from scigent.permissions.state import ContractRow, PermissionState
+
+    lab, run1, extra = (os.path.normpath(p) for p in ("/data/lab", "/data/lab/run1", "/data/extra"))
+    state = PermissionState(None)
+    state.put_contract(ContractRow("7", lab, True, 1.0, "project"))
+    state.put_contract(ContractRow("host", extra, False, 2.0, "session"))
+    parents = {"child": ["host"]}
+    res = AccessResolver(
+        state, ancestors=lambda s: parents.get(s, []), active_dir_of=lambda _s: None, project_of=lambda _s: "7"
+    )
+    monkeypatch.setattr(access, "resolver", lambda *_a, **_k: res)
+    assert set(pa.render_access_paths("host").splitlines()) == {f"- {lab} (read-write)", f"- {extra} (read)"}
+    res.narrow_child("child", [(run1, False)])
+    assert pa.render_access_paths("child") == f"- {run1} (read)"
+
+
+def test_cached_prompt_picks_up_contract_changes_in_l10(monkeypatch) -> None:
+    from scigent.kernel.agent import ScigentAgent
+
+    agent = ScigentAgent.__new__(ScigentAgent)
+    agent.session_id = "sid"
+    agent._tools_schema_tokens = 0
+    monkeypatch.setattr(ScigentAgent, "_active_context_budget_tokens", 100_000)
+    agent._cached_system_prompt = None
+    agent._cached_prompt_inputs = None
+    agent.prompt_layer_inputs = lambda: _inputs(session_id="sid", access_paths="- /a (read)")
+    paths = {"now": "- /a (read)"}
+    monkeypatch.setattr(pa, "render_access_paths", lambda _sid: paths["now"])
+    first = agent._build_system_prompt()
+    agent.prompt_layer_inputs = lambda: pytest.fail("a contract change must not re-gather the static layers")
+    assert agent._build_system_prompt() is first
+    paths["now"] = "- /b (read-write)"
+    second = agent._build_system_prompt()
+    assert second.endswith("Access paths granted to this session:\n- /b (read-write)")
+    assert agent._cached_system_prompt_split[0] == first.rsplit("\n## L10", 1)[0]
 
 
 def test_static_layers_do_not_depend_on_l10_inputs() -> None:

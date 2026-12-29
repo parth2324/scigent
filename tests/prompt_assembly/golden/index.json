@@ -1,5 +1,5 @@
 {
-  "assets_digest": "de08c8b68e19144429edb8e22da37b6221a8bcce4b8feaeca038cc1a7654b034",
+  "assets_digest": "187bc7c44488958da07029906e9b76e338c093ee8c2a45913996ece7456e2c10",
   "cases": {
     "child-analyst": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user",
@@ -11,7 +11,7 @@
     },
     "child-code_dev": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: code_dev \u00b7 role: user",
-      "static_len": "24350"
+      "static_len": "24608"
     },
     "child-delegated_worker": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: delegated_worker \u00b7 role: user",
@@ -23,11 +23,11 @@
     },
     "child-reviewer": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: reviewer \u00b7 role: user",
-      "static_len": "38226"
+      "static_len": "38537"
     },
     "host": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scigent_host \u00b7 role: user",
-      "static_len": "42468"
+      "static_len": "42779"
     }
   }
 }

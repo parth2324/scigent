@@ -12,6 +12,7 @@ WRITE_BUILTINS: tuple[str, ...] = ('Write', 'Edit', 'Bash')
 ALL_BUILTINS: tuple[str, ...] = READ_BUILTINS + WRITE_BUILTINS
 META_TOOL_NAMES: frozenset[str] = frozenset({'find_tools', 'request_tool'})
 EXEMPT_TOOL_NAMES: frozenset[str] = frozenset({'expand_tool_result'})
+HOST_ONLY_TOOL_NAMES: frozenset[str] = frozenset({'set_active_dir'})
 DENIED_SDK_TOOLS: tuple[str, ...] = ('WebFetch', 'WebSearch', 'Agent', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'NotebookEdit')
 _PROFILE_BUILTINS: dict[str, frozenset[str]] = {
     'orchestrator': frozenset(ALL_BUILTINS),

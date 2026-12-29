@@ -33,16 +33,14 @@ def _load_revision():
     return module
 
 
-def test_revision_chains_after_ledger_v2_and_is_the_single_head() -> None:
+def test_revision_chains_after_ledger_v2_and_is_on_the_single_head_line() -> None:
     module = _load_revision()
     assert module.revision == _REVISION_ID and module.down_revision == "b7d2e4f6a8c1"
     cfg = Config()
     cfg.set_main_option("script_location", str(_ROOT / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == [_REVISION_ID]
-    head_bytes = (_ROOT / "alembic" / "HEAD").read_bytes()
-    assert b"\r" not in head_bytes
-    lines = [line.strip() for line in head_bytes.decode().splitlines() if line.strip() and not line.startswith("#")]
-    assert lines == [_REVISION_ID]
+    script = ScriptDirectory.from_config(cfg)
+    (head,) = script.get_heads()
+    assert _REVISION_ID in {rev.revision for rev in script.walk_revisions(base="base", head=head)}
 
 
 def _columns(conn: sa.Connection) -> dict[str, dict]:

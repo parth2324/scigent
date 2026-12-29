@@ -162,14 +162,14 @@ async def _secret_read_hook(hook_input: Any, tool_use_id: str | None, context: A
     }
 
 
-def _secret_read_hooks() -> dict[str, list[Any]]:
+def _secret_read_hooks(session_id: str | None = None) -> dict[str, list[Any]]:
     """The worker's PreToolUse wiring: the UNIVERSAL hook (every tool, fail closed) that never allows
     (review G3 / X4: an ``allow`` would bypass ``can_use_tool`` and the permission broker). The secret-read
     check (TL-1, ``secret_paths.secret_read_denial``) is its first check; see
     ``scigent.permissions.pre_tool_use``."""
     from scigent.permissions.pre_tool_use import universal_hooks
 
-    return universal_hooks()
+    return universal_hooks(session_id)
 
 
 def _build_worker_options(
@@ -184,6 +184,7 @@ def _build_worker_options(
     fork_session: bool = False,
     system_prompt_snapshot_off: bool = False,
     reply_schema: dict[str, Any] | None = None,
+    session_id: str | None = None,
 ):
     """Construct the worker's ``ClaudeAgentOptions`` (the security-critical config).
 
@@ -308,7 +309,7 @@ def _build_worker_options(
         plugins=[],
         strict_mcp_config=True,
         extra_args=extra_args,
-        hooks=_secret_read_hooks(),
+        hooks=_secret_read_hooks(session_id),
         # obs2b (SOFT-1716): OTEL_SERVICE_NAME is a harmless span/service LABEL only — it does
         # NOT turn on any telemetry export by itself (that needs CLAUDE_CODE_ENABLE_TELEMETRY=1
         # PLUS an OTLP endpoint). We DELIBERATELY do not inject the export-enablers
@@ -931,6 +932,7 @@ class ClaudeCodeProvider(ProviderClient):
             fork_session=fork_session,
             system_prompt_snapshot_off=snapshot_off,
             reply_schema=(extra or {}).get("reply_schema") or None,
+            session_id=authoritative_session_id or None,
         )
 
         prompt = _flatten_messages_to_prompt(messages)
@@ -1090,6 +1092,7 @@ class ClaudeCodeProvider(ProviderClient):
             fork_session=False,
             system_prompt_snapshot_off=snapshot_off,
             reply_schema=reply_schema,
+            session_id=authoritative_session_id or None,
         )
         connecting = live is None or not live.connected
         host_builtins, agent_digests, child_specs = _apply_in_host_options(

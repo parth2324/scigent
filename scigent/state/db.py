@@ -530,7 +530,7 @@ class DefaultProjectRenameError(Exception):
 
 
 class SessionDirectoryError(ValueError):
-    """A session ``active_dir`` / ``write_root`` was refused (code-dev I3; owner decisions Q1/Q2).
+    """A session ``active_dir`` was refused (code-dev I3).
 
     ``code`` is a :mod:`scigent.code_dev.interfaces` error code (``INVALID_PATH`` or
     ``OUTSIDE_PARENT_SCOPE``) and ``detail`` carries structured fields (``reason``, ``path``,
@@ -564,59 +564,32 @@ def _picked_dir(raw: str, *, field: str) -> Any:
     return picked
 
 
-def _resolve_session_dirs(
-    parent_row: Mapping[str, Any] | None,
-    *,
-    active_dir: str | None,
-    write_root: str | None,
-) -> tuple[str | None, str | None]:
-    """The ``(active_dir, write_root)`` a new row stores (logical paths), or a refusal.
+def _resolve_session_dir(parent_row: Mapping[str, Any] | None, *, active_dir: str | None) -> str | None:
+    """The ``active_dir`` a new row stores (logical path), or a refusal.
 
-    Root (no parent row): ``active_dir`` is an existing absolute directory; ``write_root`` defaults to
-    it (the creation directory) or is another existing directory the user picked.
-
-    Child of any kind (delegate, fork, detach): ``None`` inherits the parent's value verbatim, so a
-    fork copies both. An explicit ``active_dir`` must resolve (relative to the parent's CURRENT
-    directory, or absolute) to that directory or a descendant; an explicit ``write_root`` must sit
-    inside the parent's write root (it only narrows). A parent without an active directory cannot
-    grant one, so a child of a non-code session gets none.
+    Root (no parent row): an existing absolute directory, or ``None``. Child of any kind (delegate, fork,
+    detach): ``None`` inherits the parent's value verbatim; an explicit ``active_dir`` must resolve
+    (relative to the parent's CURRENT directory, or absolute) to that directory or a descendant. A parent
+    without an active directory cannot grant one.
     """
-    from scigent.code_dev.interfaces import INVALID_PATH, OUTSIDE_PARENT_SCOPE
-    from scigent.code_dev.workspace.active_dir import is_within, make_active_dir, validate_child_dir
+    from scigent.code_dev.interfaces import OUTSIDE_PARENT_SCOPE
+    from scigent.code_dev.workspace.active_dir import make_active_dir, validate_child_dir
     from scigent.code_dev.workspace.step_policy import Refusal
 
     if parent_row is None:
-        if active_dir is None:
-            if write_root is not None:
-                raise _dir_refusal(INVALID_PATH, "write_root_without_active_dir", write_root)
-            return None, None
-        cur = _picked_dir(active_dir, field="active_dir")
-        root = cur if write_root is None else _picked_dir(write_root, field="write_root")
-        return cur.logical, root.logical
-
+        return None if active_dir is None else _picked_dir(active_dir, field="active_dir").logical
     parent_cur_raw = parent_row.get("active_dir")
-    parent_root_raw = parent_row.get("write_root")
     if not parent_cur_raw:
-        if active_dir is not None or write_root is not None:
-            raise _dir_refusal(OUTSIDE_PARENT_SCOPE, "parent_has_no_active_dir", active_dir or write_root)
-        return None, None
+        if active_dir is not None:
+            raise _dir_refusal(OUTSIDE_PARENT_SCOPE, "parent_has_no_active_dir", active_dir)
+        return None
     parent_cur = make_active_dir(parent_cur_raw)
     if active_dir is None:
-        child_cur = parent_cur
-    else:
-        verdict = validate_child_dir(parent_cur, active_dir)
-        if isinstance(verdict, Refusal):
-            raise SessionDirectoryError(verdict.code, {**verdict.detail, "field": "active_dir"})
-        child_cur = verdict
-    if write_root is None:
-        return child_cur.logical, (str(parent_root_raw) if parent_root_raw else None)
-    if not parent_root_raw:
-        raise _dir_refusal(OUTSIDE_PARENT_SCOPE, "parent_has_no_write_root", write_root)
-    parent_root = make_active_dir(parent_root_raw)
-    child_root = _picked_dir(write_root, field="write_root")
-    if not is_within(child_root.key, parent_root.key):
-        raise _dir_refusal(OUTSIDE_PARENT_SCOPE, "write_root_widens", child_root.logical, parent=parent_root.logical)
-    return child_cur.logical, child_root.logical
+        return parent_cur.logical
+    verdict = validate_child_dir(parent_cur, active_dir)
+    if isinstance(verdict, Refusal):
+        raise SessionDirectoryError(verdict.code, {**verdict.detail, "field": "active_dir"})
+    return verdict.logical
 
 
 class StateDB:
@@ -2140,7 +2113,6 @@ class StateDB:
         worker_model_pin: str | None = None,
         initial_runtime_controls: RuntimeControlsInitial | None = None,
         active_dir: str | None = None,
-        write_root: str | None = None,
     ) -> str:
         """Mint a new session row. ``parent_session_id`` records spawn LINEAGE; ``spawn_kind``
         records the KIND of that edge ('delegate' | 'fork' | 'detach'; NULL for a root session).
@@ -2167,12 +2139,10 @@ class StateDB:
         ``True``; ``/detach`` and delegated workers pass ``False`` (lineage only / focused brief —
         they start a FRESH context chain). All non-test call sites pass it explicitly.
 
-        ``active_dir`` / ``write_root`` (code-dev; owner decisions Q1/Q2) are resolved here, the one
-        child-minting seam (legacy spawn, fan-out, Q-11, fork and detach all pass through it), by
-        ``_resolve_session_dirs``: a root's ``active_dir`` is an existing absolute directory and its
-        ``write_root`` defaults to it; a child's ``None`` inherits the parent's values (a fork copies
-        both), an explicit child ``active_dir`` must be the parent's current directory or a
-        descendant, and an explicit child ``write_root`` may only narrow the parent's. Refusals raise
+        ``active_dir`` is resolved here, the one child-minting seam (legacy spawn, fan-out, Q-11, fork
+        and detach all pass through it), by ``_resolve_session_dir``: a root's is an existing absolute
+        directory; a child's ``None`` inherits the parent's (a fork copies it), and an explicit child
+        ``active_dir`` must be the parent's current directory or a descendant. Refusals raise
         :class:`SessionDirectoryError` before any row is written. No depth is stored here:
         ``scigent.delegation.depth`` owns the one depth counter.
         """
@@ -2200,7 +2170,6 @@ class StateDB:
                 worker_model_pin=worker_model_pin,
                 initial_runtime_controls=validated_initial_runtime_controls,
                 active_dir=active_dir,
-                write_root=write_root,
             )
 
     def _create_session_in_conn(
@@ -2218,7 +2187,6 @@ class StateDB:
         worker_model_pin: str | None = None,
         initial_runtime_controls: RuntimeControlsInitial | None = None,
         active_dir: str | None = None,
-        write_root: str | None = None,
     ) -> str:
         """:meth:`create_session`'s whole body, on a connection the CALLER owns.
 
@@ -2281,13 +2249,7 @@ class StateDB:
         project_id_int = 1 if project_id_int is None else project_id_int
         # Code-dev directories: validated before the INSERT, against the parent row read in this
         # same transaction (an unresolvable parent validates like a root; the FK refuses the row).
-        dir_values = dict(
-            zip(
-                ("active_dir", "write_root"),
-                _resolve_session_dirs(parent_row, active_dir=active_dir, write_root=write_root),
-                strict=True,
-            )
-        )
+        resolved_dir = _resolve_session_dir(parent_row, active_dir=active_dir)
         copied_controls = {
             "host_effort_override": None,
             "specialist_effort_override": None,
@@ -2331,8 +2293,9 @@ class StateDB:
         # runtime column explicitly and therefore requires the new migration, as it should.
         if any(value is not None for value in runtime_values.values()):
             insert_values.update(runtime_values)
-        # Same rule for the code-dev directories: a non-code row names neither column.
-        insert_values.update({key: value for key, value in dir_values.items() if value is not None})
+        # Same rule for the active directory: a row without one does not name the column.
+        if resolved_dir is not None:
+            insert_values["active_dir"] = resolved_dir
         insert_values["gateway_owner_generation"] = gateway_owner_generation
         columns = tuple(insert_values)
         session.execute(
@@ -2370,14 +2333,7 @@ class StateDB:
             )
 
     def set_session_active_dir(self, session_id: str, active_dir: str) -> None:
-        """Persist a move of a code session's active directory (``cd``, or a user change from the UI).
-
-        Stores the normalized logical path. Only the spelling is checked here: WHERE a session may
-        move is decided before this call (``code_dev.authority`` for ``cd``, owner decision Q2), and
-        ``write_root`` is never touched, so a move cannot widen write authority. Raises
-        ``LookupError`` for an unknown session and :class:`SessionDirectoryError` for an invalid path
-        or a session that has no active directory (a move cannot turn a session into a code session).
-        This is the ``PersistFn`` behind ``code_dev.session_dir``."""
+        """Persist the session's active directory as a normalized logical path (``LookupError`` if unknown)."""
         from scigent.code_dev.interfaces import INVALID_PATH
         from scigent.code_dev.workspace.active_dir import make_active_dir
 
@@ -2386,69 +2342,15 @@ class StateDB:
         except ValueError:
             raise _dir_refusal(INVALID_PATH, "not_absolute_or_invalid", active_dir, field="active_dir") from None
         with self._session() as session:
-            row = (
-                session.execute(text("SELECT active_dir FROM sessions WHERE id = :id"), {"id": session_id})
-                .mappings()
-                .first()
-            )
-            if row is None:
-                raise LookupError(f"no sessions row {session_id!r}")
-            if not row["active_dir"]:
-                raise _dir_refusal(INVALID_PATH, "not_a_code_session", logical, field="active_dir")
-            session.execute(
+            result = session.execute(
                 text("UPDATE sessions SET active_dir = :dir WHERE id = :id"), {"dir": logical, "id": session_id}
             )
-
-    def set_session_write_root(self, session_id: str, write_root: str) -> None:
-        """Set a code session's write root. USER-ONLY: never call this from a tool or model path (the
-        model must not widen its own write authority; owner decision Q1).
-
-        ``write_root`` must be an existing absolute directory. A child's must stay inside its
-        parent's write root (it only narrows, Q2); a root session's may be any directory the user
-        picks. Children are not rewritten: their effective scope is bounded by every ancestor when
-        ``code_dev.session_dir`` resolves it. Raises ``LookupError`` for an unknown session and
-        :class:`SessionDirectoryError` for a refused directory or a non-code session."""
-        from scigent.code_dev.interfaces import INVALID_PATH, OUTSIDE_PARENT_SCOPE
-        from scigent.code_dev.workspace.active_dir import is_within, make_active_dir
-
-        picked = _picked_dir(write_root, field="write_root")
-        with self._session() as session:
-            row = (
-                session.execute(
-                    text("SELECT active_dir, parent_session_id FROM sessions WHERE id = :id"), {"id": session_id}
-                )
-                .mappings()
-                .first()
-            )
-            if row is None:
+            if result.rowcount == 0:
                 raise LookupError(f"no sessions row {session_id!r}")
-            if not row["active_dir"]:
-                raise _dir_refusal(INVALID_PATH, "not_a_code_session", picked.logical, field="write_root")
-            parent_id = row["parent_session_id"]
-            if parent_id is not None:
-                parent = (
-                    session.execute(
-                        text("SELECT active_dir, write_root FROM sessions WHERE id = :id"), {"id": parent_id}
-                    )
-                    .mappings()
-                    .first()
-                )
-                if parent is not None and parent["active_dir"]:
-                    if not parent["write_root"]:
-                        raise _dir_refusal(OUTSIDE_PARENT_SCOPE, "parent_has_no_write_root", picked.logical)
-                    parent_root = make_active_dir(parent["write_root"])
-                    if not is_within(picked.key, parent_root.key):
-                        raise _dir_refusal(
-                            OUTSIDE_PARENT_SCOPE, "write_root_widens", picked.logical, parent=parent_root.logical
-                        )
-            session.execute(
-                text("UPDATE sessions SET write_root = :root WHERE id = :id"),
-                {"root": picked.logical, "id": session_id},
-            )
 
-    def bind_root_session_dir(self, session_id: str, active_dir: str, write_root: str | None = None) -> None:
-        """Make a just-created ROOT session a code session: store the directory the user picked at
-        creation as its active directory and its write root (``write_root`` defaults to it). USER-ONLY.
+    def bind_root_session_dir(self, session_id: str, active_dir: str) -> None:
+        """Store the directory the user picked at creation as a just-created ROOT session's active
+        directory. USER-ONLY.
 
         The row is minted before the directory is known (the agent creates it), so this is the one
         step that turns a session into a code session; :meth:`set_session_active_dir` (a move) never
@@ -2458,7 +2360,7 @@ class StateDB:
         from scigent.code_dev.interfaces import INVALID_PATH
         from scigent.code_dev.workspace.active_dir import make_active_dir
 
-        cur, root = _resolve_session_dirs(None, active_dir=active_dir, write_root=write_root)
+        cur = _picked_dir(active_dir, field="active_dir").logical
         with self._session() as session:
             row = (
                 session.execute(
@@ -2476,8 +2378,8 @@ class StateDB:
                     return
                 raise _dir_refusal(INVALID_PATH, "already_a_code_session", cur, field="active_dir")
             session.execute(
-                text("UPDATE sessions SET active_dir = :dir, write_root = :root WHERE id = :id"),
-                {"dir": cur, "root": root, "id": session_id},
+                text("UPDATE sessions SET active_dir = :dir WHERE id = :id"),
+                {"dir": cur, "id": session_id},
             )
 
     def seed_session_title(self, session_id: str, title: str) -> bool:
@@ -2694,8 +2596,7 @@ class StateDB:
         * No child rows are written: ``fork_state`` REFERENCES them in the source (stubs), so the
           fork has nothing it could re-dispatch.
         * ``last_turn_id`` = the cloned prefix's high-water, so the fork's counter stays inside its cut.
-        * Code-dev: ``active_dir`` and ``write_root`` are copied from the source by
-          ``create_session``'s child inheritance (both ``None`` here = inherit).
+        * ``active_dir`` is copied from the source by ``create_session``'s child inheritance.
 
         Raises ``ValueError`` for a mode that does not mint rows.
         """

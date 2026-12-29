@@ -69,6 +69,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from scigent.agents.capability_policy import HOST_ONLY_TOOL_NAMES
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from scigent.config import ScigentConfig
     from scigent.delegation.agent_defs import AgentDefinitionSpec
@@ -324,15 +326,6 @@ def _deny(reason: str) -> dict[str, Any]:
             "permissionDecisionReason": reason,
         }
     }
-
-
-def _host_only_tools() -> frozenset[str]:
-    try:
-        from scigent.delegation.spawn import _HOST_ONLY_TOOLS
-    except Exception:  # noqa: BLE001 — the gate still denies Agent/delegate_* by itself
-        logger.exception("fanout: could not load the host-only tool set")
-        return frozenset()
-    return frozenset(_HOST_ONLY_TOOLS)
 
 
 def _fanout_sink_module() -> Any:
@@ -600,7 +593,7 @@ class FanoutSession:
             briefs=self,
             child_entry=self._child_entry,
             main_thread_policy="coordinator",
-            host_only_tools=_host_only_tools(),
+            host_only_tools=HOST_ONLY_TOOL_NAMES,
             on_breach=self._on_breach,
         )
 
@@ -1560,7 +1553,7 @@ class InHostDelegates:
                 briefs=self,
                 child_entry=lambda csid: self._by_child[csid].gate_entry if csid in self._by_child else None,
                 main_thread_policy="host",
-                host_only_tools=_host_only_tools(),
+                host_only_tools=HOST_ONLY_TOOL_NAMES,
                 on_breach=lambda csid, reason: self.stop_child(csid, _exit_reason_for_breach(reason)),
             )
         attach = getattr(live, "attach_agent_router", None)

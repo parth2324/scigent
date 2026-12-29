@@ -111,7 +111,7 @@ def _L(p: Path) -> str:
 
 
 def _view(root: Path, cur: Path | None = None) -> AccessView:
-    return AccessView(SID, _L(cur or root), Scope(root=_L(root)))
+    return AccessView(SID, _L(cur or root), Scope.over(_L(root)))
 
 
 def _run(command: str, backend, runner, *, fence=None, rec: Recorder | None = None, **kw) -> str:

@@ -18,9 +18,13 @@ import signal
 import sys
 import threading
 import traceback
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+#: ``() -> (writable roots, readable roots)`` of the session's reach, read at every ``open``.
+ReachRoots = Callable[[], tuple[Sequence[str], Sequence[str]]]
 
 from scigent.bio_tools import _unavailable
 from scigent.bio_tools.wrap import bio_tool
@@ -147,8 +151,11 @@ def _make_safe_import(real_import: Any) -> Any:
     return _safe_import
 
 
-def _make_safe_open(write_roots: list[Path], read_roots: list[Path]) -> Any:
-    """Restrict sandbox file I/O: reads under read_roots, writes under write_roots."""
+def _make_safe_open(write_roots: list[Path], read_roots: list[Path], reach: ReachRoots | None = None) -> Any:
+    """Restrict sandbox file I/O: reads under read_roots, writes under write_roots, plus the session's reach."""
+    from scigent.kernel.fs_policy import is_protected_write_path
+    from scigent.kernel.secret_paths import is_secret_path
+
     real_open = open
     write_roots = [r.resolve() for r in write_roots]
     read_roots = [r.resolve() for r in read_roots] + write_roots
@@ -159,13 +166,19 @@ def _make_safe_open(write_roots: list[Path], read_roots: list[Path]) -> Any:
         path = Path(file).expanduser()
         resolved = path.resolve() if path.is_absolute() else (Path.cwd() / path).resolve()
         writes = any(flag in mode for flag in ("w", "a", "x", "+"))
-        roots = write_roots if writes else read_roots
+        if is_secret_path(resolved):
+            raise PermissionError(f"Sandbox access to a secret path is refused: {resolved}")
+        writable, readable = reach() if reach is not None else ((), ())
+        extra = [Path(r).resolve() for r in (writable if writes else (*readable, *writable))]
+        roots = [*(write_roots if writes else read_roots), *extra]
         if not any(_is_within(resolved, root) for root in roots):
             kind = "writes" if writes else "reads"
             raise PermissionError(
                 f"Sandbox file {kind} are restricted to {[str(r) for r in roots]}; refused {resolved}"
             )
         if writes:
+            if is_protected_write_path(resolved):
+                raise PermissionError(f"Sandbox writes to a protected path are refused: {resolved}")
             resolved.parent.mkdir(parents=True, exist_ok=True)
         return real_open(resolved, mode, *args, **kwargs)
 
@@ -179,9 +192,13 @@ class PythonSandbox:
     Call ``clear()`` between sessions to reset state.
     """
 
-    def __init__(self, artifact_dir: str | None = None) -> None:
+    def __init__(
+        self, artifact_dir: str | None = None, reach: ReachRoots | None = None, *, child: bool = False
+    ) -> None:
         self._namespace: dict = {}
         self._artifact_dir = artifact_dir
+        self._reach = reach
+        self._child = child
         self._call_count = 0
         self._lock = threading.Lock()  # serializes run()/clear(): the copy-in -> exec -> commit section
         self._seed_namespace()
@@ -197,6 +214,21 @@ class PythonSandbox:
     def _seed_namespace(self) -> None:
         """(Re)seed the persistent namespace with safe builtins + artifact paths."""
         self._namespace.update(self._seed_vars())
+        write_roots, read_roots = self._child_roots() if self._child else self._fixed_roots()
+        import builtins as _builtins
+
+        safe_builtins = dict(vars(_builtins))
+        safe_builtins["__import__"] = _make_safe_import(_builtins.__import__)
+        safe_builtins["open"] = _make_safe_open(write_roots, read_roots, self._reach)
+        self._namespace["__builtins__"] = safe_builtins
+
+    def _child_roots(self) -> tuple[list[Path], list[Path]]:
+        """A delegated child's fixed roots: only its own private artifact dir; its reach adds the rest."""
+        own = [Path(self._artifact_dir)] if self._artifact_dir else []
+        return own, []
+
+    def _fixed_roots(self) -> tuple[list[Path], list[Path]]:
+        """A root session's fixed ``(write, read)`` roots, before its reach is added."""
         # Jail writes to the artifact dir + /tmp; allow reads from cwd, artifact,
         # /tmp, the SCIGENT home dir, and (when set) the datasets and staged datasets dirs.
         tmp = Path("/tmp")
@@ -216,12 +248,7 @@ class PythonSandbox:
         staging = os.environ.get("SCIGENT_DATASETS_STAGING_DIR")
         if staging:
             read_roots.append(Path(staging))
-        import builtins as _builtins
-
-        safe_builtins = dict(vars(_builtins))
-        safe_builtins["__import__"] = _make_safe_import(_builtins.__import__)
-        safe_builtins["open"] = _make_safe_open(write_roots, read_roots)
-        self._namespace["__builtins__"] = safe_builtins
+        return write_roots, read_roots
 
     def run(self, code: str, timeout: int = _DEFAULT_TIMEOUT_S) -> SandboxResult:
         timeout = _normalize_timeout(timeout)
@@ -638,10 +665,38 @@ def _get_sandbox() -> PythonSandbox:
     # same session may both compute a leaf (idempotent, same value); the lock still ensures only
     # one ``PythonSandbox`` lands in the dict.
     leaf = str(resolve_artifact_dir(session_id=sid))
+    child = _is_child(sid)
     with _sandbox_lock:
         if sid not in _sandboxes:
-            _sandboxes[sid] = PythonSandbox(artifact_dir=leaf)
+            _sandboxes[sid] = PythonSandbox(artifact_dir=leaf, reach=_session_reach(sid), child=child)
         return _sandboxes[sid]
+
+
+def _is_child(session_id: str) -> bool:
+    """Whether ``session_id`` is a delegated child; an unreadable lineage counts as one (fail closed)."""
+    from scigent.permissions.access import resolver
+
+    try:
+        return resolver().is_child(session_id)
+    except Exception:  # noqa: BLE001
+        _LOG.warning("run_python: lineage of %s unavailable", session_id, exc_info=True)
+        return True
+
+
+def _session_reach(session_id: str) -> ReachRoots:
+    """The session's writable and readable roots (``permissions/access.py``), read per ``open``."""
+
+    def roots() -> tuple[Sequence[str], Sequence[str]]:
+        from scigent.permissions.access import resolver
+
+        try:
+            res = resolver()
+            return res.writable_roots(session_id), res.readable_roots(session_id)
+        except Exception:  # noqa: BLE001 - an unreadable reach grants nothing extra
+            _LOG.warning("run_python: reach of %s unavailable", session_id, exc_info=True)
+            return (), ()
+
+    return roots
 
 
 def reset_sandbox_for_tests() -> None:

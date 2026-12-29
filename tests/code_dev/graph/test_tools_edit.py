@@ -126,7 +126,7 @@ class Backend:
     def access_view(self, session_id: str) -> AccessView | None:
         if session_id not in self.owners:
             return None
-        return AccessView(session_id, str(self.root), Scope(str(self.root)))
+        return AccessView(session_id, str(self.root), Scope.over(str(self.root)))
 
     def buffer(self) -> Registry:
         return self.reg

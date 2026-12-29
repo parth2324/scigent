@@ -112,7 +112,7 @@ def _ancestors(db: Any) -> Callable[[str], list[str]]:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
-    from scigent.permissions import code_dev as perm
+    from scigent.permissions import access
     from scigent.permissions.broker import EVT_PERMISSION_REQUESTED, BrokerPorts, PermissionBroker, install_broker
     from scigent.permissions.state import PermissionState
     from scigent.runtime import autonomy
@@ -139,7 +139,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
     modes: dict[str, int | None] = {ROOT: 2}
     monkeypatch.setattr(autonomy, "effective_mode", lambda sid, **_k: modes.get(sid, modes[ROOT]))
-    monkeypatch.setattr(perm, "_active_dir_of", perm._active_dir_of)  # noqa: SLF001 - restored after
+    monkeypatch.setattr(access, "_ports", access._Ports())  # noqa: SLF001 - restored after
 
     w: World
     ports = BrokerPorts(ancestors=_ancestors(db), mode_of=lambda sid: modes.get(sid, modes[ROOT]))
@@ -237,7 +237,7 @@ def test_real_runtime_is_composed_and_wired(world: World) -> None:
     for mod in (file_tools, tools_edit, tools_read, bash_tool, cd_tool):
         assert not mod.is_stubbed(), mod.__name__
     assert x4_adapters.is_stubbed() == {"broker": False, "mode": False, "contracts": False}
-    assert world.db.get_session(ROOT)["write_root"] == os.path.normpath(str(world.repo))
+    assert world.db.get_session(ROOT)["active_dir"] == os.path.normpath(str(world.repo))
     groups = rt.daemon_registry.gauges()["groups"]  # attach is a refcount: one group, no worker
     assert list(groups) == [dir_key(str(world.repo))], groups
     assert "'workers': 0" in repr(groups) or "workers" not in repr(groups), groups
@@ -313,10 +313,9 @@ def test_child_in_a_narrowed_dir_and_mode_zero(world: World, monkeypatch: pytest
     assert spawn._spawn_gate(parent_ctx, world.config)[1] is None  # noqa: SLF001 - mode 2 may delegate
     kid = world.db.create_session(
         parent_session_id=ROOT, spawn_kind="delegate", active_agent_id="code_dev",
-        active_dir=child_dir.logical, write_root=child_dir.logical,
+        active_dir=child_dir.logical,
     )  # fmt: skip
-    row = world.db.get_session(kid)
-    assert row["active_dir"] == child_dir.logical and row["write_root"] == child_dir.logical
+    assert world.db.get_session(kid)["active_dir"] == child_dir.logical
 
     # The child addresses relative to its own dir and shares the parent's daemon group.
     assert "def f():" in call(kid, "code_open", id="core.py::f")
@@ -324,11 +323,11 @@ def test_child_in_a_narrowed_dir_and_mode_zero(world: World, monkeypatch: pytest
     assert "old_name() + 7" in world.text("pkg/core.py")
     assert get_runtime().owning_root(get_runtime().attached(kid)) == dir_key(str(world.repo))
 
-    # Above its dir but inside the parent's: an ask (write_outside); nobody answers, so refused.
+    # Above its dir, outside its own reach: denied.
     up = call(kid, "code_write_file", path="../README.md", text="# clobbered\n")
     assert up["ok"] is False and up["error"] == "OUTSIDE_PARENT_SCOPE", up
     assert world.text("README.md").startswith("# Demo")
-    # Beyond the parent's reach: denied outright, no ask (children only narrow, Q2).
+    # Beyond the parent's reach too: denied outright, no ask.
     _ui(world, allow=True)
     beyond = call(kid, "code_write_file", path=str(world.outside / "x.py"), text="X = 3\n")
     assert beyond["ok"] is False and beyond["error"] == "OUTSIDE_PARENT_SCOPE" and not world.answers, beyond
@@ -352,7 +351,7 @@ def test_write_outside_needs_a_user_contract(world: World) -> None:
     assert denied["ok"] is False and world.answers and world.answers[-1]["user_only"] is True
     assert target.read_text(encoding="utf-8") == "X = 1\n"
 
-    perm.resolver().grant(ROOT, str(world.outside), write=True, granted_by="user")  # the Settings grant
+    perm.resolver().grant("session", ROOT, str(world.outside), write=True, granted_by="user")  # the Settings grant
     _ui(world, allow=None)
     asked = len(world.answers)
     ok = call(ROOT, "code_write_file", path=str(target), text="X = 2\n")

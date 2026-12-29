@@ -33,6 +33,7 @@ from scigent.code_dev.interfaces import (
     dir_key,
 )
 from scigent.code_dev.runtime import Runtime, set_runtime
+from scigent.permissions import access
 
 
 def ad(path: os.PathLike[str] | str) -> ActiveDir:
@@ -121,7 +122,6 @@ class FakeStateDB:
         self.writes: list[tuple[str, str, str]] = []
         if with_setters:
             self.set_session_active_dir = self._set_active_dir
-            self.set_session_write_root = self._set_write_root
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         row = self.rows.get(session_id)
@@ -130,10 +130,6 @@ class FakeStateDB:
     def _set_active_dir(self, session_id: str, logical: str) -> None:
         self.writes.append(("active_dir", session_id, logical))
         self.rows.setdefault(session_id, {"id": session_id})["active_dir"] = logical
-
-    def _set_write_root(self, session_id: str, logical: str) -> None:
-        self.writes.append(("write_root", session_id, logical))
-        self.rows.setdefault(session_id, {"id": session_id})["write_root"] = logical
 
 
 @pytest.fixture
@@ -155,6 +151,7 @@ def _isolate() -> Iterator[None]:
     yield
     x4_adapters.reset()
     session_dir.reset()
+    access.reset_ports()
     cdi._attached.clear()  # noqa: SLF001
 
 
@@ -194,8 +191,10 @@ def test_install_wires_broker_contracts_mode_and_active_dir_of(tmp_path: Any, mo
 
     assert x4_adapters.is_stubbed() == {"broker": False, "mode": False, "contracts": False}
     assert x4_adapters.get_mode("s1") == 2 and x4_adapters.get_mode("s2") == 1
-    assert perm._active_dir_of("s1") == os.path.normpath(str(tmp_path))  # noqa: SLF001
-    assert perm._active_dir_of("s2") is None  # noqa: SLF001 - a non-code session
+    res = perm.resolver()
+    assert res.active_dir("s1") == os.path.normpath(str(tmp_path))
+    assert res.active_dir("s2") is None  # no active directory
+    assert res.project_of("s1") is None  # the fake row carries no project
     view = session_dir.resolve("s1")
     assert view is not None and view.active_dir.key == dir_key(str(tmp_path))
 
@@ -242,7 +241,7 @@ def test_scenario_1_host_and_two_children_share_one_group(tmp_path: Any, runtime
     ra = cdi.attach("child-a", ad(tmp_path / "a"))
     rb = cdi.attach("child-b", ad(tmp_path / "b"))
     assert root == ra == rb == dir_key(str(tmp_path))
-    assert cdi.attach_row("science", {"active_dir": None}) is None  # a non-code session never attaches
+    assert cdi.attach_row("science", {"active_dir": None}) is None  # a row without a directory never attaches
     assert log == ["attach:host", "attach:child-a", "attach:child-b"]  # no submit: nothing spawned
     cdi.detach("child-a")
     cdi.detach("child-a")  # idempotent
@@ -351,9 +350,9 @@ def test_gateway_refuses_a_code_root_without_a_dir_and_accepts_one(tmp_path: Any
     with pytest.raises(cdi.ActiveDirError) as exc:
         gw._code_dev_root_dir(GatewayContext(active_agent_id="code_dev"), session_id=None, manifest=CODE)
     assert exc.value.code == cdi.ACTIVE_DIR_REQUIRED
-    with pytest.raises(cdi.ActiveDirError) as exc:
-        gw._code_dev_root_dir(GatewayContext(active_dir=str(tmp_path)), session_id=None, manifest=HOST)
-    assert exc.value.code == cdi.ACTIVE_DIR_UNEXPECTED
+    assert gw._code_dev_root_dir(GatewayContext(active_dir=str(tmp_path)), session_id=None, manifest=HOST) == ad(
+        tmp_path
+    )
     with pytest.raises(cdi.ActiveDirError) as exc:
         gw._code_dev_root_dir(GatewayContext(active_dir=str(tmp_path)), session_id="s1", manifest=CODE)
     assert exc.value.code == cdi.ACTIVE_DIR_UNEXPECTED
@@ -365,9 +364,9 @@ def test_gateway_refuses_a_code_root_without_a_dir_and_accepts_one(tmp_path: Any
     assert exc.value.code == cdi.ACTIVE_DIR_NOT_SAVED
 
     picked = gw._code_dev_root_dir(GatewayContext(active_dir=str(tmp_path)), session_id=None, manifest=CODE)
-    gw._code_dev_bind("new", row=None, new_root_dir=picked)
+    gw._code_dev_bind("new", manifest=CODE, row=None, new_root_dir=picked)
     logical = os.path.normpath(str(tmp_path))
-    assert gw._state_db.writes == [("active_dir", "new", logical), ("write_root", "new", logical)]
+    assert gw._state_db.writes == [("active_dir", "new", logical)]
     assert cdi.is_attached("new") and runtime.attached("new") == picked
     gw._code_dev_detach("new")
     assert not cdi.is_attached("new")
@@ -375,10 +374,20 @@ def test_gateway_refuses_a_code_root_without_a_dir_and_accepts_one(tmp_path: Any
 
 def test_rehydrate_attaches_from_the_row(tmp_path: Any, runtime: Runtime) -> None:
     gw = _gw(FakeStateDB())
-    gw._code_dev_bind("old", row={"id": "old", "active_dir": str(tmp_path)}, new_root_dir=None)
+    gw._code_dev_bind("old", manifest=CODE, row={"id": "old", "active_dir": str(tmp_path)}, new_root_dir=None)
     assert runtime.attached("old") == ad(tmp_path)
-    gw._code_dev_bind("sci", row={"id": "sci"}, new_root_dir=None)
+    gw._code_dev_bind("sci", manifest=CODE, row={"id": "sci"}, new_root_dir=None)
     assert runtime.attached("sci") is None
+
+
+def test_only_a_code_dev_persona_attaches(tmp_path: Any, runtime: Runtime) -> None:
+    db = FakeStateDB()
+    gw = _gw(db)
+    gw._code_dev_bind("host", manifest=HOST, row=None, new_root_dir=ad(tmp_path))
+    assert db.rows["host"]["active_dir"] == os.path.normpath(str(tmp_path))
+    assert runtime.attached("host") is None and not cdi.is_attached("host")
+    gw._code_dev_bind("old", manifest=HOST, row={"id": "old", "active_dir": str(tmp_path)}, new_root_dir=None)
+    assert runtime.attached("old") is None
 
 
 def test_set_active_dir_is_refused_mid_turn_and_moves_otherwise(tmp_path: Any, runtime: Runtime) -> None:
@@ -413,13 +422,12 @@ def test_set_active_dir_is_refused_mid_turn_and_moves_otherwise(tmp_path: Any, r
         gw.set_active_dir("s", str(tmp_path / "sub"))
     ingress["busy"] = False
     with pytest.raises(cdi.ActiveDirError):
-        gw.set_active_dir("sci", str(tmp_path))
-    with pytest.raises(cdi.ActiveDirError):
         gw.set_active_dir("s", str(tmp_path / "missing"))
+    assert gw.set_active_dir("sci", str(tmp_path)) == os.path.normpath(str(tmp_path))  # any session may have one
+    assert runtime.attached("sci") is None  # but only a code session is attached
 
     assert gw.set_active_dir("s", str(tmp_path / "sub")) == os.path.normpath(str(tmp_path / "sub"))
     assert db.rows["s"]["active_dir"] == os.path.normpath(str(tmp_path / "sub"))
-    assert "write_root" not in db.rows["s"]  # a move never widens write authority
     assert runtime.attached("s") == ad(tmp_path / "sub")
 
 

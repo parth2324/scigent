@@ -9,8 +9,8 @@ semantic_description: >
   Start SEVERAL sub-tasks CONCURRENTLY in the background; it returns handles IMMEDIATELY, not
   results, and each child reports back on a later turn.
 
-  Pass briefs=[{task, persona?, tool_allowlist?, active_dir?}, ...]; each brief spawns a scoped child
-  Mind like delegate_task (active_dir as there), and all of them run in parallel. Returns IMMEDIATELY with handles, not results:
+  Pass briefs=[{task, persona?, tool_allowlist?, active_dir?, contract?}, ...]; each brief spawns a
+  scoped child Mind like delegate_task (active_dir and contract as there), and all of them run in parallel. Returns IMMEDIATELY with handles, not results:
   {ok, background, n_launched, tasks:[{brief_index, background_task_id, status:"running"}],
   n_refused, refusals:[...]}. Each child delivers its own brief done-notice into a later turn as it
   finishes, exactly like delegate_task; the full output of any child is retrieved with

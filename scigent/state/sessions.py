@@ -28,3 +28,10 @@ def ensure_session_artifact_dir(session_id: str, *, config: ScigentConfig | None
     path = resolve_artifact_dir(session_id=session_id, config=config)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def ensure_scratchpad(artifact_dir: str | Path) -> Path:
+    """Return ``<artifact_dir>/scratchpad``, a session's always-writable work area, creating it if absent."""
+    path = Path(artifact_dir) / "scratchpad"
+    path.mkdir(parents=True, exist_ok=True)
+    return path

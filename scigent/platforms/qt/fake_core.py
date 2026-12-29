@@ -53,6 +53,7 @@ from scigent.platforms.qt.contracts import (
     ChildProgress,
     ChildSummary,
     CodeDevStatus,
+    ContractScope,
     ContextFill,
     CoreError,
     CoreStatus,
@@ -261,7 +262,7 @@ class FakeCore:
         #: request id -> open permission request (``raise_permission``); answered ones are dropped
         self._permissions: dict[str, PermissionPrompt] = {}
         #: session -> folder -> user-granted exclusive access contract
-        self._contracts: dict[str, dict[str, FolderContract]] = {}
+        self._contracts: dict[tuple[str, str], dict[str, FolderContract]] = {}
         #: code session -> its buffer counters (``set_code_buffer``); a missing entry is all flushed
         self._code_buffers: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, tuple]] = []  # facade call log, for tests
@@ -1113,7 +1114,7 @@ class FakeCore:
         self._post_resolution(prompt, "allowed" if allow else "denied", scope=scope, answered_by="user")
         return True
 
-    # ============================================================================== code sessions
+    # ============================================================================== active directory
     @staticmethod
     def _existing_dir(path: str | None, *, what: str) -> str:
         if not isinstance(path, str) or not path.strip() or not Path(path).is_absolute():
@@ -1127,22 +1128,19 @@ class FakeCore:
         with self._lock:
             self._require_session(session_id)
             summary = self._sessions.get(session_id)
-            child = self._children.get(session_id)
-            active_dir = summary.active_dir if summary is not None else (child.active_dir if child else None)
-            if not active_dir:
+            if summary is None:
                 return None
+            active_dir = summary.active_dir
             buf = dict(self._code_buffers.get(session_id, {}))
-            write_root = summary.write_root if summary is not None else None
         return CodeDevStatus(
             session_id=session_id,
             active_dir=active_dir,
-            write_root=write_root,
             root=buf.get("root", active_dir),
             pending_regions=int(buf.get("pending_regions", 0)),
             pending_bytes=int(buf.get("pending_bytes", 0)),
             failed_regions=int(buf.get("failed_regions", 0)),
             last_flush_ts=buf.get("last_flush_ts"),
-            dir_missing=not Path(active_dir).is_dir(),
+            dir_missing=bool(active_dir) and not Path(active_dir).is_dir(),
         )
 
     def _post_code_status(self, session_id: str) -> None:
@@ -1156,25 +1154,10 @@ class FakeCore:
             summary = self._sessions.get(session_id)
             if summary is None:
                 raise SessionNotFound(session_id)
-            if not summary.active_dir:
-                raise CoreError("Only a code session has a directory.")
             if self._is_busy(session_id):
                 raise CoreError("The directory can be changed once the current turn ends.")
-        logical = self._existing_dir(path, what="A code session")
+        logical = self._existing_dir(path, what="An active directory")
         summary = self._update_session(session_id, active_dir=logical)
-        self._post_code_status(session_id)
-        return summary
-
-    def set_write_root(self, session_id: str, path: str) -> SessionSummary:
-        self._log("set_write_root", session_id, path)
-        with self._lock:
-            summary = self._sessions.get(session_id)
-            if summary is None:
-                raise SessionNotFound(session_id)
-            if not summary.active_dir:
-                raise CoreError("Only a code session has a write root.")
-        logical = self._existing_dir(path, what="A write root")
-        summary = self._update_session(session_id, write_root=logical)
         self._post_code_status(session_id)
         return summary
 
@@ -1200,27 +1183,29 @@ class FakeCore:
         self._post_code_status(session_id)
         return self.get_code_dev_status(session_id)
 
-    def list_access_contracts(self, session_id: str) -> list[FolderContract]:
+    def list_access_contracts(self, owner: str, *, scope: ContractScope = "session") -> list[FolderContract]:
         with self._lock:
-            rows = list(self._contracts.get(session_id, {}).values())
-        return sorted(rows, key=lambda c: c.folder.lower())
+            rows = list(self._contracts.get((scope, owner), {}).values())
+        return sorted(rows, key=lambda c: c.path.lower())
 
-    def grant_access_contract(self, session_id: str, folder: str, *, write: bool = False) -> FolderContract:
-        self._log("grant_access_contract", session_id, folder, write)
-        if not isinstance(folder, str) or not folder.strip() or not Path(folder).is_absolute():
-            raise CoreError(f"a contract needs an absolute folder path, got {folder!r}")
-        logical = os.path.normpath(folder)
+    def grant_access_contract(
+        self, owner: str, path: str, *, write: bool = False, scope: ContractScope = "session"
+    ) -> FolderContract:
+        self._log("grant_access_contract", owner, path, write, scope)
+        if not isinstance(path, str) or not path.strip() or not Path(path).is_absolute():
+            raise CoreError(f"a contract needs an absolute path, got {path!r}")
+        logical = os.path.normpath(path)
         if write and Path(logical).parent == Path(logical):
             raise CoreError(f"a system path cannot be granted for writing: {logical}")
-        contract = FolderContract(session_id, logical, bool(write), time.time())
+        contract = FolderContract(owner, logical, bool(write), time.time(), scope)
         with self._lock:
-            self._contracts.setdefault(session_id, {})[logical] = contract
+            self._contracts.setdefault((scope, owner), {})[logical] = contract
         return contract
 
-    def revoke_access_contract(self, session_id: str, folder: str) -> bool:
-        self._log("revoke_access_contract", session_id, folder)
+    def revoke_access_contract(self, owner: str, path: str, *, scope: ContractScope = "session") -> bool:
+        self._log("revoke_access_contract", owner, path, scope)
         with self._lock:
-            return self._contracts.get(session_id, {}).pop(os.path.normpath(folder), None) is not None
+            return self._contracts.get((scope, owner), {}).pop(os.path.normpath(path), None) is not None
 
     # ============================================================================== stored data
     # Sample tables in an in-memory SQLite DB, browsed through the SAME read-only module RealCore uses

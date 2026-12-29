@@ -6,11 +6,9 @@ the session's privileges (``authority.check("cd", ...)``):
 
 - a root session may ``cd`` anywhere inside its scope or a user contract; elsewhere the permission
   broker asks the user for an access contract (``ACCESS_CONTRACT_REQUIRED``);
-- a child may ``cd`` above its spawn directory only as far as its parent's privileges allow (Q2),
-  otherwise ``OUTSIDE_PARENT_SCOPE``.
+- a delegated child never moves: its directory is fixed at spawn (``CHILD_DIR_FIXED``).
 
-``cd`` changes nothing on disk, so it is allowed in every autonomy mode (no step-budget charge) and it
-never widens write authority: the write root stays where the user put it.
+``cd`` changes nothing on disk, so it is allowed in every autonomy mode (no step-budget charge).
 
 Result shape (pinned)::
 
@@ -48,6 +46,8 @@ from scigent.code_dev.workspace.context import active_dir_or_none
 
 __all__ = [
     "CD_NOT_SAVED",
+    "CHILD_DIR_FIXED",
+    "CHILD_DIR_FIXED_HINT",
     "CODE_DEV_UNAVAILABLE",
     "CdBackend",
     "change_directory",
@@ -63,6 +63,12 @@ Not yet in ``interfaces.ERROR_CODES`` (K0's file); Wave 5 moves it there."""
 
 CD_NOT_SAVED = "CD_NOT_SAVED"
 """The move was allowed but could not be recorded; the session stays where it was."""
+
+CHILD_DIR_FIXED = "CHILD_DIR_FIXED"
+"""A delegated child's active directory is fixed at spawn."""
+
+#: Model-facing; also ``set_active_dir``'s child refusal (``scigent.tools.active_dir``).
+CHILD_DIR_FIXED_HINT = "a delegated session keeps the directory it was given; work there or report back"
 
 T = TypeVar("T")
 
@@ -138,6 +144,7 @@ _HINTS: dict[str, str] = {
     ),
     BROKER_DENIED: "moving there was not approved",
     CD_NOT_SAVED: "the move could not be recorded; you are still in your previous directory",
+    CHILD_DIR_FIXED: CHILD_DIR_FIXED_HINT,
 }
 _NOT_A_DIRECTORY_HINT = "no such directory; check the path with list_dir"
 
@@ -189,6 +196,8 @@ async def change_directory_async(
     view = be.access_view(sid) if sid else None
     if view is None:
         return _refuse(CODE_DEV_UNAVAILABLE, raw)
+    if view.scope.is_child:
+        return _refuse(CHILD_DIR_FIXED, raw)
     cur = _current(view)
     if cur is None:
         return _refuse(

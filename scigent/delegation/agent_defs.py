@@ -321,12 +321,13 @@ def definition_tool_names(
 
 
 def _check_tools(tools: Sequence[str], *, delegation_granted: Iterable[str] = ()) -> None:
-    from scigent.delegation.spawn import _HOST_ONLY_TOOLS, _NO_CHILD_TOOLS
+    from scigent.agents.capability_policy import HOST_ONLY_TOOL_NAMES
+    from scigent.delegation.spawn import _NO_CHILD_TOOLS
 
     # X3: a delegation tool may appear only when the spawn path granted it to a child holding a depth
     # budget (``spawn._with_delegation_grant``, passed as ``delegation_granted``); the gate re-checks
     # every call. CLI dispatch builtins and host-only tools never may.
-    refused = (_NO_CHILD_TOOLS - set(delegation_granted)) | set(_HOST_ONLY_TOOLS)
+    refused = (_NO_CHILD_TOOLS - set(delegation_granted)) | HOST_ONLY_TOOL_NAMES
     forbidden_mcp = {f"{MCP_TOOL_PREFIX}{n}" for n in refused}
     bad = sorted(t for t in tools if t in _FORBIDDEN_BUILTINS or t in forbidden_mcp)
     if bad:
@@ -514,4 +515,5 @@ def render_child_runtime_block(
         session_id=child_session_id,
         active_agent_id=persona or ADHOC_AGENT_ID,
         role=resolve_access_context(config).role,
+        access_paths=prompt_assembly.render_access_paths(child_session_id),
     )

@@ -1411,7 +1411,7 @@ class ScigentGateway:
                         session_id,
                         cap,
                     )
-        self._code_dev_bind(agent.session_id, row=row, new_root_dir=new_root_dir)
+        self._code_dev_bind(agent.session_id, manifest=manifest, row=row, new_root_dir=new_root_dir)
         return agent
 
     # ---------- code-dev sessions (plan I6) ----------
@@ -1419,9 +1419,8 @@ class ScigentGateway:
     def _code_dev_root_dir(
         self, ctx: GatewayContext, *, session_id: str | None, manifest: AgentManifest | None
     ) -> ActiveDir | None:
-        """The validated directory of a NEW code-dev root, else ``None``. Refuses (``ActiveDirError``)
-        a code-dev root without one, a directory on any other persona or on a resume, and a store
-        that cannot persist it, all before the session row exists."""
+        """The validated starting directory of a NEW root, else ``None``; refuses (``ActiveDirError``) a
+        code-dev root without one, a directory on a resume, and a store that cannot persist it."""
         from scigent.code_dev import integration as cdi
 
         if session_id is not None:
@@ -1430,21 +1429,29 @@ class ScigentGateway:
                     cdi.ACTIVE_DIR_UNEXPECTED, "active_dir is valid only when creating a new session"
                 )
             return None
-        if not cdi.is_code_dev_manifest(manifest):
-            if ctx.active_dir is not None:
-                raise cdi.ActiveDirError(cdi.ACTIVE_DIR_UNEXPECTED, "Only a code session takes a directory.")
+        if ctx.active_dir is None and not cdi.is_code_dev_manifest(manifest):
             return None
         active_dir = cdi.validate_root_dir(ctx.active_dir)
         if not cdi.can_persist(self._state_db):
             raise cdi.ActiveDirError(cdi.ACTIVE_DIR_NOT_SAVED, "This install cannot store session directories yet.")
         return active_dir
 
-    def _code_dev_bind(self, session_id: str, *, row: Mapping[str, Any] | None, new_root_dir: ActiveDir | None) -> None:
-        """Persist a new root's directory, then attach a code session to the runtime (refcount only)."""
+    def _code_dev_bind(
+        self,
+        session_id: str,
+        *,
+        manifest: AgentManifest | None,
+        row: Mapping[str, Any] | None,
+        new_root_dir: ActiveDir | None,
+    ) -> None:
+        """Persist a new root's directory, then attach a code-dev persona's session (refcount only)."""
         from scigent.code_dev import integration as cdi
 
         if new_root_dir is not None:
             cdi.persist_root_dir(self._state_db, session_id, new_root_dir)
+        if not cdi.is_code_dev_manifest(manifest):
+            return
+        if new_root_dir is not None:
             cdi.attach(session_id, new_root_dir, config=self.config)
         elif row is not None:
             cdi.attach_row(session_id, row, config=self.config)
@@ -1457,18 +1464,12 @@ class ScigentGateway:
         cdi.detach(session_id)
 
     def set_active_dir(self, session_id: str, path: str) -> str:
-        """User-driven change of a code session's directory; returns the stored logical path.
-
-        Refused mid-turn (``SessionBusyError``: the turn lock is taken non-blocking, and live ingress
-        counts as busy), on a session that is not a code session and for an unusable directory
-        (``ActiveDirError``). A ``cd`` by the model goes through ``change_directory`` instead."""
+        """User-driven change of a session's active directory; returns the stored logical path (refused
+        mid-turn with ``SessionBusyError``, for an unusable directory with ``ActiveDirError``)."""
         from scigent.code_dev import integration as cdi
 
-        row = self._state_db.get_session(session_id)
-        if row is None:
+        if self._state_db.get_session(session_id) is None:
             raise SessionNotFoundError(session_id)
-        if cdi.row_active_dir(row) is None:
-            raise cdi.ActiveDirError(cdi.ACTIVE_DIR_UNEXPECTED, "Only a code session has a directory.")
         new_dir = cdi.validate_root_dir(path)
         lock = self.lock_for(session_id)
         if not lock.acquire(blocking=False):

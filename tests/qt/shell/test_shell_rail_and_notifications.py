@@ -362,7 +362,7 @@ def test_new_project_dialog_creates_and_files(qtbot, rail, fake_core) -> None:
 
 def test_project_menu_rename_and_delete_keep_sessions(qtbot, rail, fake_core) -> None:
     menu = rail.build_project_menu("proj_hypoxia")
-    assert [a.text() for a in menu.actions()] == ["Rename Project…", "Delete Project…"]
+    assert [a.text() for a in menu.actions()] == ["Rename Project…", "Access Contracts…", "Delete Project…"]
     menu.deleteLater()
     dlg = rail.prompt_rename_project("proj_hypoxia")
     assert dlg.textValue() == "Hypoxia"
@@ -380,6 +380,22 @@ def test_project_menu_rename_and_delete_keep_sessions(qtbot, rail, fake_core) ->
     qtbot.waitUntil(lambda: all(r[1] != "Low oxygen" for r in _rows(rail)), timeout=3000)
     qtbot.waitUntil(lambda: rail.model.summary("sess_lactate").project_id is None, timeout=3000)
     assert {"sess_lactate", "sess_fanout"} <= set(rail.visible_session_ids())
+
+
+def test_project_access_contracts_dialog_grants_to_the_project(qtbot, rail, fake_core, tmp_path) -> None:
+    dlg = rail.open_project_contracts("proj_hypoxia")
+    assert dlg is not None and dlg.windowTitle().endswith("Hypoxia")
+    section = dlg.section
+    assert section.scope == "project"
+    target = tmp_path / "notes.txt"
+    target.write_text("x", encoding="utf-8")
+    section.choose_file = lambda: str(target)
+    section.grant_file_button.click()
+    qtbot.waitUntil(lambda: section.table.topLevelItemCount() == 1, timeout=3000)
+    assert section.table.topLevelItem(0).text(1) == "Read only"
+    assert [c.path for c in fake_core.list_access_contracts("proj_hypoxia", scope="project")] == [str(target)]
+    assert fake_core.list_access_contracts("proj_hypoxia") == []
+    dlg.close()
 
 
 def test_logo_click_and_meter_click_are_relayed(qtbot, rail) -> None:

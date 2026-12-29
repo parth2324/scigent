@@ -54,10 +54,10 @@ class ActiveDir:
 
 @dataclass(frozen=True, slots=True)
 class AccessContract:
-    """A user-granted, exclusive grant to reach ``logical`` and every subfolder (Q1).
+    """A user-granted reach over ``logical``: a folder and every subfolder, or one file.
 
-    Only the user creates one (never a tool). ``write`` False means read-only access outside the
-    active dir. Children inherit their parent's contracts and may only narrow them (Q2)."""
+    Only the user creates one (never a tool). ``write`` False means read-only access. Children inherit
+    their parent's contracts and may only narrow them."""
 
     logical: str
     key: DirKey

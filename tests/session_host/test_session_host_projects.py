@@ -245,3 +245,35 @@ def test_sort_keys_are_read_and_written_for_the_caller_without_locks(host: Any, 
     assert host.project_session_sort_keys(1) == []
     assert host.set_session_sort_keys({"s1": 0.0}) == {"updated": 0}
     assert host.set_project_sort_keys({pid: 0.0}) == {"updated": 0}
+
+
+def test_access_contract_endpoints(host: Any, db: _ProjectDB, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from scigent.permissions import access
+    from scigent.permissions.broker import BrokerPorts, PermissionBroker, install_broker
+    from scigent.permissions.state import PermissionState
+    from scigent.session_host import HostRefused
+
+    monkeypatch.setattr(access, "_ports", access._Ports(project_of=lambda sid: str(db.sessions[sid])))  # noqa: SLF001
+    monkeypatch.setattr(db, "get_session", lambda sid: {"id": sid} if sid in db.sessions else None, raising=False)
+    install_broker(PermissionBroker(PermissionState.memory(), BrokerPorts(ancestors=lambda sid: [sid])))
+    try:
+        folder, attached = str(tmp_path / "data"), str(tmp_path / "notes.txt")
+        granted = host.grant_project_contract(1, folder, write=True)
+        assert granted["path"] == os.path.normpath(folder) and granted["write"] is True
+        assert [c["path"] for c in host.list_project_contracts(1)["data"]] == [os.path.normpath(folder)]
+        host.grant_session_contract("s1", attached)
+        res = access.resolver()
+        assert res.may_write("s1", os.path.join(folder, "x.csv")) and res.may_read("s1", attached)
+        assert not res.may_write("s1", attached)  # a session contract defaults to read-only
+        assert host.revoke_project_contract(1, folder) == {"revoked": True}
+        assert host.list_project_contracts(1)["data"] == []
+        with pytest.raises(HostRefused) as missing:
+            host.list_project_contracts(99)
+        assert missing.value.code == "not_found"
+        with pytest.raises(HostRefused) as bad:
+            host.grant_project_contract(1, "relative/path")
+        assert bad.value.code == "invalid"
+    finally:
+        install_broker(None)

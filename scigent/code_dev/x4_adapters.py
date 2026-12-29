@@ -6,8 +6,8 @@ functions here:
 - :func:`broker_ask` - ask the permission broker (X4/T2). Stub: deny with :data:`BROKER_DENIED`.
 - :func:`get_mode` - the session's persisted autonomy mode 0-3 (X4/H5). Stub: ``None`` (unknown,
   so no mode limits apply).
-- :func:`get_access_contracts` - the user-granted exclusive access contracts of a session (Q1),
-  already narrowed by inheritance (Q2). Stub: none.
+- :func:`get_access_contracts` - the session's reach entries (scratchpad and user-granted access
+  contracts, a child's already narrowed by inheritance). Stub: none.
 
 The integration wave wires the real services by calling :func:`install` once at startup; nothing
 else changes. Tests install fakes and call :func:`reset`. The adapters never assume which model
@@ -129,8 +129,8 @@ def get_mode(session_id: str) -> int | None:
 
 
 def get_access_contracts(session_id: str) -> tuple[AccessContract, ...]:
-    """User-granted contracts of ``session_id`` (effective, i.e. already narrowed to the parent's).
-    A failing source yields none (fail closed: no extra access)."""
+    """Reach entries of ``session_id`` (scratchpad and effective contracts, already narrowed to the
+    parent's). A failing source yields none (fail closed: no extra access)."""
     try:
         value = _contracts(session_id)
     except Exception:  # noqa: BLE001

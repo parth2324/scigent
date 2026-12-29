@@ -111,6 +111,43 @@ def _is_within(child: Path, parent: Path) -> bool:
     return child == parent or parent in child.parents
 
 
+# Scigent's own authorization and config state under SCIGENT_HOME: persona and tool manifests (home,
+# per-user and per-project), the role marker, quarantine and the home env file. Skill roots stay writable.
+_STATE_NAMES = frozenset({"agents", "tools", "role", "quarantine", ".env"})
+
+
+def is_scigent_state_path(path: str | os.PathLike[str]) -> bool:
+    """True if ``path`` (realpath-resolved) is Scigent's own authorization state: the settings folder
+    (``permissions.json``, autonomy settings) or a manifest, role or quarantine root under SCIGENT_HOME."""
+    from scigent.runtime.autonomy import settings_dir
+
+    real = Path(os.path.realpath(path))
+    if _is_within(real, Path(os.path.realpath(settings_dir()))):
+        return True
+    home = Path(os.path.realpath(os.environ.get("SCIGENT_HOME") or Path.home() / ".scigent"))
+    try:
+        parts = [p.lower() if os.name == "nt" else p for p in real.relative_to(home).parts]
+    except ValueError:
+        return False
+    if not parts:
+        return False
+    if parts[0] in _STATE_NAMES:
+        return True
+    if len(parts) < 3 or parts[0] != "users":
+        return False
+    manifests = ("agents", "tools")
+    return parts[2] in manifests or (len(parts) > 4 and parts[2] == "projects" and parts[4] in manifests)
+
+
+def is_protected_write_path(path: str | os.PathLike[str]) -> bool:
+    """True if no tool may write ``path`` whatever the session's reach: an agent settings file, a
+    :data:`DENY_PREFIXES` tree or Scigent's own state (:func:`is_scigent_state_path`)."""
+    if is_agent_settings_path(path):
+        return True
+    real = Path(os.path.realpath(path))
+    return any(_is_within(real, bad) for bad in DENY_PREFIXES) or is_scigent_state_path(real)
+
+
 # Agent settings files (see the module docstring). ``settings`` + any ``.local``-style infix +
 # ``.json``, directly under a ``.claude`` directory. Compared case-folded; on Windows the trailing
 # dots/spaces and an NTFS stream suffix (``settings.json::$DATA``) the filesystem ignores are dropped
@@ -240,24 +277,29 @@ class WritePolicy:
         roots = tuple(Path(os.path.realpath(r)) for r in raw)
         return cls(roots=roots, cwd=Path(os.path.realpath(artifact_dir)))
 
-    def check_write(self, path: str) -> Decision:
-        """Permit a write only if ``path`` resolves inside a sanctioned root."""
+    def protected(self, path: str) -> Decision | None:
+        """The deny for an invalid, agent-settings or protected-prefix target that no root lifts, else ``None``."""
         if not path or not isinstance(path, str):
             return deny("write denied: empty or invalid path")
-
         candidate = Path(path)
         if not candidate.is_absolute():
             candidate = self.cwd / candidate
-        real = Path(os.path.realpath(candidate))
-
         if is_agent_settings_path(candidate):
             return deny(AGENT_SETTINGS_DENIED.format(what=f"'{path}'"))
-
+        real = Path(os.path.realpath(candidate))
         for bad in DENY_PREFIXES:
             if _is_within(real, bad):
                 return deny(f"write denied (protected path): {real}")
+        if is_scigent_state_path(real):
+            return deny(f"write denied (Scigent's own settings, manifests or permissions): {real}")
+        return None
 
+    def check_write(self, path: str) -> Decision:
+        """Permit a write only if ``path`` resolves inside a sanctioned root."""
+        refused = self.protected(path)
+        if refused is not None:
+            return refused
+        real = Path(os.path.realpath(self.cwd / path))
         if is_within_any(real, self.roots):
             return ALLOW
-
         return deny(f"write denied (outside sandbox): {real}")

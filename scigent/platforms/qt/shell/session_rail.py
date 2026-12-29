@@ -58,6 +58,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDialog,
     QInputDialog,
     QListView,
     QMenu,
@@ -1017,10 +1018,20 @@ class SessionRail(QWidget):
         rename = QAction("Rename Project…", menu)
         rename.triggered.connect(lambda: self.prompt_rename_project(project_id))
         menu.addAction(rename)
+        contracts = QAction("Access Contracts…", menu)
+        contracts.triggered.connect(lambda: self.open_project_contracts(project_id))
+        menu.addAction(contracts)
         delete = QAction("Delete Project…", menu)
         delete.triggered.connect(lambda: self.delete_project(project_id))
         menu.addAction(delete)
         return menu
+
+    def open_project_contracts(self, project_id: str) -> QDialog | None:
+        """Open the project's access contracts (read or read-write paths its sessions inherit)."""
+        from scigent.platforms.qt.permissions.contracts_section import open_project_contracts
+
+        name = next((p.name for p in self._projects if p.id == project_id), None)
+        return None if name is None else open_project_contracts(self._core, project_id, name, self)
 
     def _build_move_menu(self, session_id: str, parent: QMenu) -> QMenu:
         sub = QMenu("Move to Project", parent)

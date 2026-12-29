@@ -15,7 +15,6 @@ import pytest
 
 from scigent.code_dev import authority, session_dir, x4_adapters
 from scigent.code_dev.interfaces import (
-    ACCESS_CONTRACT_REQUIRED,
     OUTSIDE_PARENT_SCOPE,
     AccessContract,
     ActiveDir,
@@ -24,6 +23,8 @@ from scigent.code_dev.interfaces import (
 from scigent.code_dev.session_dir import ActiveDirView, SessionDirectory
 from scigent.code_dev.workspace import cd_tool
 from scigent.code_dev.workspace.active_dir import make_active_dir
+from scigent.permissions.access import AccessResolver
+from scigent.permissions.state import PermissionState
 
 
 class Rows:
@@ -42,6 +43,22 @@ class Clock:
 
     def __call__(self) -> float:
         return self.t
+
+
+def wire_reach(rows: Rows) -> None:
+    """Serve the x4 contracts from a real resolver over ``rows`` (the production one-reach path)."""
+
+    def ancestors(sid: str) -> list[str]:
+        out: list[str] = []
+        pid = (rows.rows.get(sid) or {}).get("parent_session_id")
+        while pid and pid not in out:
+            out.append(pid)
+            pid = (rows.rows.get(pid) or {}).get("parent_session_id")
+        return out
+
+    active_dir_of = lambda s: (rows.rows.get(s) or {}).get("active_dir")  # noqa: E731
+    res = AccessResolver(PermissionState.memory(), ancestors=ancestors, active_dir_of=active_dir_of)
+    x4_adapters.install(contracts=res.reach)
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +81,7 @@ def tree(tmp_path: Any) -> dict[str, str]:
 
 
 def host_row(tree: dict[str, str], **kw: Any) -> dict[str, Any]:
-    row = {"active_dir": tree["root"], "write_root": tree["root"], "active_agent_id": "code_dev"}
+    row = {"active_dir": tree["root"], "active_agent_id": "code_dev"}
     row.update(kw)
     return row
 
@@ -72,7 +89,6 @@ def host_row(tree: dict[str, str], **kw: Any) -> dict[str, Any]:
 def child_row(tree: dict[str, str], **kw: Any) -> dict[str, Any]:
     row = {
         "active_dir": tree["a"],
-        "write_root": tree["a"],
         "parent_session_id": "host",
         "active_agent_id": "code_dev",
     }
@@ -99,32 +115,15 @@ def test_non_code_unknown_and_failing_sources_resolve_to_none(tree: dict[str, st
 
 
 def test_root_view_fields(tree: dict[str, str]) -> None:
-    d = SessionDirectory(Rows({"host": host_row(tree)}))
-    view = d.resolve("host")
+    rows = Rows({"host": host_row(tree)})
+    wire_reach(rows)
+    view = SessionDirectory(rows).resolve("host")
     assert isinstance(view, ActiveDirView)
     assert view.active_dir == make_active_dir(tree["root"])
-    assert view.write_root == make_active_dir(tree["root"])
     assert view.root == dir_key(tree["root"])  # default root_of: the dir itself
     assert view.session_id == "host" and view.parent_session_id is None
     assert view.access.active_dir == tree["root"]
-    assert view.access.scope.root == tree["root"] and view.access.scope.parent is None
-
-
-def test_write_root_never_falls_back_to_the_movable_active_dir(tree: dict[str, str]) -> None:
-    rows = Rows(
-        {
-            "floor": host_row(tree, active_dir=tree["a"], write_root=None, active_dir_floor=tree["root"]),
-            "none": host_row(tree, write_root=None),
-        }
-    )
-    d = SessionDirectory(rows)
-    floor = d.resolve("floor")
-    assert floor is not None and floor.write_root == make_active_dir(tree["root"])
-    none = d.resolve("none")
-    assert none is not None and none.write_root is None and none.access.scope.root is None
-    # with no own root, a write in the active dir is not pre-approved
-    decision = authority.check("write", os.path.join(tree["root"], "x.py"), none.access, 1)
-    assert decision.verdict == "ask" and decision.code == ACCESS_CONTRACT_REQUIRED
+    assert view.access.scope.owns(tree["root"], write=True) and not view.access.scope.is_child
 
 
 def test_root_of_is_used_and_its_failure_falls_back(tree: dict[str, str]) -> None:
@@ -149,25 +148,22 @@ def test_contracts_come_from_the_x4_adapter(tree: dict[str, str]) -> None:
 
 
 # --------------------------------------------------------------------------------------------
-# Children (Q2): bounded by the parent's privileges
+# Children: bounded by their reach (inherited and narrowed by the resolver)
 # --------------------------------------------------------------------------------------------
 
 
-def test_child_scope_links_parent_and_bounds_reach(tree: dict[str, str]) -> None:
+def test_child_scope_is_bounded_by_its_reach(tree: dict[str, str]) -> None:
     rows = Rows({"host": host_row(tree), "child": child_row(tree)})
+    wire_reach(rows)
     view = SessionDirectory(rows).resolve("child")
     assert view is not None and view.parent_session_id == "host"
-    scope = view.access.scope
-    assert scope.parent is not None and scope.parent.root == tree["root"]
-    # reading / cd above its own dir, inside the parent's: allowed
-    assert authority.check("cd", tree["root"], view.access, 1).allowed
-    # beyond the parent's privileges: hard deny
-    out = authority.check("cd", tree["elsewhere"], view.access, 1)
-    assert out.verdict == "deny" and out.code == OUTSIDE_PARENT_SCOPE
-    # writes in its own dir are pre-approved; in the parent's dir they go to the ancestor walk
+    assert view.access.scope.is_child
     assert authority.check("write", os.path.join(tree["a"], "x.py"), view.access, 1).allowed
+    for target in (tree["root"], tree["elsewhere"]):
+        out = authority.check("cd", target, view.access, 1)
+        assert out.verdict == "deny" and out.code == OUTSIDE_PARENT_SCOPE
     up = authority.check("write", os.path.join(tree["root"], "x.py"), view.access, 1)
-    assert up.verdict == "ask" and up.category == "write_outside"
+    assert up.verdict == "deny" and up.code == OUTSIDE_PARENT_SCOPE
 
 
 def test_grandchild_chain_and_cycle_bound(tree: dict[str, str]) -> None:
@@ -175,18 +171,18 @@ def test_grandchild_chain_and_cycle_bound(tree: dict[str, str]) -> None:
         {
             "host": host_row(tree),
             "child": child_row(tree),
-            "grand": child_row(tree, active_dir=tree["deep"], write_root=tree["deep"], parent_session_id="child"),
+            "grand": child_row(tree, active_dir=tree["deep"], parent_session_id="child"),
             "loop1": host_row(tree, parent_session_id="loop2"),
             "loop2": host_row(tree, parent_session_id="loop1"),
         }
     )
+    wire_reach(rows)
     d = SessionDirectory(rows)
     grand = d.resolve("grand")
-    assert grand is not None
-    assert grand.access.scope.parent.parent.root == tree["root"]  # type: ignore[union-attr]
-    assert authority.check("read", tree["root"], grand.access, 1).allowed
+    assert grand is not None and grand.access.scope.is_child
+    assert grand.access.scope.owns(tree["deep"], write=True) and not grand.access.scope.owns(tree["a"], write=True)
     looped = d.resolve("loop1")  # terminates despite the cycle
-    assert looped is not None and looped.access.scope.parent is not None
+    assert looped is not None and looped.access.scope.is_child
 
 
 # --------------------------------------------------------------------------------------------
@@ -205,9 +201,9 @@ def test_ttl_cache_and_descendant_invalidation(tree: dict[str, str]) -> None:
     assert d.resolve("child") is not first
     assert rows.calls["child"] == 2
     d.resolve("host")
-    rows.rows["host"]["write_root"] = tree["tmp"]  # the user widened the host's root
-    d.invalidate("host")  # drops host AND the cached child (its scope embeds the host's)
-    assert d.resolve("child").access.scope.parent.root == tree["tmp"]  # type: ignore[union-attr]
+    rows.rows["host"]["active_dir"] = tree["tmp"]  # the host moved
+    d.invalidate("host")  # drops host AND the cached child
+    assert d.resolve("child") is not first
     d.invalidate()
     calls = rows.calls["child"]
     d.resolve("child")
@@ -258,15 +254,16 @@ def test_change_directory_through_the_backend(tree: dict[str, str]) -> None:
     def persist(sid: str, logical: str) -> None:
         rows.rows[sid]["active_dir"] = logical
 
+    wire_reach(rows)
     d = SessionDirectory(rows, persist=persist, runtime=FakeRuntime(log))
     assert isinstance(d, cd_tool.CdBackend)
-    ok = asyncio.run(cd_tool.change_directory_async("deep", session_id="child", backend=d))
-    assert ok == {"ok": True, "active_dir": tree["deep"], "previous": tree["a"]}
-    assert log == [f"move:child:{tree['deep']}"]
-    up = asyncio.run(cd_tool.change_directory_async("../..", session_id="child", backend=d))
-    assert up["ok"] is True and up["active_dir"] == tree["root"]  # inside the parent's reach (Q2)
-    out = asyncio.run(cd_tool.change_directory_async(tree["elsewhere"], session_id="child", backend=d))
-    assert out["ok"] is False and out["error"] == OUTSIDE_PARENT_SCOPE
+    for target in ("deep", "../..", tree["elsewhere"]):  # a child's directory is fixed at spawn
+        out = asyncio.run(cd_tool.change_directory_async(target, session_id="child", backend=d))
+        assert out["ok"] is False and out["error"] == cd_tool.CHILD_DIR_FIXED
+    assert log == []
+    ok = asyncio.run(cd_tool.change_directory_async(tree["a"], session_id="host", backend=d))
+    assert ok == {"ok": True, "active_dir": tree["a"], "previous": tree["root"]}
+    assert log == [f"move:host:{tree['a']}"]
     assert asyncio.run(cd_tool.change_directory_async(".", session_id="nobody", backend=d))["ok"] is False
 
 
