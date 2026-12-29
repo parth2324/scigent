@@ -189,7 +189,7 @@ def load_host_identity() -> str:
     return load_prompt(
         "scigent_host.system_prompt.md",
         default=(
-            "You are Scigent, an expert computational biologist "
+            "You are Scigent, an expert computational scientist "
             "and software engineer. You can analyze code and run Python analyses. "
             "Be direct, precise, and cite specific files / line numbers.\n\n"
             "**Communication:** Put the answer, number, or verdict in sentence one. Be direct, "
@@ -210,7 +210,8 @@ def load_l9_reminders() -> str:
         # deliberately carries just the gated hard-line concepts — the authoritative content is the .md.
         default=(
             f"{L9_HARD_LINES_HEADING}\n"
-            "- **Pseudobulk DE only** — never single-cell Wilcoxon between conditions.\n"
+            "- **Test at the experimental unit** — aggregate sub-units (e.g. pseudobulk) before "
+            "comparing conditions; never single-cell Wilcoxon between conditions.\n"
             f"{L9_FIGURE_HARD_LINE}\n"
             "- **The authoritative brief is an authority ceiling** — it fixes the question, "
             "requested deliverable, and explicit run shape. A dollar figure is not an instruction; "

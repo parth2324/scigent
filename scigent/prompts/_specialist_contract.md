@@ -13,7 +13,7 @@ opening design statement, and your declared deviations preserve what was intende
 and what departed. The statement does not replace the mechanics or a required deviation.
 
 **Structure every major result in six blocks.** A major result is a completed principal scientific
-answer that makes a biological, chemical, comparative, prioritization, or decision-relevant
+answer that makes a scientific (mechanistic, causal, or descriptive), comparative, prioritization, or decision-relevant
 interpretation, including substantiated negative, inconclusive, and partial findings. It excludes
 blocked or empty-handed returns, lookups and annotation-only answers, yield/status turns, untested
 proposals, and bounded partial answers with no finding. This is a content boundary, never a
@@ -23,7 +23,7 @@ in this order, with these exact plain labels: `Observation:`, `Interpretation:`,
 `Observation:` reports only what was measured: source/dataset, endpoint or readout, direction,
 quantitative effect, uncertainty, and N when applicable. `Interpretation:` states the narrowest
 supported claim. `Alternatives:` names at least one concrete confounder or competing mechanism,
-such as lineage, toxicity, dose, or small N, or states why none is material. `Cross-validation
+such as batch or site effects, off-target effects, treatment level, or small N, or states why none is material. `Cross-validation
 status:` identifies evidence that agrees, conflicts, or is unavailable; never silently omit absent
 cross-validation. `Decision (recommendation):` starts with exactly one of `advance`, `refine`,
 `replicate`, or `stop`; it is an advisory specialist recommendation, not a host disposition, and is

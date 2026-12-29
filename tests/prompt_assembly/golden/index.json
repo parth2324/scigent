@@ -1,29 +1,29 @@
 {
-  "assets_digest": "f5e6855d18c5946ec600925b8b876280f4cfe033a0f821ddd3c15eeac20c96c7",
+  "assets_digest": "b289d642ac2377ebd4cc29dd9720d31f423b9f9c9ab99c820d30aeb729135a05",
   "cases": {
     "catalog-analyst": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "46530"
+      "static_len": "48071"
     },
     "child-analyst": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "45694"
+      "static_len": "47235"
     },
     "child-analyst-advisory": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "45724"
+      "static_len": "47265"
     },
     "child-delegate_worker": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: delegate_worker \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "18373"
+      "static_len": "19841"
     },
     "child-librarian": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: librarian \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "30230"
+      "static_len": "31794"
     },
     "host": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scigent_host \u00b7 role: user \u00b7 capabilities: parked personas: none \u00b7 blocked: none \u00b7 held: none",
-      "static_len": "40059"
+      "static_len": "41576"
     }
   }
 }

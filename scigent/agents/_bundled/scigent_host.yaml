@@ -1,7 +1,7 @@
 name: scigent_host
 slash: null
 display_description: >-
-  Interactive computational-biology orchestrator — clarifies the question, plans the work, keeps the
+  Interactive scientific research orchestrator — clarifies the question, plans the work, keeps the
   session ledger, and delegates analysis to specialists.
 description: >-
   Default Scigent persona — orchestrator scope, scientific tone, all gates on.

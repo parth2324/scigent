@@ -17,9 +17,9 @@ reviewer_scope_evidence: >-
 version: 1.1.0
 tags: [reviewer, gate, analysis, methodology]
 is_review_agent: true
-system_prompt_path: prompts/reviewer_base.md
+system_prompt_path: prompts/reviewer.entry.system_prompt.md
                                    # SOFT-3163: DEAD WIRING, kept only so the manifest names its
-                                   # asset. The entry gate reads reviewer_base.md by CONSTRUCTED PATH
+                                   # asset. The entry gate reads reviewer.entry.system_prompt.md by CONSTRUCTED PATH
                                    # (gates._reviewer_prompt_path/_load_base_rubric), not via
                                    # registry.system_prompt_for(). Editing this field changes nothing.
                                    # That is deliberate, not an oversight: the entry gate is the only
@@ -29,7 +29,7 @@ system_prompt_path: prompts/reviewer_base.md
                                    # Move the asset and you must update gates.py, not this line. A
                                    # structural test pins that this path and the gate's path name the
                                    # same file.
-completion_rubric_path: prompts/reviewer_completion_analysis.md
+completion_rubric_path: prompts/reviewer.exit.system_prompt.md
                                    # SOFT-2707: the completion-review rubric this persona supplies when
                                    # a worker names it in completion_review_rubric (the analyst does).
                                    # LIVE wiring: review/completion_cycle.py reads it through
@@ -39,7 +39,7 @@ completion_rubric_path: prompts/reviewer_completion_analysis.md
 capability_profile: inert          # SOFT-2400: prompt-only; no production path gives it tools
 tool_scope: []                     # text-only; reviewer doesn't dispatch tools
 tool_reachable: []                 # HARD - prompt container. gates.py ASSEMBLES the entry-gate system
-                                   # prompt (reviewer_base.md + the armed tool's review_guidance/curated
+                                   # prompt (reviewer.entry.system_prompt.md + the armed tool's review_guidance/curated
                                    # slice, SOFT-2514) and sends role="reviewer" with tools=None
                                    # (SOFT-2346); the completion cycle borrows the completion rubric and
                                    # never builds an agent.

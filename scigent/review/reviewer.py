@@ -2,7 +2,7 @@
 
 ``Reviewer`` owns the shared invoke → parse → classify machine. It is deliberately
 free of any ``scigent.kernel`` import so it can sit below the kernel.
-The two *rubrics* stay where they are: the entry gate assembles ``reviewer_base.md`` +
+The two *rubrics* stay where they are: the entry gate assembles ``reviewer.entry.system_prompt.md`` +
 the armed tool's guidance and passes it with the plan; the exit gate passes
 a completion rubric + the deliverable/evidence. The
 per-rubric verdict coercion (green/yellow/red vs passed/flagged) also stays with

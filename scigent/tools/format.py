@@ -78,7 +78,7 @@ class ToolManifest(BaseModel):
     data_class: str | None = None
     # Optional INLINE reviewer guidance for the Layer-2 entry gate (SOFT-2514 redesign). When this
     # non-local tool arms the reviewer, the gate assembles: the single neutral base rubric
-    # (reviewer_base.md, tool-agnostic axes) PLUS this string as the tool-specific guidance block.
+    # (reviewer.entry.system_prompt.md, tool-agnostic axes) PLUS this string as the tool-specific guidance block.
     # When None, the gate falls back to an auto-built "curated slice" of the tool's own structured
     # fields (semantic_description / requires_credentials / compute_class / volatile). Prose, not a
     # filename — no per-tool prompt file. Append-only: existing manifests omit it and get the slice.

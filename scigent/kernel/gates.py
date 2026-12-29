@@ -475,7 +475,7 @@ def _render_plan(
     no longer re-wraps it in a second "USER REQUEST / WORKER PLAN" shell (SOFT-2471,
     Option 1 — that used to nest a duplicate header the reviewer read twice). This
     function is now the SOLE owner of the reviewer's framing. Rubric note: the
-    reviewer system prompt (``reviewer_base.md`` + the armed tool's guidance,
+    reviewer system prompt (``reviewer.entry.system_prompt.md`` + the armed tool's guidance,
     SOFT-2514) has been re-tiered (SOFT-2471) to grade exactly this concrete-call
     rendering — the user's request plus the tool name + JSON args the worker is
     about to call — rather than a prose experimental plan.
@@ -1462,7 +1462,7 @@ class ToolGate:
         # The fail-open's error text, threaded to the single convergence emit. Only the
         # unexpected-error branch sets one (the transport branch audited ``error=None`` pre-SOFT-2470
         # too); without it the emit's ``error=None`` default silently drops the exception string that
-        # names WHY the reviewer was unreachable — e.g. a missing ``reviewer_base.md``.
+        # names WHY the reviewer was unreachable — e.g. a missing ``reviewer.entry.system_prompt.md``.
         unavailable_error: str | None = None
         # SOFT-2471 Part B contract: worker-facing advisory text carried on an unattended
         # advisory-only ALLOW (see the ``review.verdict != "green"`` branch below). Threaded to the
@@ -1964,7 +1964,7 @@ def _reviewer_max_tokens(router) -> int:
 # exposure, missing dry-run, egress) PLUS a per-tool guidance block appended under it. There is no
 # per-tool rubric FILE and no selection map: the only per-tool variance is DATA on the manifest
 # (``review_guidance`` prose, else an auto ``_curated_slice``), never a code branch.
-_BASE_RUBRIC = "reviewer_base"
+_BASE_RUBRIC = "reviewer.entry.system_prompt"
 
 
 def _reviewer_prompt_path(rubric_name: str) -> Path:
@@ -1974,7 +1974,7 @@ def _reviewer_prompt_path(rubric_name: str) -> Path:
 
 
 def _load_base_rubric() -> str:
-    """Read the single neutral base rubric (``reviewer_base.md``).
+    """Read the single neutral base rubric (``reviewer.entry.system_prompt.md``).
 
     Lives under ``scigent/agents/_bundled/prompts/`` alongside the other persona prompts. A raise here
     means a genuinely-missing BUNDLED asset (a packaging bug) — the gate's SOFT-2469 catch-all net

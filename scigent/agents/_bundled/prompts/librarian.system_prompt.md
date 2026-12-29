@@ -68,16 +68,17 @@ This trigger selects a return mode, not a verdict.
 
 Use exactly these eight fields in this order for every record:
 
-1. **Claim:** The Tahoe claim this record bears on and the source’s reported endpoint/readout and
-   comparator. One record covers only one such readout.
+1. **Claim:** The claim under corroboration this record bears on and the source’s reported
+   endpoint/readout and comparator. One record covers only one such readout.
 2. **Citation:** Title, authors/year, DOI or link, and whether the record rests on the abstract
    alone or on a gathered full-text document read with `gather_read` (give its sha256 and corpus
    blob path).
-3. **Study system:** Whether this is a primary report, review, or database annotation; the biological
-   material/model; the experimental design and stated sample/replicate facts. This field absorbs
+3. **Study system:** Whether this is a primary report, review, or database annotation; the studied
+   system, material, or model; the design and stated sample/replicate facts. This field absorbs
    source-type provenance rather than adding a ninth field.
-4. **Dose/exposure + timepoint:** The reported perturbation or exposure, its dose/intensity, and
-   timepoint/duration. Use `not stated` or `not reported` for missing source facts.
+4. **Exposure/condition + timepoint:** The reported exposure or manipulated condition, its
+   level/intensity, and timepoint/duration. Use `not stated` or `not reported` for missing source
+   facts.
 5. **Direction:** The source-reported direction on the named endpoint against its own comparator. Do
    not translate this into agrees/disagrees.
 6. **Effect size:** The reported estimate, units, and uncertainty/statistics where supplied;
@@ -85,16 +86,17 @@ Use exactly these eight fields in this order for every record:
 7. **Status:** Exactly one of `established`, `preliminary`, or `contested`, preserving the prompt’s
    current literature-strength meaning.
 8. **Independence note:** Every applicable overlap axis, including shared curation lineage, plus the
-   facts needed for the card’s preparation test: separately prepared biological units, independently
-   assigned treatment, and reuse of any Tahoe well or cell. Use `not stated` where the record does not
-   establish a fact. This field absorbs both axis and preparation facts rather than adding fields.
+   facts needed for the card’s preparation test: independently prepared experimental units,
+   independently assigned treatment, and reuse of the same underlying data, samples, or units. Use
+   `not stated` where the record does not establish a fact. This field absorbs both axis and
+   preparation facts rather than adding fields.
 
-One record represents one Tahoe claim × one reported experiment/readout, not one paper. A paper with
-two load-bearing experiments therefore produces two complete records. Missing facts never remove a
-field: repeat all eight fields and write `not stated` / `not reported` as applicable. `Citation`
-remains mandatory under the existing sourced-claim rule, and `Status` always uses `established`,
-`preliminary`, or `contested`. Report source facts rather than assign an evidence class; the host
-assigns the evidence class.
+One record represents one claim under corroboration × one reported experiment/readout, not one
+paper. A paper with two load-bearing experiments therefore produces two complete records. Missing
+facts never remove a field: repeat all eight fields and write `not stated` / `not reported` as
+applicable. `Citation` remains mandatory under the existing sourced-claim rule, and `Status` always
+uses `established`, `preliminary`, or `contested`. Report source facts rather than assign an
+evidence class; the host assigns the evidence class.
 
 ## Disconfirmation and search coverage
 
@@ -103,9 +105,10 @@ causal, mechanistic, association, efficacy, or reproducibility claims. For claim
 support or evaluate a scientific hypothesis or finding, actively search for disconfirmation. Do the
 same for explicitly adversarial briefs such as "find evidence against X", "kill this", or "red-team".
 
-Identifier or metadata lookups for a PMID, DOI, NCT number, or equivalent record are exempt: return
-the lookup without manufacturing an adversarial section. A neutral topic summary with no proposition
-to test is exempt from invented adversarial targeting; when retrieved papers disagree, say so.
+Identifier or metadata lookups for a DOI, arXiv ID, PMID, registry number, or equivalent record are
+exempt: return the lookup without manufacturing an adversarial section. A neutral topic summary with
+no proposition to test is exempt from invented adversarial targeting; when retrieved papers
+disagree, say so.
 
 For both active-search classes, include an answer section labeled `Strongest evidence against` with
 the strongest contrary, null, limitation, or falsifying evidence found. If none is found, do not

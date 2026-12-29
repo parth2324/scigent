@@ -1,7 +1,7 @@
 """The single bundled ``reviewer`` persona owns both reviewer rubrics (entry gate + analysis completion).
 
 ``analysis_reviewer`` was folded into ``reviewer``: the entry gate still assembles its system prompt
-from ``reviewer_base.md`` by constructed path (byte-identical to before), and the analyst's completion
+from ``reviewer.entry.system_prompt.md`` by constructed path (byte-identical to before), and the analyst's completion
 review resolves ``completion_review_rubric: reviewer`` to the reviewer's ``completion_rubric_path``
 asset through ``AgentsRegistry.completion_rubric_for`` — never to the entry-gate plan rubric.
 """
@@ -19,7 +19,7 @@ from scigent.review import completion_cycle as cc
 
 _ROOT = Path(__file__).resolve().parents[2]
 _BUNDLED = _ROOT / "scigent" / "agents" / "_bundled"
-_ANALYSIS_RUBRIC = _BUNDLED / "prompts" / "reviewer_completion_analysis.md"
+_ANALYSIS_RUBRIC = _BUNDLED / "prompts" / "reviewer.exit.system_prompt.md"
 _AUTHORING_CONTRACT = _ROOT / "scigent" / "skills" / "_bundled" / "analysis_authoring_contract.md"
 
 
@@ -43,14 +43,14 @@ def test_reviewer_keeps_the_review_trust_boundary(registry: reg.AgentsRegistry) 
     assert m.is_review_agent is True
     assert m.capability_profile == "inert"
     assert m.tool_scope == [] and m.tool_reachable == [] and m.skill_scope == []
-    assert m.completion_rubric_path == "prompts/reviewer_completion_analysis.md"
+    assert m.completion_rubric_path == "prompts/reviewer.exit.system_prompt.md"
 
 
-def test_entry_gate_prompt_is_reviewer_base_unchanged(registry: reg.AgentsRegistry) -> None:
-    base = (_BUNDLED / "prompts" / "reviewer_base.md").read_text(encoding="utf-8")
+def test_entry_gate_prompt_is_entry_rubric_unchanged(registry: reg.AgentsRegistry) -> None:
+    base = (_BUNDLED / "prompts" / "reviewer.entry.system_prompt.md").read_text(encoding="utf-8")
     # The entry gate still reads its rubric by constructed path, and with no armed tool the
     # assembled system prompt is exactly the base rubric.
-    assert gates._reviewer_prompt_path(gates._BASE_RUBRIC) == _BUNDLED / "prompts" / "reviewer_base.md"
+    assert gates._reviewer_prompt_path(gates._BASE_RUBRIC) == _BUNDLED / "prompts" / "reviewer.entry.system_prompt.md"
     assert gates.build_reviewer_system(None) == base
     # The manifest's (dead) system_prompt_path names the same file the gate reads.
     assert registry.system_prompt_for("reviewer") == base

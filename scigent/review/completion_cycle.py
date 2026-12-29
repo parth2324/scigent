@@ -20,7 +20,7 @@ can tell "they fixed my last concern" from "they ignored it".
 
 The deliverable is judged against a **completion** rubric — the review persona named by the worker's
 ``completion_review_rubric`` (default ``reviewer``, whose completion rubric is
-``reviewer_completion_analysis.md``) — NEVER the entry-gate plan rubric: this
+``reviewer.exit.system_prompt.md``) — NEVER the entry-gate plan rubric: this
 cycle audits a finished report/deliverable, not a plan. The verdict is coerced into the shared ``ReviewedPlan``
 shape (severity coercion + a ``_review_blocks``-style predicate) so "blocking" here means
 exactly what it means everywhere else in the system.

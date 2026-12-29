@@ -7,7 +7,7 @@ finished deliverable (``review/completion_cycle.py``). Both call the same ``revi
 shared the role and *nothing else* — separate call sites, parsers, verdict types, and
 failure semantics. This package is the shared machine: invoke → parse → classify, with
 a typed failure hierarchy and honest terminal semantics. The two rubrics
-(``reviewer_base.md`` + per-tool guidance at entry, a completion rubric audit-only at
+(``reviewer.entry.system_prompt.md`` + per-tool guidance at entry, a completion rubric audit-only at
 exit) stay separate and stay where they are; only the transport is unified.
 
 Kept free of ``scigent.kernel`` imports at module import time so it can sit below the kernel.
