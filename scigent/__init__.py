@@ -103,7 +103,7 @@ def invalidate_ids(user_id: str | None = None, project_id: str | None = None) ->
             _PARTITION_IDS.pop(k, None)
 
 
-# Auto-load credentials from ~/.scigent_v2/.env so any entrypoint (CLI, scripts,
+# Auto-load credentials from ~/.scigent/.env so any entrypoint (CLI, scripts,
 # notebooks, programmatic kernel use) sees the same environment.
 from scigent.credentials.org_config import ConfigHydrationError  # noqa: E402 — bound before the try below
 

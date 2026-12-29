@@ -159,7 +159,6 @@ def _strip_non_advertisable(tools: list[Any], *, parent_declared_tool_scope: lis
     """
     excluded = _NO_CHILD_TOOLS | _HOST_ONLY_TOOLS
     if parent_declared_tool_scope is not None and parent_declared_tool_scope != ["*"]:
-        from scigent.agents.capability_policy import UNIVERSAL_SESSION_TOOLS
         from scigent.tools.registry import get_tools_registry
 
         directly_registered = {
@@ -167,7 +166,7 @@ def _strip_non_advertisable(tools: list[Any], *, parent_declared_tool_scope: lis
         }
         # Universal per-session tools (the session ledger) are not parent-local authority: every
         # tool-bearing session holds them for its OWN state, so an ad-hoc child keeps them.
-        excluded = excluded | (directly_registered - set(parent_declared_tool_scope) - UNIVERSAL_SESSION_TOOLS)
+        excluded = excluded | (directly_registered - set(parent_declared_tool_scope) - {"ledger"})
     return [t for t in tools if t.name not in excluded]
 
 
@@ -1852,7 +1851,7 @@ def _winddown_delivery_address(row: Mapping[str, Any] | None, child_session_id: 
         return None
     return _WinddownDelivery(
         parent_session_id=parent_session_id,
-        persona=str(row.get("active_agent_id") or "") or "delegate_worker",
+        persona=str(row.get("active_agent_id") or "") or "delegated_worker",
         # The persisted background handle (SOFT-2464) is what correlates the terminal notice with the
         # "delegated" narration the host already printed. A child stopped through a door that never had
         # one degrades to a synthetic handle rather than losing the delivery: `child_session_id` is the
@@ -3809,8 +3808,10 @@ def _resolve_child_scope(
                     "available": sorted(m.name for m in get_agents_registry().delegatable_specialists()),
                 }
             }
-        # SOFT-1514: only "specialist"-tagged personas are delegation targets. Refuse BEFORE resolving tools.
-        if "specialist" not in manifest.tags:
+        # Root personas own sessions; they are never delegation targets. Refuse BEFORE resolving tools.
+        from scigent.kernel.host_session import ROOT_PERSONAS
+
+        if manifest.name in ROOT_PERSONAS:
             return {
                 "error": {
                     "ok": False,
@@ -3818,8 +3819,8 @@ def _resolve_child_scope(
                     "persona": persona,
                     "available": sorted(m.name for m in get_agents_registry().delegatable_specialists()),
                     "hint": (
-                        f"{persona!r} is registered but not a delegatable specialist; "
-                        "delegate only to a specialist persona."
+                        f"{persona!r} is a root persona and cannot be delegated to; "
+                        "delegate to one of the available personas."
                     ),
                 }
             }
@@ -3925,7 +3926,7 @@ def _resolve_child_scope(
             }
     return {
         "child_tools": child_tools,
-        "child_agent_id": "delegate_worker",
+        "child_agent_id": "delegated_worker",
         "child_manifest": _adhoc_child_manifest(child_tools),
         "unavailable_tools": [],
         "child_advisory": None,
@@ -3964,7 +3965,7 @@ def _adhoc_child_manifest(child_tools: list[ToolSpec]) -> AgentManifest:
 
     This exact grant is SPAWN-TIME only — nothing persists it, so a resumed child cannot get its real
     tool set back. What a resume DOES get is bounded rather than host: SOFT-2364 made the gateway refuse
-    to source authority from ``scigent_host`` or ``delegate_worker`` on a ``spawn_kind='delegate'`` row, so
+    to source authority from ``scigent_host`` or ``delegated_worker`` on a ``spawn_kind='delegate'`` row, so
     a rehydrated ad-hoc child restores with an EMPTY grant (``_bounded_delegate_manifest`` in
     ``scigent/gateway/runner.py``) instead of the host's ``tool_reachable=["*"]``. Empty ⊆ this grant, so
     "reachable ⊆ advertised" survives the round trip; restoring the grant ITSELF needs a persisted
@@ -3981,12 +3982,13 @@ def _adhoc_child_manifest(child_tools: list[ToolSpec]) -> AgentManifest:
 
     names = [t.name for t in child_tools]
     return AgentManifest(
-        name="delegate_worker",
+        name="delegated_worker",
         tool_scope=names,
         tool_reachable=names,
         model="",
         skill_scope=[],
         capability_profile=_ADHOC_CHILD_PROFILE,
+        review_gates=["pre_exec"],
     )
 
 
@@ -4131,7 +4133,7 @@ def _run_completion_review(
 ) -> tuple[Any, _CompletionReviewOutcome]:
     """SOFT-2707 (WU-B+D+F): the post-completion reviewer⇄persona revise cycle.
 
-    Fires ONLY for a heavy persona (``review_completion`` manifest flag) on a WARM/live child — the
+    Fires ONLY for a persona whose ``review_gates`` include ``post_exec`` on a WARM/live child — the
     in-thread retained object we still hold here. Cold (LRU-evicted) children are deferred to a later
     version; here the child is always warm (we own the object across the run in ``_run_one_brief``).
 
@@ -4190,7 +4192,7 @@ def _run_completion_review(
         )
 
         manifest = get_agents_registry().get(child_agent_id)
-        if manifest is None or not getattr(manifest, "review_completion", False):
+        if manifest is None or "post_exec" not in getattr(manifest, "review_gates", ()):
             return result, outcome  # librarian & unknown agents → no completion review
 
         # state_db: the SAME durable store the reviewer writes its denial audit rows into, so WU-E's
@@ -4201,9 +4203,6 @@ def _run_completion_review(
             state_db=state_db,
             parent_session_id=parent_session_id,
             child_session_id=child_sid,
-            # SOFT-2707: judge this persona's deliverable against its declared rubric
-            # (reviewer's completion rubric by default).
-            review_persona=getattr(manifest, "completion_review_rubric", "reviewer"),
             activity_emitter=getattr(child, "_activity_emitter", None) or NOOP_EMITTER,
             trace_id=getattr(child, "_trace_id", ""),
         )
@@ -5252,7 +5251,7 @@ def _emit_child_finished(
                 background_task_id=task_id,
                 parent_session_id=parent_session_id,
                 child_session_id=result.get("child_session_id"),
-                persona=str(result.get("persona") or persona or "delegate_worker"),
+                persona=str(result.get("persona") or persona or "delegated_worker"),
                 ok=bool(result.get("ok")),
                 summary=_background_summary(result),
                 # FULL output, carried intact; the gateway folds only a ≤160-char gist (full text via
@@ -5751,8 +5750,8 @@ def _brief_context(brief: Mapping[str, Any]) -> Literal["fresh", "inherit"]:
 
 def _persona_requires_review(manifest: Any, config: Any) -> bool:
     """R2: the persona's completion-review cycle would run on the legacy rail (``_run_completion_review``
-    fires only for ``review_completion`` personas and only when the reviewer is enabled)."""
-    return bool(getattr(config, "reviewer_enabled", False)) and bool(getattr(manifest, "review_completion", False))
+    fires only for ``post_exec`` personas and only when the reviewer is enabled)."""
+    return bool(getattr(config, "reviewer_enabled", False)) and "post_exec" in getattr(manifest, "review_gates", ())
 
 
 def _scope_can_park(scope: Mapping[str, Any]) -> bool:

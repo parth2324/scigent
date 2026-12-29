@@ -25,7 +25,6 @@ HOSTILE = {
     "SCIGENT_DATABASE_URL": "postgresql://evil:pw@evil.invalid/db",
     "DATABASE_URL": "postgresql://evil:pw@evil.invalid/db2",
     "SCIGENT_DB_SECRET_ARN": "arn:aws:secretsmanager:evil",
-    "SCIGENT_ENABLE_AUTHORED_PERSONAS": "1",
     "SCIGENT_LAUNCHER_OWNED": "1",
     "PYTHONHOME": "C:/evil/python",
     "PYTHONSTARTUP": "C:/evil/startup.py",
@@ -64,7 +63,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]
     ):
         os.environ.pop(key, None)
     os.environ["SCIGENT_DISABLE_ORG_HYDRATION"] = "1"  # never any AWS I/O
-    # Trusted home roots (`~/.scigent_v2`, `~/.scigent_v2-wt`) resolve under tmp, never the real home.
+    # Trusted home roots (`~/.scigent`, `~/.scigent-wt`) resolve under tmp, never the real home.
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "userhome"))
     try:
         yield
@@ -89,8 +88,6 @@ def test_denied_predicate_covers_redirection_keys_and_spares_ordinary_config() -
         assert onboarding.walkup_env_key_denied(key, "x"), key
     for key in ("ANTHROPIC_API_KEY", "SCIGENT_DB_PASSWORD", "SCIGENT_DB_NAME"):
         assert not onboarding.walkup_env_key_denied(key, "x"), key
-    # The single authoritative name config.py points at still holds the original capability flag.
-    assert "SCIGENT_ENABLE_AUTHORED_PERSONAS" in onboarding.ENV_FILE_DENYLIST
     assert onboarding.LAUNCHER_OWNED_ENV in onboarding.ENV_FILE_DENYLIST
 
 
@@ -98,7 +95,7 @@ def test_hostile_cwd_env_is_filtered_but_keys_and_home_load(
     clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     repo = tmp_path / "repo"
-    home = tmp_path / "userhome" / ".scigent_v2-wt" / "branch"
+    home = tmp_path / "userhome" / ".scigent-wt" / "branch"
     # Denied keys FIRST: `continue`, never `break` — everything after them must still load.
     _write_env(repo / ".env", {**HOSTILE, "SCIGENT_HOME": str(home), "ANTHROPIC_API_KEY": SENTINEL_KEY})
     (repo / "sub").mkdir()
@@ -154,7 +151,7 @@ def test_without_marker_the_walk_up_still_loads(
 ) -> None:
     cwd = tmp_path / "cwd"
     _write_env(
-        cwd / ".env", {"ANTHROPIC_API_KEY": SENTINEL_KEY, "SCIGENT_HOME": str(tmp_path / "userhome" / ".scigent_v2")}
+        cwd / ".env", {"ANTHROPIC_API_KEY": SENTINEL_KEY, "SCIGENT_HOME": str(tmp_path / "userhome" / ".scigent")}
     )
     monkeypatch.chdir(cwd)
 
@@ -190,7 +187,7 @@ def test_lowercase_hostile_keys_are_refused_by_every_loader_and_the_writer(
     lowered = {k.lower(): v for k, v in HOSTILE.items()}
     cwd = tmp_path / "cwd"
     _write_env(cwd / ".env", {**lowered, "ANTHROPIC_API_KEY": SENTINEL_KEY})
-    home = tmp_path / "userhome" / ".scigent_v2"
+    home = tmp_path / "userhome" / ".scigent"
     _write_env(home / ".env", {**{k.title(): v for k, v in HOSTILE.items()}, "SCIGENT_DB_PASSWORD": "pw"})
     monkeypatch.chdir(cwd)
     os.environ["SCIGENT_HOME"] = str(home)
@@ -210,7 +207,7 @@ def test_lowercase_hostile_keys_are_refused_by_every_loader_and_the_writer(
 def test_hostile_cwd_env_cannot_route_the_db_while_home_supplies_the_password(
     clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = tmp_path / "userhome" / ".scigent_v2"
+    home = tmp_path / "userhome" / ".scigent"
     _write_env(home / ".env", {"SCIGENT_DB_PASSWORD": "real-pw", "SCIGENT_DB_HOST": "db.trusted"})
     cwd = tmp_path / "cwd"
     _write_env(cwd / ".env", {**WALKUP_HOSTILE, **{k.lower(): v for k, v in WALKUP_HOSTILE.items()}})
@@ -248,10 +245,10 @@ def test_walked_up_home_and_vault_must_stay_inside_the_trusted_roots(
     assert os.environ.get("SCIGENT_DB_HOST") != "evil.invalid"
     assert os.environ["ANTHROPIC_API_KEY"] == SENTINEL_KEY
 
-    wt_home = tmp_path / "userhome" / ".scigent_v2-wt" / "feature"
+    wt_home = tmp_path / "userhome" / ".scigent-wt" / "feature"
     assert not onboarding.walkup_env_key_denied("SCIGENT_HOME", str(wt_home))
     assert not onboarding.walkup_env_key_denied("SCIGENT_VAULT", f'"{wt_home / "vault"}"')
-    assert onboarding.walkup_env_key_denied("scigent_home", str(tmp_path / "userhome" / ".scigent_v2-wtx"))
+    assert onboarding.walkup_env_key_denied("scigent_home", str(tmp_path / "userhome" / ".scigent-wtx"))
 
 
 def test_every_forwarded_network_trust_name_is_file_denied() -> None:
@@ -297,7 +294,7 @@ def test_write_env_file_restricts_the_home_env_through_the_shared_helper(
 def test_doctor_names_keys_the_walk_up_ignores(
     clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = tmp_path / "userhome" / ".scigent_v2"
+    home = tmp_path / "userhome" / ".scigent"
     _write_env(home / ".env", {"SCIGENT_DB_PASSWORD": "pw", "anthropic_base_url": "http://gw.invalid"})
     cwd = tmp_path / "cwd"
     _write_env(cwd / ".env", {"SCIGENT_DB_HOST": "evil.invalid", "ANTHROPIC_API_KEY": SENTINEL_KEY})

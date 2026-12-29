@@ -24,12 +24,6 @@ from scigent.platforms.qt.fake_core import FakeCore  # noqa: E402
 # ------------------------------------------------------------------------------------------- contract
 
 
-def test_code_persona_matches_the_kernel() -> None:
-    from scigent.kernel.host_session import CODE_DEV_AGENT_ID, ROOT_PERSONAS
-
-    assert c.CODE_PERSONA == CODE_DEV_AGENT_ID and c.CODE_PERSONA in ROOT_PERSONAS
-
-
 def test_facade_names_the_code_dev_methods() -> None:
     for name in ("get_code_dev_status", "set_active_dir", "set_write_root", "create_session"):
         assert name in c.FACADE_METHODS
@@ -209,7 +203,7 @@ def test_set_active_dir_calls_the_host_and_maps_refusals(core, monkeypatch: pyte
         real.set_active_dir("code", "  ")
 
 
-def test_create_session_passes_persona_and_directory(core, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+def test_create_session_sends_runtime_controls(core, monkeypatch: pytest.MonkeyPatch) -> None:
     real, _db, hub = core
     bodies: list[Any] = []
 
@@ -219,9 +213,6 @@ def test_create_session_passes_persona_and_directory(core, monkeypatch: pytest.M
 
     monkeypatch.setattr(real, "_call_host", call_host)
     monkeypatch.setattr(real, "_fetch_sessions", lambda **_kw: [])
-    real.create_session(persona=c.CODE_PERSONA, active_dir=str(tmp_path))
-    name, body = bodies[-1]
-    assert name == "create_session" and body.persona == c.CODE_PERSONA and body.active_dir == str(tmp_path)
     real.create_session()
     assert bodies[-1][1] is None  # the plain host session sends no body, as before
-    assert len(hub.named("sessionUpserted")) == 2
+    assert len(hub.named("sessionUpserted")) == 1

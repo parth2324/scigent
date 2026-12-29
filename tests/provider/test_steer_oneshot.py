@@ -127,7 +127,7 @@ def _send(tmp_path: Path, provider: cc.ClaudeCodeProvider, *, governed: bool = T
 
     extra: dict[str, Any] = {
         "cwd": str(tmp_path),
-        "capability": resolve_capability(None, policy="inspector"),
+        "capability": resolve_capability(None, policy="analyst"),
         "effort": "low",
         "authoritative_session_id": SID,
     }

@@ -116,7 +116,7 @@ def _cfg(**kw: Any) -> ScigentConfig:
 def test_route_brief_rules(cfg: dict, manifest: str | None, tools: list[str], want: tuple) -> None:
     from scigent.delegation.spawn import route_brief
 
-    man = types.SimpleNamespace(review_completion=manifest == "review")
+    man = types.SimpleNamespace(review_gates=["post_exec"] if manifest == "review" else [])
     route = route_brief(
         {"task": "t", "context": "inherit"},
         scope={"child_tools": [tool(n) for n in tools]},
@@ -140,7 +140,7 @@ def test_route_single_delegate_requires_flags_and_live_host(monkeypatch: pytest.
     # A live host without this persona's definition (no Q-11 agents registered at its spawn) → legacy.
     monkeypatch.setattr(spawn, "_live_host_session", lambda sid: object())
     assert spawn.route_single_delegate(background=True, config=on, **kw) == "legacy"
-    host = types.SimpleNamespace(options=types.SimpleNamespace(agents={"scigent-delegate_worker": object()}))
+    host = types.SimpleNamespace(options=types.SimpleNamespace(agents={"scigent-delegated_worker": object()}))
     monkeypatch.setattr(spawn, "_live_host_session", lambda sid: host)
     assert spawn.route_single_delegate(background=True, config=on, **kw) == "in_host"
     assert spawn.route_single_delegate(background=True, config=on, **{**kw, "persona": "librarian"}) == "legacy"
@@ -365,7 +365,7 @@ def test_delegate_task_in_host_route_mints_and_returns_directive(monkeypatch: py
     monkeypatch.setenv("SCIGENT_FANOUT_SINGLE", "1")
     monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "1")
     monkeypatch.setattr(h.spawn, "_fanout_child_parts", _fake_parts)
-    host = types.SimpleNamespace(options=types.SimpleNamespace(agents={"scigent-delegate_worker": object()}))
+    host = types.SimpleNamespace(options=types.SimpleNamespace(agents={"scigent-delegated_worker": object()}))
     monkeypatch.setattr(h.spawn, "_live_host_session", lambda sid: host)
     monkeypatch.setattr(
         "scigent.delegation.agent_defs.render_child_runtime_block",
@@ -387,8 +387,8 @@ def test_delegate_task_in_host_route_mints_and_returns_directive(monkeypatch: py
     assert rt["mode"] == "in_host" and rt["fanout_id"] == "host:host" and rt["fanout_state"] == "minted"
     assert h.db.messages.get(spec.child_session_id) is None  # the fallback kernel writes the brief itself
     # Q-11 steps 1/4: the host's PER-PERSONA definition, and this child's L10 block ahead of the brief.
-    assert spec.dispatch.subagent_type == "scigent-delegate_worker" and spec.dispatch.run_in_background
-    assert spec.dispatch.prompt.startswith(f"## L10 {spec.child_session_id} delegate_worker\n\n")
+    assert spec.dispatch.subagent_type == "scigent-delegated_worker" and spec.dispatch.run_in_background
+    assert spec.dispatch.prompt.startswith(f"## L10 {spec.child_session_id} delegated_worker\n\n")
     assert spec.dispatch.prompt.endswith("look it up")
 
     # Q-11 step 7: the legacy fallback re-uses the SAME row and is one-shot.

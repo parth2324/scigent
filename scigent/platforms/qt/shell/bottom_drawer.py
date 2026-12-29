@@ -617,7 +617,7 @@ class SettingsPane(QWidget):
 
     @staticmethod
     def data_folder() -> Path:
-        """``SCIGENT_HOME`` (logs live under it), resolved by the core's config module."""
+        """``SCIGENT_HOME`` (``logs/core.log`` lives under it), resolved by the core's config module."""
         try:
             from scigent.config import _default_scigent_home
 

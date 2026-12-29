@@ -38,7 +38,7 @@ def test_idle_hermetic_worker_private_memory(provider_env: Path, tmp_path: Path)
         max_turns=2,
         model="claude-haiku-4-5",
         effort="low",
-        capability=resolve_capability(None, policy="inspector"),
+        capability=resolve_capability(None, policy="analyst"),
     )
 
     async def run() -> float:

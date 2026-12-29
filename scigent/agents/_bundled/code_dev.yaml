@@ -1,5 +1,3 @@
-name: code_dev
-slash: null
 display_description: >-
   Software engineer for code sessions: reads, changes and tests a codebase inside an active
   directory, with buffered region edits and a shared shell.
@@ -7,17 +5,8 @@ description: >-
   Code-development persona for code sessions. Navigates a codebase by region ids, edits through the
   shared edit buffer, runs builds and tests in the barrier-ordered shell, and reports what changed
   and how it was verified. Its tool set and active directory are its authorization boundary.
-reviewer_scope_evidence: >-
-  Code-session engineer: buffered file and region edits, code graph navigation, a shared shell;
-  writes outside its active directory need a user-granted access contract.
 version: 1.0.0
-tags: [root, code]
-is_review_agent: false
-root_selectable: true                # a user may start a root session as this persona (ROOT_PERSONAS)
-prompt_units: [active_directory, buffered_edits]   # scigent/prompts/units/<name>.md, in this order
 model: ""                            # inherit the configured provider's default for the role
-system_prompt_path: prompts/code_dev.system_prompt.md
-return_contract: false
 capability_profile: code_dev         # Q3: no native file builtins; buffered tools + bash daemon only
 tool_scope:
   # workspace
@@ -70,7 +59,5 @@ tool_reachable:                      # HARD - mirrors tool_scope (code_dev profi
   - web_search
   - web_fetch
   - batch
-tool_catalog: none
 skill_scope: []                      # code skills later; science skills never
 review_gates: []
-requires_clarify: false

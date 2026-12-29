@@ -26,9 +26,8 @@ default for another: add a scope field tomorrow, forget to list it, and two pers
 that field mint the same key and serve each other's bodies. Here a field is authority-bearing *unless
 explicitly excused*, so the failure mode of forgetting is an unnecessary cache miss, not a leak.
 
-**Why persona id alone is insufficient.** Persona manifests load from ``bundled`` → ``users/<id>/agents``
-→ ``projects/<id>/agents`` (last root wins by name), the latter two of which are inside the session write
-sandbox. The registry loads once per process and cache rows outlive processes, so narrowing a persona's
+**Why persona id alone is insufficient.** Persona manifests load from the bundled copy in
+``scigent_home`` and from ``users/<id>/projects/<id>/agents``, both editable on disk. The registry loads once per process and cache rows outlive processes, so narrowing a persona's
 ``skill_scope`` on disk would otherwise keep serving pre-narrowing bodies under the unchanged id.
 
 **Why** ``session_id`` **is deliberately absent.** Including it would destroy all cross-session dedup,
@@ -66,44 +65,28 @@ AUTHORITY_KEY_SCHEMA_VERSION: int = 4
 
 # AgentManifest fields that CANNOT change what a tool returns. Everything else is authority-bearing by
 # default (see the module docstring). Keep the reason for each in view when editing:
-#   name/slash          - identity, already carried by ``persona_id``
-#   description/tags/version/system_prompt_path/completion_rubric_path
+#   name                - identity, already carried by ``persona_id``
+#   description/version
 #                       - prompt-and-display material; changes what the model is TOLD, never what a tool
 #                         resolves or returns
-#   discovery_status    - L10 presentation metadata; it reports capability state but grants no authority
 #   skill_embed         - prompt eagerness only; load-time validation requires every embedded name to
 #                         already be in skill_scope, so embedding cannot widen the persona's skill reach
-#   reviewer_scope_evidence
-#                       - documentary reviewer context; wording cannot change tool authority or results
-#   display_description - display-only UI blurb (the web header info popover); never reaches a model
-#                         surface, so wording cannot change tool authority or results
-#   backend/model       - which LLM runs the turn, not which tools resolve
-#   is_review_agent/review_completion/completion_review_rubric/review_gates/requires_clarify
+#   display_description - one-line persona blurb, shown in the UI and to the entry-gate reviewer as
+#                         descriptive scope evidence; wording cannot change tool authority or results
+#   model               - which LLM runs the turn, not which tools resolve
+#   review_gates
 #                       - turn-flow control
-# ``return_contract`` is deliberately absent: it gates model-facing contract assembly, so changing
-# it must rotate the authority digest.
 # A field added to AgentManifest and left unclassified lands in the projection and fails CLOSED (an
 # unnecessary miss). ``tests/test_tool_authority.py`` pins the split so that is a visible decision.
 NON_AUTHORITY_MANIFEST_FIELDS: frozenset[str] = frozenset(
     {
         "name",
-        "slash",
         "description",
-        "discovery_status",
         "display_description",
         "skill_embed",
-        "reviewer_scope_evidence",
         "version",
-        "tags",
-        "is_review_agent",
-        "review_completion",
-        "completion_review_rubric",
-        "backend",
         "model",
-        "system_prompt_path",
-        "completion_rubric_path",
         "review_gates",
-        "requires_clarify",
     }
 )
 
@@ -116,8 +99,8 @@ def authority_manifest_fields() -> frozenset[str]:
 
 
 @lru_cache(maxsize=8)
-def _digest_policy(tools: frozenset[str], skills: frozenset[str], agents: frozenset[str]) -> str:
-    return hashlib.sha256(canonical_json([sorted(tools), sorted(skills), sorted(agents)]).encode("utf-8")).hexdigest()[
+def _digest_policy(tools: frozenset[str], agents: frozenset[str]) -> str:
+    return hashlib.sha256(canonical_json([sorted(tools), sorted(agents)]).encode("utf-8")).hexdigest()[
         :16
     ]
 
@@ -140,11 +123,10 @@ def exposure_policy_digest() -> str:
     """
     from scigent.skills.exposure import (
         DEVELOPER_ONLY_AGENTS,
-        DEVELOPER_ONLY_SKILLS,
         DEVELOPER_ONLY_TOOLS,
     )
 
-    return _digest_policy(DEVELOPER_ONLY_TOOLS, DEVELOPER_ONLY_SKILLS, DEVELOPER_ONLY_AGENTS)
+    return _digest_policy(DEVELOPER_ONLY_TOOLS, DEVELOPER_ONLY_AGENTS)
 
 
 def _normalize(value: Any) -> Any:
@@ -196,7 +178,7 @@ class ToolAuthority:
     ----------
     role : str
         ``"user"`` — the only value the resolver can produce since SOFT-2372 step 2 closed the
-        vocabulary. Resolved operator-side (``$SCIGENT_ROLE`` → ``~/.scigent_v2/role`` → default) and never
+        vocabulary. Resolved operator-side (``$SCIGENT_ROLE`` → ``~/.scigent/role`` → default) and never
         caller-supplied.
 
         **Read the trust claim precisely.** This component was called trustworthy *because* the caller

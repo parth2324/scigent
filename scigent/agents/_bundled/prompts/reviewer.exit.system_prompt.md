@@ -130,7 +130,7 @@ a plausible alternative explanation or interpretation and a concrete next experi
 that could discriminate, falsify, or strengthen the finding. If either half is absent, flag this one
 item. It is N/A for a lookup, annotation, or explicitly partial bounded answer that makes no major
 finding; a correctly hedged prediction or descriptive readout is not automatically a major finding.
-Do not require future labeled Return-contract blocks. For a narrative synthesis of supplied results
+Do not require labeled section blocks. For a narrative synthesis of supplied results
 that ran no new readout, the first four items are N/A by visible deliverable type; if the synthesis
 itself presents a major finding, item 5 still applies and prose anywhere in the deliverable may
 satisfy it.

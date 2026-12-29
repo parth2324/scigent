@@ -91,7 +91,7 @@ Admin CLI (`scigent`, from `[project.scripts]`):
 ```sh
 scigent info                      # environment info
 scigent doctor [--ping]           # health check: Python, deps, state DB, registries, credentials
-scigent init [--postgres] [-y]    # credential setup + optional local Postgres (writes ~/.scigent_v2/.env)
+scigent init [--postgres] [-y]    # credential setup + optional local Postgres (writes ~/.scigent/.env)
 scigent sessions                  # live sessions and the tool each is running
 scigent tools list | tools inventory
 scigent skills list | skills curator status|run|pause|resume|pin|unpin|archive|prune|backup|rollback
@@ -102,7 +102,7 @@ scigent worktree init|status|teardown|reap     scigent vault init     scigent ro
 scigent livetest run
 ```
 
-State lives under `SCIGENT_HOME` (default `~/.scigent_v2`).
+State lives under `SCIGENT_HOME` (default `~/.scigent`).
 
 ## Tests
 

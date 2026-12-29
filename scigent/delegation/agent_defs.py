@@ -7,7 +7,7 @@ off (callers are the fan-out supervisor, the spawn-path fan-out branch and the Q
 The child system prompt has ONE assembly seam: ``scigent.kernel.prompt_assembly.compose_system_prompt``
 (extracted by workstream E from ``ScigentAgent._build_system_prompt``, which then calls it). This
 module never re-authors a layer; it only feeds that seam and packages the result. Structural test
-(A15, workstream E): for every delegatable persona and the ad-hoc ``delegate_worker``,
+(A15, workstream E): for every delegatable persona and the ad-hoc ``delegated_worker``,
 ``build_agent_definition(..., brief=BriefContext(prompt_inputs=prompt_inputs_from_agent(child)))
 .prompt == child._build_system_prompt()`` byte for byte.
 
@@ -73,7 +73,7 @@ MCP_SERVER_NAME = "scigent_tools"
 MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
 
 #: The reserved ad-hoc worker id (``spawn._resolve_child_scope``'s persona-less path).
-ADHOC_AGENT_ID = "delegate_worker"
+ADHOC_AGENT_ID = "delegated_worker"
 
 #: Claude Code tools a definition may never carry (S1c / S5: children cannot recurse or message).
 _FORBIDDEN_BUILTINS = frozenset({"Agent", "Task", "SendMessage", "TaskStop"})
@@ -147,7 +147,7 @@ def _structural_digest(
 
 def agent_type_name(persona: str, brief_id: str | None = None) -> str:
     """``scigent-<persona>`` (per-persona) or ``scigent-<persona>-<brief_id>`` (per-brief); sanitized
-    and length-capped deterministically. ``persona == ""`` means the ad-hoc ``delegate_worker``."""
+    and length-capped deterministically. ``persona == ""`` means the ad-hoc ``delegated_worker``."""
     raw = f"{AGENT_TYPE_PREFIX}{persona or ADHOC_AGENT_ID}"
     if brief_id:
         raw = f"{raw}-{brief_id}"
@@ -186,14 +186,7 @@ def _child_manifest(manifest: Any) -> Any:
 
     if manifest is None:
         return _adhoc_child_manifest([])
-    child = _bounded_persona_manifest(manifest)
-    # Unit passthrough: the child composes the persona's shared ``prompt_units`` at the same seam
-    # (``prompt_assembly.compose_identity``) as a root session of that persona, so the bounded copy
-    # must carry them unchanged whatever else it narrows.
-    units = list(getattr(manifest, "prompt_units", None) or ())
-    if list(getattr(child, "prompt_units", None) or ()) != units:
-        child = child.model_copy(update={"prompt_units": units})
-    return child
+    return _bounded_persona_manifest(manifest)
 
 
 def prompt_inputs_for_persona(
@@ -376,7 +369,7 @@ def build_agent_definition(
     prompt: ComposedSystemPrompt | None = None,
     delegation_granted: Iterable[str] = (),
 ) -> AgentDefinitionSpec:
-    """Compile one persona (``manifest``; ``None`` = ad-hoc ``delegate_worker``) to a definition.
+    """Compile one persona (``manifest``; ``None`` = ad-hoc ``delegated_worker``) to a definition.
 
     ``tools``: the child's full tool-name list (builtins from :func:`persona_builtin_tools` plus
     ``mcp__scigent_tools__*`` names of its scoped ToolSpecs); never ``Agent``/``delegate_*``/host-only.
@@ -440,7 +433,7 @@ def host_agent_definitions(
     user_id: str | None = None,
     parent_tools: Sequence[Any] = (),
 ) -> dict[str, AgentDefinitionSpec]:
-    """Q-11: one per-persona definition per visible delegatable specialist, plus ``delegate_worker``.
+    """Q-11: one per-persona definition per visible delegatable specialist, plus ``delegated_worker``.
 
     Keyed by the definition name (``scigent-<persona>``). Prompts are the static L1–L9 snapshot at
     host spawn; the fingerprint uses only ``structural_digest`` (§6.3). ``parent_tools`` (additive)
@@ -508,11 +501,8 @@ def render_child_runtime_block(
     ``role`` is the definition role (only ``"delegate"``); the L10 ``role:`` field is the ACCESS role,
     exactly as in the legacy child's L10. ``config`` (additive) defaults to ``ScigentConfig.from_env``.
     """
-    from scigent.agents.registry import get_agents_registry
-    from scigent.discovery_metadata import render_capability_status
     from scigent.kernel import prompt_assembly
     from scigent.profile.role import resolve_access_context
-    from scigent.tools.registry import get_tools_registry
 
     if role != "delegate":
         raise ValueError(f"unsupported agent definition role {role!r}")
@@ -524,8 +514,4 @@ def render_child_runtime_block(
         session_id=child_session_id,
         active_agent_id=persona or ADHOC_AGENT_ID,
         role=resolve_access_context(config).role,
-        capability_status=render_capability_status(
-            get_agents_registry(config).list_all(),
-            get_tools_registry(config).list_all(),
-        ),
     )

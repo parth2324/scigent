@@ -64,7 +64,7 @@ MIN_CONTEXT_BUDGET_TOKENS = 50_000
 
 
 def _default_scigent_home() -> Path:
-    return Path(os.environ.get("SCIGENT_HOME", Path.home() / ".scigent_v2"))
+    return Path(os.environ.get("SCIGENT_HOME", Path.home() / ".scigent"))
 
 
 def _default_artifacts_root() -> Path:
@@ -310,11 +310,15 @@ def _default_telemetry_enabled() -> bool:
     return os.environ.get("SCIGENT_TELEMETRY_ENABLE", "").lower() in ("1", "true", "yes")
 
 
+def _default_core_log_enabled() -> bool:
+    return os.environ.get("SCIGENT_CORE_LOG", "").lower() in ("1", "true", "yes")
+
+
 def _default_telemetry_log_path() -> str:
     explicit = os.environ.get("SCIGENT_TELEMETRY_LOG_PATH", "")
     if explicit:
         return explicit
-    return os.environ.get("SCIGENT_HOME", str(Path.home() / ".scigent_v2"))
+    return os.environ.get("SCIGENT_HOME", str(Path.home() / ".scigent"))
 
 
 # Env-var prefixes of the removed Datadog LLM-Obs sink. Any such var is now inert: nothing reads it,
@@ -616,14 +620,9 @@ class ScigentConfig(BaseModel):
     contract_model: str = "haiku"
     # f6: bg_review synthesizes a draft skill every Nth completed turn (cadence cost-lever).
     skill_synth_interval: int = 10
-    # f7 (SOFT-1325): per-project curator snapshot/rollback safety net (pre-run
-    # tar.gz of the project skill tree). Default ON — the whole point is safety.
-    curator_backup_enabled: bool = True
-    curator_backup_keep: int = 5
-    # f7 PR3 (SOFT-1325): wall-clock cadence (days) for the no-daemon post-turn curator
-    # consolidation trigger. Independent of skill_synth_interval (which is per-completion).
-    # The trigger runs a read-only preview every Nth day; manual `scigent skills curator run`
-    # bypasses this gate. 0 would make should_run_now always eligible (not recommended).
+    # f7 PR3 (SOFT-1325): wall-clock cadence (days) for the no-daemon post-turn curator report.
+    # Independent of skill_synth_interval (which is per-completion). 0 would make should_run_now
+    # always eligible (not recommended).
     curator_interval_days: int = 7
     # SOFT-2513: retry fallback model, on the same provider as the primary. Consumed via
     # ModelRouter.resolve_fallback() by the retry path (D3).
@@ -851,19 +850,9 @@ class ScigentConfig(BaseModel):
     # Env var consulted by ``scigent.profile.role.resolve_role`` for the developer/user
     # boundary (d6). Takes precedence over the ``role_marker_path`` file.
     scigent_role_env: str = "SCIGENT_ROLE"
-    # Env var that re-enables user/project-authored persona manifests (SOFT-2399).
-    # The NAME lives here — like ``scigent_role_env`` — so the loader, the operator-facing
-    # docs and the opt-in tripwire all read it from one place. The VALUE is parsed by
-    # the ``authored_personas_enabled`` property below.
-    #
-    # OWNER: Aiden (aiden@tahoebio.ai). Re-enabling authored personas re-opens a trust
-    # boundary — an authored manifest is an authorization object (tool_scope,
-    # tool_reachable, skill_scope, is_review_agent) — so switching this on
-    # is his call, not a per-developer convenience. SOFT-2399 is the traceability ref;
-    # the owner above is who authorizes the override and who removes this flag when the
-    # gated authoring lane (SOFT-2380/2381/2382) is built.
-    agents_authoring_env: str = "SCIGENT_ENABLE_AUTHORED_PERSONAS"
     telemetry_enabled: bool = Field(default_factory=_default_telemetry_enabled)
+    # Write the core's log records to ``logs_dir/core.log`` (SCIGENT_CORE_LOG=1). Off by default.
+    core_log_enabled: bool = Field(default_factory=_default_core_log_enabled)
     telemetry_log_path: str = Field(default_factory=_default_telemetry_log_path)
     # Vendor-neutral OTLP sink (obs2c, SOFT-1826). Endpoint presence is the gate; the OTLP exporter
     # reads any OTEL_EXPORTER_OTLP_HEADERS itself, so no secret is stored on this frozen config.
@@ -1372,7 +1361,7 @@ class ScigentConfig(BaseModel):
             raise ValueError(
                 f"SCIGENT_DB_DIALECT={dialect!r} is not supported — SCIGENT is Postgres-only. "
                 f"Unset SCIGENT_DB_DIALECT (or set it to 'postgresql') and point SCIGENT_DB_HOST "
-                f"at a Postgres instance (local cluster from `scigent init` or the launcher, or dev/prod RDS)."
+                f"at a Postgres instance (the launcher's local cluster, or dev/prod RDS)."
             )
         url = os.environ.get("SCIGENT_DATABASE_URL", "").strip()
         if url:
@@ -1595,43 +1584,8 @@ class ScigentConfig(BaseModel):
         )
 
     @property
-    def authored_personas_enabled(self) -> bool:
-        """Whether ``AgentsRegistry`` may load user/project-authored persona manifests (SOFT-2399).
-
-        **Default: ``False``.** The registry loads bundled personas only. An authored
-        ``AGENT.yaml`` is refused before it is read, because a persona manifest IS an
-        authorization object — ``tool_scope`` / ``tool_reachable`` / ``skill_scope`` /
-        ``is_review_agent`` — and the authoring lane that would vet one
-        was never built. Setting this to true re-opens SOFT-2380 / SOFT-2381 / SOFT-2382.
-
-        Owner: see :attr:`agents_authoring_env`.
-
-        **A ``@property``, deliberately — not a ``Field(default_factory=...)``.** None of
-        this module's ``_default_*`` factories raises, and ``run_doctor``'s first statement
-        is an unguarded ``ScigentConfig.from_env()``, so a raising factory would let one bad
-        token brick every CLI entry point *including the only diagnostic that could explain
-        it*. As a property, construction always succeeds and the strict parse fires where
-        the flag is actually consulted (``AgentsRegistry._reload``), whose caller in
-        ``run_doctor`` already renders an exception as a red row.
-
-        **Strict parse: an unrecognised value raises** rather than silently reading as
-        "off". A typo meant to ENABLE authoring that quietly resolved to disabled would
-        strand an operator with no signal. This is safe from being an attacker-triggered
-        denial of service only because the flag cannot come from a ``.env`` file — see
-        ``scigent.onboarding.ENV_FILE_DENYLIST``, which is what keeps that true. If that
-        denylist is ever removed, revisit this raise.
-        """
-        raw = os.environ.get(self.agents_authoring_env, "").strip().lower()
-        _TRUE = ("1", "true", "yes", "on")
-        _FALSE = ("0", "false", "no", "off")
-        if raw == "" or raw in _FALSE:
-            return False
-        if raw in _TRUE:
-            return True
-        raise ValueError(
-            f"{self.agents_authoring_env}={raw!r} is not a recognised bool. "
-            f"Use one of {_TRUE + _FALSE}, or unset it to keep authored personas refused."
-        )
+    def logs_dir(self) -> Path:
+        return self.scigent_home / "logs"
 
     @property
     def role_marker_path(self) -> Path:
@@ -1650,8 +1604,8 @@ class ScigentConfig(BaseModel):
     def user_dir(self, user_id: str) -> Path:
         return self.scigent_home / "users" / user_id
 
-    def project_dir(self, project_id: str) -> Path:
-        return self.scigent_home / "projects" / project_id
+    def project_dir(self, user_id: str, project_id: str) -> Path:
+        return self.user_dir(user_id) / "projects" / project_id
 
     # Per-user / per-project skill roots (f1, SOFT-1319). The runtime-writable
     # skill lanes the SkillsIndex unions alongside the read-only package
@@ -1660,32 +1614,25 @@ class ScigentConfig(BaseModel):
     def skills_user_dir(self, user_id: str) -> Path:
         return self.user_dir(user_id) / "skills"
 
-    def skills_project_dir(self, project_id: str) -> Path:
-        return self.project_dir(project_id) / "skills"
+    def skills_project_dir(self, user_id: str, project_id: str) -> Path:
+        return self.project_dir(user_id, project_id) / "skills"
 
-    # Per-user / per-project tool + agent roots (d2.4, SOFT-1307).
+    # Per-user / per-project tool roots and the per-project agent root (d2.4, SOFT-1307).
     #
     # ``tools``: symmetric with the skill roots above and with the ``base/'tools'`` path
     # ``WritePolicy.for_session`` sanctions; the tools registry unions this non-bundled lane
     # and LOAD-scans every artifact found under it.
     #
-    # ``agents``: SOFT-2399 made this root READ-ONLY-and-refused. ``WritePolicy.for_session``
-    # no longer sanctions ``base/'agents'``, and ``AgentsRegistry._reload`` refuses a manifest
-    # found here *before* reading it — so the accessor still exists (the registry needs the
-    # path to know what to refuse, and the opt-in lane still loads from it) but nothing under
-    # it is written by a sanctioned writer or scanned on a default install. A persona manifest
-    # is an authorization object, and the lane that would vet an authored one was never built.
+    # ``agents``: the registry loads project-authored personas from here. ``WritePolicy.for_session``
+    # does not sanction ``base/'agents'``, so the session sandbox never writes a persona.
     def tools_user_dir(self, user_id: str) -> Path:
         return self.user_dir(user_id) / "tools"
 
-    def tools_project_dir(self, project_id: str) -> Path:
-        return self.project_dir(project_id) / "tools"
+    def tools_project_dir(self, user_id: str, project_id: str) -> Path:
+        return self.project_dir(user_id, project_id) / "tools"
 
-    def agents_user_dir(self, user_id: str) -> Path:
-        return self.user_dir(user_id) / "agents"
-
-    def agents_project_dir(self, project_id: str) -> Path:
-        return self.project_dir(project_id) / "agents"
+    def agents_project_dir(self, user_id: str, project_id: str) -> Path:
+        return self.project_dir(user_id, project_id) / "agents"
 
     # ``dev_worktree_root(project_id)`` lived here (d6.B, SOFT-1360): the sanctioned, isolated
     # location a ``developer``-role session could write to for self-modification. Removed with the
@@ -1707,6 +1654,10 @@ class ScigentConfig(BaseModel):
 
     @property
     def agents_bundled_dir(self) -> Path:
+        return self.scigent_home / "agents"
+
+    @property
+    def agents_package_dir(self) -> Path:
         return Path(__file__).parent / "agents" / "_bundled"
 
     @property

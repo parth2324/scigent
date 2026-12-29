@@ -3,7 +3,7 @@ SKILL.md files; parse frontmatter only.
 
 Three roots are unioned into one logical registry (ADR 2026-06-06 skill write
 model): the read-only package ``_bundled/`` plus the home-anchored config roots
-``~/.scigent_v2/{users,projects}/<id>/skills/``. Entries are keyed by ``(root, name)``;
+``~/.scigent/{users,projects}/<id>/skills/``. Entries are keyed by ``(root, name)``;
 name/slash collisions resolve by precedence ``project > user > bundled``. Skills
 carrying ``status: draft`` frontmatter are excluded — they become live only via
 ``skill_promote`` (f2). The L1 spec's 3-layer cache (LRU → disk snapshot → FS scan)
@@ -377,7 +377,7 @@ class SkillsIndex:
             roots: list[tuple[SkillRoot, Path]] = [
                 ("bundled", self.config.skills_bundled_dir),
                 ("user", self.config.skills_user_dir(self.user_id)),
-                ("project", self.config.skills_project_dir(self.project_id)),
+                ("project", self.config.skills_project_dir(self.user_id, self.project_id)),
             ]
             for label, root_dir in roots:
                 if not root_dir.exists():
@@ -534,7 +534,7 @@ class SkillsIndex:
         """Resolve a user-typed slash token to its SkillEntry.
 
         An exact ``.slash`` match wins over a ``.name`` match; within each pass,
-        the higher-precedence root wins. Mirrors ``AgentsRegistry.slash_to_agent``.
+        the higher-precedence root wins.
         """
         with self._lock:
             ordered = sorted(self._entries.values(), key=lambda e: _PRECEDENCE.index(e.root))

@@ -1,6 +1,6 @@
 """A15 and the agent-definition compiler (``scigent.delegation.agent_defs``, workstream E).
 
-A15: for every delegatable persona and the ad-hoc ``delegate_worker``:
+A15: for every delegatable persona and the ad-hoc ``delegated_worker``:
 * per-brief — ``build_agent_definition(..., brief=BriefContext(prompt_inputs=prompt_inputs_from_agent(child)))
   .prompt == child._build_system_prompt()`` byte for byte;
 * per-persona (Q-11) — the definition prompt equals the legacy child's static layers, with ``L10``
@@ -148,7 +148,7 @@ def test_child_brief_prefix_has_one_home() -> None:
 
 def test_agent_type_name_is_sanitized_and_capped() -> None:
     assert agent_defs.agent_type_name("analyst") == "scigent-analyst"
-    assert agent_defs.agent_type_name("") == "scigent-delegate_worker"
+    assert agent_defs.agent_type_name("") == "scigent-delegated_worker"
     assert agent_defs.agent_type_name("librarian", "B 7/x") == "scigent-librarian-b-7-x"
     long = agent_defs.agent_type_name("analyst", "x" * 200)
     assert len(long) <= 64 and long == agent_defs.agent_type_name("analyst", "x" * 200)
@@ -183,7 +183,7 @@ def test_persona_builtin_tools_match_the_legacy_worker_options(config: ScigentCo
 )
 def test_definition_refuses_forbidden_tools(config: ScigentConfig, bad: str) -> None:
     prompt = pa.compose_system_prompt(
-        pa.PromptLayerInputs(*(["x"] * 2), (), *(["x"] * 13))  # type: ignore[arg-type]
+        pa.PromptLayerInputs(*(["x"] * 2), (), *(["x"] * 11))  # type: ignore[arg-type]
     )
     with pytest.raises(ValueError):
         agent_defs.build_agent_definition(None, brief=None, config=config, tools=["Read", bad], prompt=prompt)
@@ -224,7 +224,7 @@ def test_adhoc_definition_inherits_the_worker_model(config: ScigentConfig) -> No
     prompt = pa.ComposedSystemPrompt(static="s", dynamic="d")
     spec = agent_defs.build_agent_definition(None, brief=None, config=config, tools=("Read",), prompt=prompt)
     assert spec.model is None  # ad-hoc manifest model="" → the worker default (as _run_one_brief)
-    assert spec.name == "scigent-delegate_worker"
+    assert spec.name == "scigent-delegated_worker"
 
 
 def test_max_turns_clamp(config: ScigentConfig) -> None:
@@ -253,13 +253,13 @@ def test_host_agent_definitions_one_per_visible_specialist_plus_worker(
     )
     visible = {m.name for m in visible_agents(get_agents_registry().delegatable_specialists(), ctx=access)}
     names = {spec.extra["persona"] for spec in defs.values()}
-    assert "delegate_worker" in names
-    assert names - {"delegate_worker"} <= visible  # a persona the legacy rail would refuse is skipped
+    assert "delegated_worker" in names
+    assert names - {"delegated_worker"} <= visible  # a persona the legacy rail would refuse is skipped
     for name, spec in defs.items():
         assert (
             name
             == spec.name
-            == agent_defs.agent_type_name("" if spec.extra["persona"] == "delegate_worker" else spec.extra["persona"])
+            == agent_defs.agent_type_name("" if spec.extra["persona"] == "delegated_worker" else spec.extra["persona"])
         )
         assert "## L10" not in spec.prompt and spec.prompt.startswith("## L1 — Soul")
         assert "Agent" not in spec.tools

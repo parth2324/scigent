@@ -35,7 +35,6 @@ from typing import Any
 
 from scigent.platforms.qt.contracts import (
     AUTHORED_LEDGER_NODE_KINDS,
-    CODE_PERSONA,
     COLLAPSED_LEDGER_KINDS,
     DATA_PAGE_SIZE,
     DEFAULT_THROTTLE_MODE,
@@ -326,26 +325,12 @@ class FakeCore:
         self,
         *,
         runtime: Mapping[str, object] | None = None,
-        persona: str | None = None,
-        active_dir: str | None = None,
     ) -> SessionSummary:
-        # the call log keeps its one-argument shape for a plain session (existing tests read it)
-        self._log("create_session", runtime, *((persona, active_dir) if persona or active_dir else ()))
-        code = persona == CODE_PERSONA
-        if persona not in (None, "scigent_host", CODE_PERSONA):
-            raise CoreError(f"{persona!r} cannot start a session.")
-        if code:
-            active_dir = self._existing_dir(active_dir, what="A code session")
-        elif active_dir is not None:
-            raise CoreError("Only a code session has a directory.")
+        self._log("create_session", runtime)
         with self._lock:
             sid = f"sess_{next(self._ids):04d}"
             now = self._tick()
             summary = SessionSummary(id=sid, title=None, created_at=now, updated_at=now)
-            if code:
-                summary = dataclasses.replace(
-                    summary, agent_id=CODE_PERSONA, display_name="Code", active_dir=active_dir, write_root=active_dir
-                )
             self._register_session(summary)
             if runtime:
                 self._controls[sid] = self._apply_controls(self._controls[sid], runtime)

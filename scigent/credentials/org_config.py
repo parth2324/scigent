@@ -30,7 +30,7 @@ Contract guaranteed by the infra (SOFT-2112):
 
 Activation is opt-in via ``SCIGENT_CONFIG_SSM_ENV=<env>``; absent that, hydration is a
 total no-op (no AWS I/O). ``SCIGENT_DISABLE_ORG_HYDRATION`` force-disables it (used by the
-test suite so a developer's ``~/.scigent_v2/.env`` opt-in never triggers real AWS calls at
+test suite so a developer's ``~/.scigent/.env`` opt-in never triggers real AWS calls at
 import).
 """
 

@@ -83,7 +83,7 @@ def _send(tmp_path: Path, session_id: str) -> Any:
         messages=[{"role": "user", "content": "hello"}],
         extra={
             "cwd": str(tmp_path),
-            "capability": resolve_capability(None, policy="inspector"),
+            "capability": resolve_capability(None, policy="analyst"),
             "effort": "low",
             "authoritative_session_id": session_id,
         },

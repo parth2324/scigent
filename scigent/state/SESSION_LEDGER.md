@@ -86,7 +86,7 @@ Files: `tools/ledger_tools.py:ledger`, `tools/_bundled/ledger.yaml`, the registr
 | supersede | node_id, kind?, title, detail? | new node_id |
 
 - Writes use `source_kind='turn'` and `source_ref='turn:<turn_id>/call:<tool_call_id>'` (or NULL when no call id is available). The call id comes from `kernel.session_context.get_active_tool_call_id()`, bound by the agent's `_invoke_tool` around the callable, so a retried call returns the node it already wrote (a retried `supersede` returns its earlier replacement).
-- **Reach (`agents/capability_policy.UNIVERSAL_SESSION_TOOLS`):** `effective_tool_scope` unions `ledger` into every non-`inert` persona (orchestrator already gets it as `always_available`), and `delegation/spawn._strip_non_advertisable` exempts it, so persona children AND ad-hoc host children are advertised it. `inert` (prompt-only) personas get no tools at all; their sessions still have a ledger.
+- **Reach (`agents/registry.effective_tool_scope`):** `effective_tool_scope` unions `ledger` into every non-`inert` persona (orchestrator already gets it as `always_available`), and `delegation/spawn._strip_non_advertisable` exempts it, so persona children AND ad-hoc host children are advertised it. `inert` (prompt-only) personas get no tools at all; their sessions still have a ledger.
 - The anchor comes from `kernel.session_context.get_active_ledger_anchor() -> LedgerAnchor | None` (provided by compaction-anchors).
 - The YAML describes **what** the tool does, not **when** to record. "When" is growth policy and stays deferred.
 

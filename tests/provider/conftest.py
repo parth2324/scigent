@@ -56,7 +56,7 @@ def send(provider_env: Path, tmp_path: Path) -> Callable[..., Any]:
     ) -> Any:
         payload: dict[str, Any] = {
             "cwd": str(cwd or default_cwd),
-            "capability": resolve_capability(None, policy="inspector"),
+            "capability": resolve_capability(None, policy="analyst"),
             "effort": "low",
             **extra,
         }

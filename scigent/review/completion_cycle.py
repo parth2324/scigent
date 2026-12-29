@@ -18,9 +18,8 @@ can tell "they fixed my last concern" from "they ignored it".
   round's ``router.send`` carries the whole prior conversation.
 - Released/finalized on :meth:`resolve` with a completed lifecycle stamp and terminal disposition.
 
-The deliverable is judged against a **completion** rubric — the review persona named by the worker's
-``completion_review_rubric`` (default ``reviewer``, whose completion rubric is
-``reviewer.exit.system_prompt.md``) — NEVER the entry-gate plan rubric: this
+The deliverable is judged against a **completion** rubric — always the ``reviewer`` persona's
+``reviewer.exit.system_prompt.md`` — NEVER the entry-gate plan rubric: this
 cycle audits a finished report/deliverable, not a plan. The verdict is coerced into the shared ``ReviewedPlan``
 shape (severity coercion + a ``_review_blocks``-style predicate) so "blocking" here means
 exactly what it means everywhere else in the system.
@@ -144,10 +143,6 @@ _MAX_USER_REQUEST_BYTES = 4000
 
 log = logging.getLogger(__name__)
 
-# The review persona whose completion rubric this cycle judges against by default — its completion
-# rubric, never its entry-gate plan rubric.
-_REVIEW_PERSONA = "reviewer"
-
 # Inline fallback if the persona prompt file cannot be loaded — a benign config hiccup must
 # never break the cycle.
 # The wire FORCES REPORT_SCHEMA and review() reads status/flagged_claims — so the fallback MUST
@@ -251,18 +246,13 @@ def _payload_bytes(system: str, messages: list[dict[str, Any]]) -> int:
     return _utf8_len(system) + sum(_utf8_len(str(m.get("content", "") or "")) for m in messages)
 
 
-def _report_system_prompt(persona: str = _REVIEW_PERSONA) -> str:
-    """The completion-reviewer rubric for ``persona``, falling back to the inline stub on any load
-    failure.
-
-    ``persona`` names the REVIEW persona whose completion rubric judges the deliverable (SOFT-2707):
-    ``reviewer`` (default) — its ``completion_rubric_path`` asset, never its entry-gate plan rubric. Resolution is the registry's
-    (``completion_rubric_for``), so each surface judges against one authored rubric text, not
-    drifting copies. An unknown or non-review persona resolves to ``None`` → the inline fallback."""
+def _report_system_prompt() -> str:
+    """The reviewer's completion rubric (``reviewer.exit.system_prompt.md``), falling back to the
+    inline stub on any load failure."""
     try:
-        from scigent.agents.registry import get_agents_registry
+        from scigent.kernel.gates import _reviewer_prompt_path
 
-        rubric = get_agents_registry().completion_rubric_for(persona) or _SYS_FALLBACK
+        rubric = _reviewer_prompt_path("reviewer.exit.system_prompt").read_text(encoding="utf-8")
     except Exception as e:  # noqa: BLE001 — persona load must never break the cycle
         log.warning(
             "completion reviewer persona load failed (%s: %s); using inline fallback",
@@ -557,7 +547,6 @@ class CompletionReviewCycle:
         state_db: Any,
         parent_session_id: str,
         child_session_id: str,
-        review_persona: str = _REVIEW_PERSONA,
         activity_emitter: Any = NOOP_EMITTER,
         trace_id: str = "",
         max_tokens: int | None = None,
@@ -566,9 +555,6 @@ class CompletionReviewCycle:
         self._state_db = state_db
         self._parent_session_id = parent_session_id
         self._child_session_id = child_session_id
-        # SOFT-2707: which reviewer rubric to judge this deliverable against (the persona's
-        # completion_review_rubric; reviewer by default).
-        self._review_persona = review_persona or _REVIEW_PERSONA
         self._emit = activity_emitter or NOOP_EMITTER
         self._trace_id = trace_id
         self._max_tokens = max_tokens or _REVIEW_MAX_TOKENS
@@ -711,7 +697,7 @@ class CompletionReviewCycle:
             # the REVIEWER's reply, and that path fail-opens into an accept. Deliberately NOT
             # trimmed/windowed — a partial transcript would silently degrade the audit rather than
             # block it.
-            system = _report_system_prompt(self._review_persona)
+            system = _report_system_prompt()
             transcript_bytes = _payload_bytes(system, [*self._history, user_turn])
             if transcript_bytes > _MAX_TRANSCRIPT_BYTES:
                 # Mirrors the deliverable_truncated idiom below: force a blocking verdict telling

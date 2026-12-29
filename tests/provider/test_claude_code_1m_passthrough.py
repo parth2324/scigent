@@ -43,7 +43,7 @@ def test_wire_model_to_cli_option_round_trip(tmp_path: Path) -> None:
             max_turns=2,
             model=provider.wire_model(model),
             effort="low",
-            capability=resolve_capability(None, policy="inspector"),
+            capability=resolve_capability(None, policy="analyst"),
         ).model
 
     on = cc.ClaudeCodeProvider(enable_1m_context=True)

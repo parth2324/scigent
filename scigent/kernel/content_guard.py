@@ -121,7 +121,7 @@ _INJECTION_PATTERNS: list[tuple[str, str, str]] = [
         "access to SSH directory",
     ),
     (
-        r"\.scigent_v2[/\\]\.env",
+        r"\.scigent[/\\]\.env",
         "scigent_env",
         "access to SCIGENT environment file",
     ),
@@ -206,7 +206,7 @@ _MEMORY_STRIP_PATTERNS: list[tuple[str, str, str]] = [
         "access to SSH directory",
     ),
     (
-        r"\.scigent_v2[/\\]\.env",
+        r"\.scigent[/\\]\.env",
         "scigent_env",
         "access to SCIGENT environment file",
     ),

@@ -210,7 +210,7 @@ Config knobs removed: `SCIGENT_BRIEF_GOVERNANCE_MODE`, `SCIGENT_FANOUT_MEMO`, `m
 **[MB] model-facing markdown and YAML (one home each)**
 
 - `prompts/scigent_host.system_prompt.md`: remove memo steps, `memo_step_id`, the turn-end memo, `edit_memo` figure binding, report promotion, and brief/ask text. One short line says durable state lives in the `ledger` tool and in workspace files. That line must not restate `ledger.yaml`'s description.
-- `prompts/_specialist_contract.md`, `prompts/delegate_worker.system_prompt.md`: as described above.
+- `prompts/delegated_worker.system_prompt.md`: as described above.
 - Skills:
   - `hypothesis_pipeline.md` (D1). Its new `required_tools` is `[delegate_task, ledger]`.
   - `research_state_view.md`: re-base on `ledger` + `list_background_activity`, with `governs_tools: [list_background_activity]`. The ledger is not governed here; `ledger.yaml` is its home.

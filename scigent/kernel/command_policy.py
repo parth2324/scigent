@@ -154,8 +154,8 @@ HARDLINE_PATTERNS: list[tuple[str, str]] = [
     (r"\b(curl|wget|fetch|https?)\b[^\n]*" + _SECRET_VAR, "exfiltrate secret via HTTP request"),
     (r"\b(requests|httpx|urllib)\b[^\n]*" + _SECRET_VAR, "exfiltrate secret via HTTP library"),
     (r"\b(dig|nslookup|host|drill)\b[^\n]*\$", "DNS lookup with variable interpolation (DNS exfiltration)"),
-    # TL-1: reading the secret store from a shell (``cat ~/.scigent_v2/.env``, ``type
-    # %USERPROFILE%\\.scigent_v2\\.env``, ``Get-Content $env:USERPROFILE\\.claude\\.credentials.json``).
+    # TL-1: reading the secret store from a shell (``cat ~/.scigent/.env``, ``type
+    # %USERPROFILE%\\.scigent\\.env``, ``Get-Content $env:USERPROFILE\\.claude\\.credentials.json``).
     # Protected locations come from ``secret_paths`` — this module only pairs them with read verbs.
     (_READ_VERBS + r"[^\n;&|]*?" + SECRET_FILE_TOKEN, "read of a protected secret file (.env / credentials)"),
     # A dotfile glob (``cat .e*``, ``cp .* /tmp``) for a verb that does not take a regex. The regex

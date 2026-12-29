@@ -1005,9 +1005,8 @@ def _reachable_lookup(
     """T3 gate (SOFT-1528): :func:`_worker_registry_lookup` filtered by the persona's
     ``tool_reachable`` allowlist.
 
-    A ``None`` manifest or the default ``tool_reachable=["*"]`` is a passthrough, so
-    ``request_tool`` / ``find_tools`` reach the full registry (the soft, trusted-persona
-    default). A hard-bounded persona whose ``tool_reachable`` mirrors its ``tool_scope``
+    A ``None`` manifest or ``tool_reachable=["*"]`` is a passthrough, so
+    ``request_tool`` / ``find_tools`` reach the full registry. A hard-bounded persona whose ``tool_reachable`` mirrors its ``tool_scope``
     can only reach its own tools — its identity is its authorization boundary.
 
     ``None`` means "unregistered agent identity", NOT "depth 0": any unregistered
@@ -1124,6 +1123,8 @@ def _expensive_lookup(manifest: AgentManifest | None, advertised: Iterable[ToolS
     # module-level import here would close a cycle. Mirrors _worker_registry_lookup.
     from scigent.tools.registry import get_tools_registry
 
+    if manifest is not None and "pre_exec" not in getattr(manifest, "review_gates", ()):
+        return frozenset()
     advertised = list(advertised)
     advertised_nonlocal = {t.name for t in advertised if getattr(t, "compute_class", "local") != "local"}
     # Bare call: get_tools_registry returns the process singleton once initialized and
@@ -1188,16 +1189,12 @@ class ApiMessageComposition:
 _L9_HARD_LINES_HEADING = _prompt_assembly.L9_HARD_LINES_HEADING
 _L9_FIGURE_HARD_LINE = _prompt_assembly.L9_FIGURE_HARD_LINE
 _PromptAssemblyError = _prompt_assembly.PromptAssemblyError
-_SPECIALIST_RETURN_CONTRACT_PROMPT = _prompt_assembly.SPECIALIST_RETURN_CONTRACT_PROMPT
-_SPECIALIST_RETURN_CONTRACT_SLOT = _prompt_assembly.SPECIALIST_RETURN_CONTRACT_SLOT
 _DELEGATE_WORKER_IDENTITY_PROMPT = _prompt_assembly.DELEGATE_WORKER_IDENTITY_PROMPT
 _DELEGATE_WORKER_FUSE_SCOPE_SLOT = _prompt_assembly.DELEGATE_WORKER_FUSE_SCOPE_SLOT
 _HOST_FUSE_SCOPE_OPENING = _prompt_assembly.HOST_FUSE_SCOPE_OPENING
-_load_specialist_return_contract = _prompt_assembly.load_specialist_return_contract
-_inject_specialist_return_contract = _prompt_assembly.inject_specialist_return_contract
 _extract_host_communication_unit = _prompt_assembly.extract_host_communication_unit
 _extract_host_fuse_scope_unit = _prompt_assembly.extract_host_fuse_scope_unit
-_load_delegate_worker_identity = _prompt_assembly.load_delegate_worker_identity
+_load_delegated_worker_identity = _prompt_assembly.load_delegated_worker_identity
 
 
 @dataclass(frozen=True)
@@ -1372,7 +1369,6 @@ class ScigentAgent:
         parent_session_id: str | None = None,
         spawn_kind: str | None = None,
         known_skills: set[str] | None = None,
-        known_agents: set[str] | None = None,
         skill_scope_policy: UnscopedPolicy = UnscopedPolicy.DENY,
         capability_policy: str | None = None,
         worker_runtime: WorkerRuntimeRoute | None = None,
@@ -1438,8 +1434,8 @@ class ScigentAgent:
         self.active_agent_id = active_agent_id
         # One resolved manifest drives tool scoping (here) AND L6 skill scoping
         # (_build_system_prompt). Explicit agent_manifest overrides the id lookup; an
-        # unregistered id (e.g. delegate_worker) resolves to None → passthrough. NOTE: L2
-        # identity follows active_agent_id (via system_prompt_for), not agent_manifest — pass
+        # unregistered id (e.g. delegated_worker) resolves to None → passthrough. NOTE: L2
+        # identity follows active_agent_id (via get_system_prompt), not agent_manifest — pass
         # a matching active_agent_id so an explicit non-host manifest also swaps the identity.
         self._agent_manifest = agent_manifest or get_agents_registry().get(active_agent_id)
         candidate_tools = tools or []
@@ -1462,8 +1458,7 @@ class ScigentAgent:
         # surface is already bounded upstream by its parent's allowlist. Nothing bounds its
         # SKILL surface, so skills deny where tools pass through. ``skill_scope_policy``
         # defaults to DENY, making a future manifest-less construction site safe by
-        # omission; the bg_review curator fork opts into ALLOW explicitly because reading
-        # skill bodies is its entire job.
+        # omission; a site that needs ALLOW must opt in explicitly.
         self._skill_scope = SkillScope(
             access=self._access,
             manifest=self._agent_manifest,
@@ -1485,7 +1480,7 @@ class ScigentAgent:
         #     ``capability_profile`` to the manifest, or construct manifest-less and pass
         #     ``capability_policy=`` instead.
         #   * a TRULY manifest-less construction (no manifest AND no policy — e.g. the legacy
-        #     ad-hoc ``active_agent_id="delegate_worker"`` passthrough) leaves ``self._capability``
+        #     ad-hoc ``active_agent_id="delegated_worker"`` passthrough) leaves ``self._capability``
         #     ``None`` rather than raising — unchanged backward-compatible behavior, pinned by
         #     ``test_taraagent_without_capability_policy_leaves_capability_unresolved``. A ``None``
         #     capability skips the whole-set filter below and keeps the PRE-Task-4 unconditional
@@ -1508,8 +1503,7 @@ class ScigentAgent:
         # here. Skipped when there is no manifest (nothing was declared — a delegated child or a
         # manifest-less fork) and when the profile itself is undeclared (an authored manifest
         # that omits it; bundled manifests already fail at the LOADER via
-        # ``_require_bundled_capability_profile``, and authored-root enforcement is SOFT-2399's
-        # territory, not this construction-time check's). ``shipped_tool_names`` is REGISTRY
+        # ``_require_bundled_capability_profile``). ``shipped_tool_names`` is REGISTRY
         # MEMBERSHIP (``ToolsRegistry.list_all()``) — never ``ToolsRegistry.resolve_scope``
         # (applies the registry's credentials gate; see ``unsatisfied_declarations``'s axis-2 note —
         # that gate would refuse construction on every deployment lacking the credentials a
@@ -1540,8 +1534,7 @@ class ScigentAgent:
                     f"persona {self._agent_manifest.name!r} (capability_profile="
                     f"{self._agent_manifest.capability_profile!r}) declared tool_scope names "
                     f"that resolve to nothing: {list(missing)!r}. Each must be a shipped "
-                    "registry tool, a kernel builtin its profile grants, or a named "
-                    "pending-manifest exemption."
+                    "registry tool, a kernel builtin its profile grants, or a supplied tool."
                 )
         self._system_prompt_extras = system_prompt_extras or ""
         self._memory_snapshot = memory_snapshot or build_snapshot(
@@ -1564,10 +1557,9 @@ class ScigentAgent:
         self._activity_emitter: ActivityEmitter = ACTIVITY.publish
         self.parent_session_id = parent_session_id
         self.spawn_kind = spawn_kind  # KIND of the parent edge (delegate|fork|detach); None = root
-        # Slash-name sets so dispatch() can resolve /<name> (SOFT-1164); built by the
-        # gateway from SkillEntry.slash (fallback .name) and AgentManifest.slash.
+        # Slash-name set so dispatch() can resolve /<name> (SOFT-1164); built by the
+        # gateway from SkillEntry.slash (fallback .name).
         self._known_skills = known_skills or set()
-        self._known_agents = known_agents or set()
         # Per-turn worker effort override (reset each turn in run_conversation; --yolo).
         self._turn_effort: str | None = None
         # Per-turn reviewer wiring (SOFT-1172), reset each turn alongside _turn_effort:
@@ -1576,16 +1568,15 @@ class ScigentAgent:
         self._turn_user_request: str = ""
         self._turn_bypass_review: bool = False
         # SOFT-1487 PR4: the autonomous-fork flag the /yolo comment above anticipated. Any
-        # autonomous fork (e.g. skill_curator via spawn_consolidation_fork) sets this True on
-        # the child so run_conversation's per-turn `_turn_bypass_review = intent.yolo` does not
+        # autonomous fork sets this True on the child so run_conversation's per-turn `_turn_bypass_review = intent.yolo` does not
         # clobber it — an autonomous fork has no human to answer a plan-review dialog, and
         # re-reviewing an already-validated action is redundant (soul_check + in-code caps
-        # remain the real guardrails). Sticky-on-the-child, NOT reset per turn (like
-        # _turn_dry_run); False for every normal turn.
+        # remain the real guardrails). Sticky-on-the-child, NOT reset per turn; False for every
+        # normal turn.
         self._force_bypass_review: bool = False
         # Per-agent worker-model override (PR-3): a delegated specialist persona runs on its
         # manifest.model (e.g. Sonnet) instead of the default worker tier. None for the host and
-        # the legacy delegate_worker path — they keep config.worker_model (+[1m]). Set ONLY in
+        # the legacy delegated_worker path — they keep config.worker_model (+[1m]). Set ONLY in
         # delegate_task's persona branch (spawn.py); threaded into _call_llm → router.send below.
         self._worker_model_override: str | None = None
         # Frozen at run_conversation entry. Every worker call and window-relative budget in that
@@ -1609,12 +1600,6 @@ class ScigentAgent:
         # DECISIONS 2026-12-24 "No wrap-up": set by ``_kernel`` when the turn ran out of its iteration
         # budget, so ``run_conversation`` parks the session (``paused_budget``) once the turn persisted.
         self._turn_budget_paused: bool = False
-        # f7 (SOFT-1325): per-turn dry-run flag. False for normal turns; the curator
-        # consolidation fork sets it True on the child (always read-only — the LLM never
-        # mutates the skill tree). Threaded into build_can_use_tool below. The fork sets
-        # it on the child instance and never calls a second non-dry-run turn, so it is
-        # sticky-on-the-child by design (decision #1) — NOT reset per turn.
-        self._turn_dry_run: bool = False
         # SOFT-2471 Part C: True when this turn has NOBODY watching (headless daemon wake). Set per
         # turn from ``not fold_busy_messages`` (the gateway's authoritative headless-wake signal);
         # threaded into the reviewer entry gate to select its severity-aware unattended policy.
@@ -1700,7 +1685,7 @@ class ScigentAgent:
         # the same snapshot on every turn, so a later PATCH never mutates this object in flight.
         self._snapshot_worker_runtime(activate=False)
         # Per-session artifact dir (Plan 02): the Claude Code worker cwd's here, so its
-        # plan.md / figures / data / code land in ~/.scigent_v2/sessions/<id>/. Created and
+        # plan.md / figures / data / code land in ~/.scigent/sessions/<id>/. Created and
         # recorded now so every session row resolves to its dir (e.g. for `scigent report`).
         self.session_artifact_dir = ensure_session_artifact_dir(self.session_id, config=self.config)
         self.state_db.set_session_artifact_dir(self.session_id, str(self.session_artifact_dir))
@@ -1729,7 +1714,7 @@ class ScigentAgent:
             # ``Capability.allows`` keeps every registry name and the ``expand_tool_result`` exemption.
             #
             # A ``None`` capability (truly manifest-less, no explicit policy — the legacy ad-hoc
-            # ``active_agent_id="delegate_worker"`` passthrough some kernel-dispatch unit tests use)
+            # ``active_agent_id="delegated_worker"`` passthrough some kernel-dispatch unit tests use)
             # has no profile to gate BY, so it keeps the unconditional meta grant — pinned by
             # ``test_taraagent_without_capability_policy_leaves_capability_unresolved``. Every REAL
             # delegated child carries a profile-bearing synthetic manifest (SOFT-2345 / SOFT-2364).
@@ -2054,8 +2039,7 @@ class ScigentAgent:
 
         The values ``_build_system_prompt`` feeds ``compose_system_prompt``. L4 is a direct DB read
         (``render_user_md_block``) so every reassembly picks up the latest persisted prefs; L2 identity
-        follows ``active_agent_id`` (SOFT-1226); L7 renders only for a scoped persona
-        (tool_catalog != "none"); the L7b roster only when ``delegate_task`` is advertised (the
+        follows ``active_agent_id`` (SOFT-1226); the L7b roster only when ``delegate_task`` is advertised (the
         recursion floor strips it from every child). Also the input of
         ``scigent.delegation.agent_defs`` per-brief definitions (A15).
         """
@@ -2828,11 +2812,11 @@ class ScigentAgent:
         # IGNORES this ``tools`` payload (it seeds from extra["tool_specs"]), so this reaches only the
         # metered/kernel-direct path — no double-advertise to the worker.
         # SOFT-2400 (PCAP-2, Task 4): gated on tool-cache activity ALONE, not ``tools_payload is not
-        # None`` — an ``inert``/``supervised``/``retrieval`` persona's capability-filtered tool set can
+        # None`` — an ``inert``/``retrieval`` persona's capability-filtered tool set can
         # be legitimately EMPTY (no builtins, no meta, no scoped registry tools), which previously left
         # ``tools_payload`` at ``None`` and silently dropped this wire for exactly the personas whose
         # own dispatched results still populate the cache. ``expand_tool_result`` is a deliberate,
-        # always-on internal exemption (``INTERNAL_EXEMPT``), not a tool the persona "has", so it must
+        # always-on internal exemption (``EXEMPT_TOOL_NAMES``), not a tool the persona "has", so it must
         # survive independent of whether ``self.tools`` is empty.
         if self._get_tool_cache() is not None:
             tools_payload = (tools_payload or []) + [
@@ -3056,8 +3040,6 @@ class ScigentAgent:
                 # Write/Edit/Bash hit the gate instead of the SDK's auto-allow. No role is threaded:
                 # Layer 0 stopped branching on it in SOFT-2372 step 2.
                 write_policy=self._write_policy,
-                # f7 (SOFT-1325): the curator fork runs read-only — deny+audit mutating skill tools.
-                dry_run=self._turn_dry_run,
                 max_revise_rounds=self.config.max_revise_rounds,  # SOFT-1171
                 unattended=self._turn_unattended,  # SOFT-2471 Part C: severity-aware headless-wake policy
                 budget_policy=self._rabbit_hole_budget_policy,
@@ -3606,7 +3588,7 @@ class ScigentAgent:
         #
         # F11 (SOFT-1795 review): the gate is wired with an ``audit`` callback in _build_tool_gate,
         # so ``decide``/``decide_batch`` now audit EVERY verdict — allows AND denials (layer0:*,
-        # soul-deny, reviewer:*, dryrun:deny) — plus fire the on_gate_dialog hook,
+        # soul-deny, reviewer:*) — plus fire the on_gate_dialog hook,
         # exactly as the in-provider can_use_tool gate does. We therefore do NOT re-audit denials here
         # (the gate already recorded the row + flipped the §6 _turn_gate_red signal); doing so would
         # double-write the row and double-flip the signal. We DO emit the obs2b telemetry span for each
@@ -4291,7 +4273,7 @@ class ScigentAgent:
           resolve-per-call rule for the same reason. Before that it followed nothing: it was a
           process-wide singleton pinned to ``local``/``default``, so a move changed which project's
           skills a session SHOULD see and no code path noticed.
-        * ``_write_policy`` — the builtin-write allowlist includes ``config.project_dir(project_id)``,
+        * ``_write_policy`` — the builtin-write allowlist includes ``config.project_dir(user_id, project_id)``,
           so a stale policy would keep sanctioning writes into the OLD project's tree. Rebuilt, not
           patched: :meth:`WritePolicy.for_session` is the single place that knows the root set.
         * ``_memory_snapshot`` — the project memory card folded into every system prompt, read once
@@ -6794,13 +6776,13 @@ class ScigentAgent:
         """
         kw: dict[str, Any] = {}
         # T3 gate (SOFT-1528): scope the worker's find_tools/request_tool reach to this persona's
-        # tool_reachable. Default ["*"] (and a None manifest) is a passthrough.
+        # tool_reachable. ["*"] (and a None manifest) is a passthrough.
         #
         # SOFT-2400 (PCAP-2, Task 6): on an in-provider loop, find_tools/request_tool are NOT builtins —
         # they are MCP extra_tools the provider constructs (WorkerSession._with_session_wiring)
         # gated on ONE thing only: whether registry_lookup is not None. Task 5's builtin
         # allowed_tools/disallowed_tools/tools derivation cannot reach that construction at all, so
-        # a persona whose profile denies the meta pair (retrieval/inert/supervised/inspector) still
+        # a persona whose profile denies the meta pair (retrieval/inert/code_dev) still
         # got both tools wired if this kwarg were threaded unconditionally. Kill the pair AT THE
         # SOURCE instead of trying to deny it by name downstream (adding
         # "mcp__scigent_tools__find_tools" to disallowed_tools would not help: the MCP server would
@@ -6908,7 +6890,6 @@ class ScigentAgent:
             user_request=self._turn_user_request,
             user_message_id=self._turn_user_message_id,
             bypass_review=self._turn_bypass_review,  # --yolo
-            dry_run=self._turn_dry_run,  # f7 curator read-only fork
             max_revise_rounds=self.config.max_revise_rounds,  # SOFT-1171
             budget_policy=self._rabbit_hole_budget_policy,
             audit=_audit,  # F11: every verdict (allow + deny) → tool_audit (span suppressed; see _audit)
@@ -7315,7 +7296,6 @@ class ScigentAgent:
                 # gateway's role filter authoritative; slash_tokens returns a fresh set, so the
                 # shared object is never mutated.
                 known_skills=self._known_skills & self._skill_scope.slash_tokens(index=self._skills_index()),
-                known_agents=self._known_agents,
             )
 
             # The Brainstorm chrome command installs one durable manual without beginning a
@@ -7398,31 +7378,12 @@ class ScigentAgent:
                     **_turn_range_fields(),
                 )
 
-            # command + agent => explicit stub; full activation is SOFT-1196. Never silent.
-            if intent.label == "command" and intent.agent:
-                _close_agent_span(exit_reason="command_stub")
-                # SOFT-2370: a stub turn implies a human typed /agent (machine-only wakes carry no
-                # slash). But a folded event could still be pending on that same human turn — the
-                # stub returns without running the worker, so narrate the block here rather than
-                # silently drop the fold. SOFT-2609: delivery-by-display — the gateway stamps
-                # AFTER this return on the "narrated" disposition and never re-queues it
-                # (narrate XOR re-queue).
-                return ResultDict(
-                    session_id=self.session_id,
-                    text=self._narrate_fold(fold_prefix, f"Agent activation pending (SOFT-1196): /{intent.agent}"),
-                    iterations_used=0,
-                    cost_usd=0.0,
-                    exit_reason="command_stub",
-                    intent_label=intent.label,
-                    **_turn_range_fields(),
-                )
-
             # campaign (classified) => suggest the explicit launcher; never auto-launch
             # (SOFT-1280). launch_campaign is autonomous + cost-capped, so it stays an
             # explicit user action rather than something free text silently triggers.
             if intent.label == "campaign":
                 _close_agent_span(exit_reason="campaign_suggest")
-                # SOFT-2370: prepend any folded machine block (mirrors the command_stub branch).
+                # SOFT-2370: prepend any folded machine block.
                 # SOFT-2609: the stamp now fires AFTER the turn, on this branch's "narrated"
                 # disposition — delivery-by-display, stamped, never re-queued. campaign is
                 # has no free-text producer, so this is defence-in-depth, but
@@ -7936,22 +7897,21 @@ class ScigentAgent:
                 # signature drift) is diagnosable — it never affects the user turn.
                 logger.debug("bg_review skill synthesis failed", exc_info=True)
 
-        # f7 (SOFT-1325): the no-daemon consolidation trigger. Every completed host turn we
-        # ask the per-project scheduler if a 7-day-cadence pass is due; if so, run the curator
-        # ALWAYS read-only (apply=False — the host turn never auto-applies; a human applies via
-        # `scigent skills curator run --apply`). Best-effort: wrapped so a failure leaves only a
+        # f7 (SOFT-1325): the no-daemon curator trigger. Every completed host turn we ask the
+        # per-project scheduler if a 7-day-cadence pass is due; if so, write the curator report
+        # (it changes no skill). Best-effort: wrapped so a failure leaves only a
         # debug breadcrumb and never affects the user turn. Host-only by virtue of living in
         # _spawn_bg_review (children set bg_review_enabled=False, so they never reach here).
         try:
             from scigent.skills import curator, curator_schedule
 
-            if curator_schedule.should_run_now(config=self.config, project_id=self.profile.project_id):
-                curator.run_consolidation_pass(
+            if curator_schedule.should_run_now(
+                config=self.config, user_id=self.profile.user_id, project_id=self.profile.project_id
+            ):
+                curator.run_curator_pass(
                     config=self.config,
                     user_id=self.profile.user_id,
                     project_id=self.profile.project_id,
-                    host_session_id=self.session_id,
-                    apply=False,
                 )
         except Exception:  # noqa: BLE001 — the curator trigger is fire-and-forget
             logger.debug("bg_review curator consolidation pass failed", exc_info=True)
@@ -8671,7 +8631,6 @@ class ScigentAgent:
             intent = dispatch(
                 text,
                 known_skills=self._known_skills & self._skill_scope.slash_tokens(index=idx),
-                known_agents=self._known_agents,
             )
             if intent.label != "command" or not intent.skill:
                 return None

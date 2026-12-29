@@ -238,14 +238,12 @@ def test_snapshot_l5_empty_case_renders_the_placeholder(db: StateDB) -> None:
         user_md_block="",
         project_memory=snap.project_memory,
         skills_list="",
-        catalog_md="",
         persona_catalog_md="",
         system_prompt_extras="",
         l9_reminders="",
         session_id="s",
         active_agent_id="a",
         role="r",
-        capability_status="c",
     )
     assert "## L5 — Project memory\n(no project memory yet)\n" in pa.compose_system_prompt(inputs).static
 

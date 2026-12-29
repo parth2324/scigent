@@ -77,7 +77,7 @@ def _scigent_home() -> Path:
         return Path(ScigentConfig.from_env().scigent_home).expanduser()
     except Exception:  # noqa: BLE001 — a broken config must not open the secret door
         raw = (os.environ.get("SCIGENT_HOME") or "").strip()
-        return Path(raw).expanduser() if raw else Path.home() / ".scigent_v2"
+        return Path(raw).expanduser() if raw else Path.home() / ".scigent"
 
 
 def _worker_config_dir() -> Path | None:
@@ -193,8 +193,8 @@ SECRET_FILE_TOKEN = (
     + _TOK_START
     + r"\.credentials\.json"
     + _TOK_END
-    # A wildcard aimed at a secret home dir (``cat ~/.scigent_v2/*``, ``type .claude\*.json``).
-    + r"|(?:\.scigent_v2|\.claude|claude_config)[\\/]+[^\s\"';&|]*[*?]"
+    # A wildcard aimed at a secret home dir (``cat ~/.scigent/*``, ``type .claude\*.json``).
+    + r"|(?:\.scigent|\.claude|claude_config)[\\/]+[^\s\"';&|]*[*?]"
     + r")"
 )
 SECRET_FILE_TOKEN_RE = re.compile(SECRET_FILE_TOKEN, re.IGNORECASE)

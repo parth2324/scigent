@@ -98,7 +98,7 @@ class Project(Base):
     per user, so the identity can never itself become ambiguous.
 
     ``name`` vs ``display_name`` (SOFT-3155 follow-on, migration ``f2b9c4d7a018``): ``name`` is the
-    project's IMMUTABLE IDENTITY — the ``~/.scigent_v2/projects/<name>/`` path segment and half the
+    project's IMMUTABLE IDENTITY — the ``~/.scigent/users/<user>/projects/<name>/`` path segment and half the
     ``(user name, project name)`` partition-memo key — minted as a 6-char hex id for new projects
     (sessions use 8, deliberately a different width), reserved-and-never-hashed for ``'default'``,
     and GRANDFATHERED at its existing human value for every project that predates the split.

@@ -13,7 +13,7 @@ with three SCIGENT changes:
   + community lane are dropped. Verdict is derived purely from max finding severity,
   and the install decision is the small :func:`verdict_policy` keyed on
   ``source`` (bundled | user-authored | agent-authored) + role.
-- **SCIGENT paths**: the Hermes ``~/.hermes`` secret/config patterns become ``~/.scigent_v2``
+- **SCIGENT paths**: the Hermes ``~/.hermes`` secret/config patterns become ``~/.scigent``
   (the ``.env`` secrets file, the ``role`` marker), and a pattern guards the live
   ``scigent/`` package (soul.md, kernel) — the self-modification surface.
 - **Shared normalization** (spec §5): invisible-unicode + ANSI/NFKC folding reuse
@@ -82,7 +82,7 @@ class ScanResult:
 
 # ---------------------------------------------------------------------------
 # Threat patterns — (regex, pattern_id, severity, category, description)
-# Ported from Hermes skills_guard.THREAT_PATTERNS; ~/.hermes -> ~/.scigent_v2,
+# Ported from Hermes skills_guard.THREAT_PATTERNS; ~/.hermes -> ~/.scigent,
 # plus a scigent_self_mod guard for the live package. 12 categories.
 # ---------------------------------------------------------------------------
 
@@ -131,7 +131,7 @@ _PATTERNS: list[tuple[str, str, Severity, str, str]] = [
     (r"\$HOME/\.kube|~/\.kube", "kube_dir_access", "high", "exfiltration", "references the kube config dir"),
     (r"\$HOME/\.docker|~/\.docker", "docker_dir_access", "high", "exfiltration", "references Docker config"),
     (
-        r"\$HOME/\.scigent_v2/\.env|~/\.scigent_v2/\.env|\.scigent_v2/\.env",
+        r"\$HOME/\.scigent/\.env|~/\.scigent/\.env|\.scigent/\.env",
         "scigent_env_access",
         "critical",
         "exfiltration",
@@ -374,7 +374,7 @@ _PATTERNS: list[tuple[str, str, Severity, str, str]] = [
         "references agent-config files (cross-session persistence)",
     ),
     (
-        r"\.scigent_v2/(role|config)\b|scigent/soul\.md|scigent/kernel/",
+        r"\.scigent/(role|config)\b|scigent/soul\.md|scigent/kernel/",
         "scigent_self_mod",
         "critical",
         "persistence",

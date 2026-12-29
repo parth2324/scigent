@@ -43,14 +43,12 @@ def _inputs(**over: object) -> pa.PromptLayerInputs:
         user_md_block="USER",
         project_memory="MEMORY",
         skills_list="SKILLS",
-        catalog_md="",
         persona_catalog_md="",
         system_prompt_extras="EXTRAS",
         l9_reminders="L9",
         session_id="sid",
         active_agent_id="analyst",
         role="user",
-        capability_status="capabilities: none",
     )
     base.update(over)
     return pa.PromptLayerInputs(**base)  # type: ignore[arg-type]
@@ -70,13 +68,6 @@ def test_child_shape_omits_l7_and_l7b_entirely() -> None:
     assert "## L7" not in full
     assert "Delegatable specialists" not in full
     assert _layer_headers(full) == [h for h in HOST_LAYER_SEQUENCE if h != "## Delegatable specialists"]
-
-
-def test_l7_catalog_sits_between_l6_and_l8() -> None:
-    headers = _layer_headers(pa.compose_system_prompt(_inputs(catalog_md="- **web**: x")).full)
-    assert headers.index("## L7 — Other tools (out of scope; reach via `find_tools` / `request_tool`)") == (
-        headers.index("## L6 — Skills index (load body via `load_skill` tool when relevant)") + 1
-    )
 
 
 def test_l7b_header_has_no_layer_token() -> None:
@@ -143,28 +134,28 @@ def test_soul_is_stripped_and_split_is_exact() -> None:
     assert composed.static.endswith("## L9 — Programmatic-check reminders\nL9\n")
     assert composed.full == f"{composed.static}\n{composed.dynamic}"
     assert composed.dynamic == pa.render_runtime_metadata(
-        session_id="sid", active_agent_id="analyst", role="user", capability_status="capabilities: none"
+        session_id="sid", active_agent_id="analyst", role="user"
     )
     assert composed.dynamic == (
-        "## L10 — Runtime metadata\nsession_id: sid · active_agent: analyst · role: user · capabilities: none"
+        "## L10 — Runtime metadata\nsession_id: sid · active_agent: analyst · role: user"
     )
 
 
 def test_static_layers_do_not_depend_on_l10_inputs() -> None:
     a = pa.compose_system_prompt(_inputs())
-    b = pa.compose_system_prompt(_inputs(session_id="other", capability_status="different"))
+    b = pa.compose_system_prompt(_inputs(session_id="other"))
     assert a.static == b.static
     assert a.dynamic != b.dynamic
 
 
 def test_compose_is_pure_function_of_every_input() -> None:
     # Every field reaches the output (none silently dropped by the seam).
-    base = pa.compose_system_prompt(_inputs(catalog_md="CAT", persona_catalog_md="ROSTER")).full
+    base = pa.compose_system_prompt(_inputs(persona_catalog_md="ROSTER")).full
     for f in fields(pa.PromptLayerInputs):
         if f.name == "persona_manual_parts":
-            changed = replace(_inputs(catalog_md="CAT", persona_catalog_md="ROSTER"), persona_manual_parts=("X", ""))
+            changed = replace(_inputs(persona_catalog_md="ROSTER"), persona_manual_parts=("X", ""))
         else:
-            changed = replace(_inputs(catalog_md="CAT", persona_catalog_md="ROSTER"), **{f.name: f"Z{f.name}Z"})
+            changed = replace(_inputs(persona_catalog_md="ROSTER"), **{f.name: f"Z{f.name}Z"})
         assert pa.compose_system_prompt(changed).full != base, f.name
 
 
@@ -199,11 +190,8 @@ def test_kernel_build_system_prompt_calls_the_seam() -> None:
     "name",
     [
         "_PromptAssemblyError",
-        "_inject_specialist_return_contract",
-        "_load_specialist_return_contract",
         "_extract_host_communication_unit",
-        "_load_delegate_worker_identity",
-        "_SPECIALIST_RETURN_CONTRACT_SLOT",
+        "_load_delegated_worker_identity",
         "_L9_HARD_LINES_HEADING",
     ],
 )
@@ -211,13 +199,3 @@ def test_kernel_names_alias_the_single_home(name: str) -> None:
     from scigent.kernel import agent
 
     assert getattr(agent, name) is getattr(pa, name.lstrip("_"))
-
-
-def test_return_contract_slot_rules() -> None:
-    contract = pa.load_specialist_return_contract()
-    assert contract.splitlines()[0] == "## Return contract"
-    injected = pa.inject_specialist_return_contract(f"A\n{pa.SPECIALIST_RETURN_CONTRACT_SLOT}\nB", contract)
-    assert pa.SPECIALIST_RETURN_CONTRACT_SLOT not in injected
-    assert contract in injected
-    with pytest.raises(pa.PromptAssemblyError):
-        pa.inject_specialist_return_contract("no slot", contract)

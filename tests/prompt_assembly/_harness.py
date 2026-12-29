@@ -40,7 +40,7 @@ def fake_snapshot(persona: str) -> Any:
 
 
 def _tool(name: str) -> Any:
-    """A name-only tool stand-in: only tool NAMES reach the prompt (L7 exclusion set, L7b gate)."""
+    """A name-only tool stand-in: only tool NAMES reach the prompt (L7b gate)."""
     return SimpleNamespace(name=name)
 
 
@@ -133,7 +133,7 @@ def make_child_agent(
         agent_id = persona
     else:
         manifest = _adhoc_child_manifest([])
-        agent_id = "delegate_worker"
+        agent_id = "delegated_worker"
     return make_prompt_agent(
         config=config,
         active_agent_id=agent_id,
@@ -162,15 +162,7 @@ def golden_cases(config: Any) -> dict[str, Any]:
     cases: dict[str, Any] = {"host": make_host_agent(config)}
     for m in reg.delegatable_specialists():
         cases[f"child-{m.name}"] = make_child_agent(config, m.name)
-    cases["child-delegate_worker"] = make_child_agent(config, "")
-    # A scoped persona with a non-"none" tool catalog exercises the L7 block (no bundled one does).
-    analyst = reg.get("analyst")
-    cases["catalog-analyst"] = make_prompt_agent(
-        config=config,
-        active_agent_id="analyst",
-        manifest=analyst.model_copy(update={"tool_catalog": "categories"}),
-        tool_names=("run_python",),
-    )
+    cases["child-delegated_worker"] = make_child_agent(config, "")
     cases["child-analyst-advisory"] = make_child_agent(config, "analyst", advisory="(fake availability advisory)")
     return cases
 
@@ -201,12 +193,9 @@ def assets_digest(config: Any) -> str:
         h.update(b"\0")
         h.update(f.read_bytes().replace(b"\r\n", b"\n"))
         h.update(b"\0")
-    # Deployment-dependent registry state that reaches the prompt (L7 catalog, L10 capability status).
-    from scigent.agents.registry import get_agents_registry
-    from scigent.discovery_metadata import render_capability_status
+    # Deployment-dependent registry state that reaches the prompt (tool names).
     from scigent.tools.registry import get_tools_registry
 
     tool_manifests = get_tools_registry(config).list_all()
     h.update("\n".join(sorted(m.name for m in tool_manifests)).encode())
-    h.update(render_capability_status(get_agents_registry(config).list_all(), tool_manifests).encode())
     return h.hexdigest()

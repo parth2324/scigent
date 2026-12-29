@@ -12,20 +12,19 @@ Extracted from ``ScigentAgent._build_system_prompt``. Two halves:
   :class:`PromptLayerInputs`. ``ScigentAgent.prompt_layer_inputs`` feeds it from ``self``;
   ``agent_defs.prompt_inputs_for_persona`` feeds it for a persona with no child agent yet.
 
-The L2 identity composition (specialist Return-contract slot, host Communication unit, the compact
-ad-hoc worker identity with the host FUSE unit, the manifest's shared ``prompt_units``) and the inline degraded-mode defaults of the host
+The L2 identity composition (host Communication unit, the compact
+ad-hoc worker identity with the host FUSE unit) and the inline degraded-mode defaults of the host
 identity and L9 reminders also live here — moved, not copied, from ``kernel/agent.py``.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from scigent.kernel.host_session import HOST_AGENT_ID
+from scigent.kernel.host_session import HOST_AGENT_ID, ROOT_PERSONAS
 from scigent.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -36,16 +35,13 @@ __all__ = [
     "PromptAssemblyError",
     "PromptLayerInputs",
     "compose_identity",
-    "compose_prompt_units",
     "compose_system_prompt",
     "gather_prompt_layer_inputs",
     "load_host_identity",
     "load_l9_reminders",
-    "load_prompt_unit",
     "render_persona_catalog",
     "render_runtime_metadata",
     "render_skill_prompt_layers",
-    "render_tool_catalog_layer",
 ]
 
 
@@ -53,14 +49,9 @@ class PromptAssemblyError(ValueError):
     """A model-facing prompt asset cannot be rendered without weakening its invariants."""
 
 
-SPECIALIST_RETURN_CONTRACT_PROMPT = "_specialist_contract.md"
-SPECIALIST_RETURN_CONTRACT_SLOT = "<!-- SCIGENT_SPECIALIST_RETURN_CONTRACT -->"
-DELEGATE_WORKER_IDENTITY_PROMPT = "delegate_worker.system_prompt.md"
+DELEGATE_WORKER_IDENTITY_PROMPT = "delegated_worker.system_prompt.md"
 DELEGATE_WORKER_FUSE_SCOPE_SLOT = "<!-- SCIGENT_WORKER_FUSE_SCOPE -->"
 HOST_FUSE_SCOPE_OPENING = "**Never hunt for data by walking the filesystem.**"
-#: Shared model-facing units live in ``scigent/prompts/units/<name>.md``, one authored home each.
-PROMPT_UNITS_DIR = "units"
-_PROMPT_UNIT_NAME = re.compile(r"[a-z0-9_]+")
 
 L9_HARD_LINES_HEADING = "Hard lines (a regex gate will refuse the turn if you cross these):"
 L9_FIGURE_HARD_LINE = "- **Save figures to `ARTIFACT_DIR`** — never `plt.show()`, never hardcode artifact paths."
@@ -79,21 +70,19 @@ class PromptLayerInputs:
     """Every value the 10-layer assembly reads, in layer order (already rendered text)."""
 
     soul_md: str  # L1 (raw file text; stripped at composition)
-    identity: str  # L2 (fully composed: Return-contract slot, Communication unit, worker FUSE unit)
+    identity: str  # L2 (fully composed: Communication unit, worker FUSE unit)
     persona_manual_parts: tuple[str, ...]  # () or (manuals_md, "") between L2 and L3
     reference_cards: str  # L3
     findings_digest: str  # L3
     user_md_block: str  # L4
     project_memory: str  # L5
     skills_list: str  # L6
-    catalog_md: str  # L7 ("" → block omitted)
     persona_catalog_md: str  # L7b host roster ("" → block omitted)
     system_prompt_extras: str  # L8 (child brief etc.)
     l9_reminders: str  # L9
     session_id: str  # L10
     active_agent_id: str  # L10
     role: str  # L10
-    capability_status: str  # L10
 
 
 @dataclass(frozen=True)
@@ -109,12 +98,12 @@ class ComposedSystemPrompt:
         return f"{self.static}\n{self.dynamic}"
 
 
-def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str, capability_status: str) -> str:
-    """L10, the one renderer (per-SESSION tail: session id, persona, role, capability status)."""
+def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str) -> str:
+    """L10, the one renderer (per-SESSION tail: session id, persona, role)."""
     return "\n".join(
         [
             L10_HEADING,
-            f"session_id: {session_id} · active_agent: {active_agent_id} · role: {role} · {capability_status}",
+            f"session_id: {session_id} · active_agent: {active_agent_id} · role: {role}",
         ]
     )
 
@@ -144,19 +133,8 @@ def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:
         "## L6 — Skills index (load body via `load_skill` tool when relevant)",
         inputs.skills_list,
         "",
-        # L7 (SOFT-1528): out-of-scope tool catalog — rendered ONLY for a scoped persona
-        # (tool_catalog != "none"); omitted entirely for the host so its prompt is byte-stable.
-        *(
-            [
-                "## L7 — Other tools (out of scope; reach via `find_tools` / `request_tool`)",
-                inputs.catalog_md,
-                "",
-            ]
-            if inputs.catalog_md
-            else []
-        ),
         # L7b (SOFT-1514): delegatable-specialist catalog — host-only; omitted entirely for children so
-        # their prompt stays byte-stable (same idiom as the L7 block above). The header deliberately
+        # their prompt stays byte-stable. The header deliberately
         # avoids a "## L7" substring and any "## L<n> " token so the layer-sequence pins stay green.
         *(["## Delegatable specialists", inputs.persona_catalog_md, ""] if inputs.persona_catalog_md else []),
         "## L8 — Project context",
@@ -174,7 +152,6 @@ def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:
         session_id=inputs.session_id,
         active_agent_id=inputs.active_agent_id,
         role=inputs.role,
-        capability_status=inputs.capability_status,
     )
     return ComposedSystemPrompt(static="\n".join(parts), dynamic=dynamic)
 
@@ -220,34 +197,6 @@ def load_l9_reminders() -> str:
     )
 
 
-def load_specialist_return_contract() -> str:
-    """Load and validate the required shared specialist Return-contract unit."""
-    try:
-        contract_unit = load_prompt(SPECIALIST_RETURN_CONTRACT_PROMPT)
-    except (OSError, UnicodeError) as exc:
-        raise PromptAssemblyError(
-            f"required prompt asset {SPECIALIST_RETURN_CONTRACT_PROMPT!r} could not be loaded"
-        ) from exc
-
-    lines = contract_unit.splitlines()
-    if not lines or lines[0] != "## Return contract" or lines.count("## Return contract") != 1:
-        raise PromptAssemblyError(
-            f"required prompt asset {SPECIALIST_RETURN_CONTRACT_PROMPT!r} must begin with exactly one "
-            "'## Return contract' heading"
-        )
-    return contract_unit
-
-
-def inject_specialist_return_contract(identity_text: str, contract_unit: str) -> str:
-    """Expand the one reserved specialist-contract slot without moving persona-local units."""
-    slot_count = identity_text.count(SPECIALIST_RETURN_CONTRACT_SLOT)
-    if slot_count != 1:
-        raise PromptAssemblyError(
-            f"specialist identity requires exactly one {SPECIALIST_RETURN_CONTRACT_SLOT!r} slot; found {slot_count}"
-        )
-    return identity_text.replace(SPECIALIST_RETURN_CONTRACT_SLOT, contract_unit + "\n", 1)
-
-
 def extract_host_communication_unit(host_identity: str) -> str:
     """Return the one blank-line-delimited Communication unit owned by host L2."""
     matches = [unit for unit in host_identity.rstrip("\n").split("\n\n") if unit.startswith("**Communication:**")]
@@ -264,7 +213,7 @@ def extract_host_fuse_scope_unit(host_identity: str) -> str:
     return matches[0]
 
 
-def load_delegate_worker_identity(host_identity: str) -> str:
+def load_delegated_worker_identity(host_identity: str) -> str:
     """Load the required compact worker L2 and compose the canonical host FUSE unit."""
     try:
         worker_identity = load_prompt(DELEGATE_WORKER_IDENTITY_PROMPT)
@@ -286,36 +235,6 @@ def load_delegate_worker_identity(host_identity: str) -> str:
     )
 
 
-def load_prompt_unit(name: str) -> str:
-    """Load one shared prompt unit (``scigent/prompts/units/<name>.md``); fail loud if it is missing.
-
-    Same policy as the specialist Return contract: a persona that lists a unit must never silently
-    run without it. ``name`` is a bare unit id (``[a-z0-9_]+``), never a path.
-    """
-    if not isinstance(name, str) or not _PROMPT_UNIT_NAME.fullmatch(name):
-        raise PromptAssemblyError(f"invalid prompt unit name {name!r}: expected a bare [a-z0-9_]+ id")
-    try:
-        text = load_prompt(f"{PROMPT_UNITS_DIR}/{name}.md")
-    except (OSError, UnicodeError) as exc:
-        raise PromptAssemblyError(f"required prompt unit {name!r} could not be loaded") from exc
-    if not text:
-        raise PromptAssemblyError(f"required prompt unit {name!r} is empty")
-    return text
-
-
-def compose_prompt_units(identity: str, unit_names: Sequence[str]) -> str:
-    """Append each listed unit after ``identity``, in order, separated by one blank line."""
-    if not unit_names:
-        return identity
-    seen: set[str] = set()
-    for name in unit_names:
-        if name in seen:
-            raise PromptAssemblyError(f"prompt unit {name!r} is listed twice")
-        seen.add(name)
-    units = [load_prompt_unit(name) for name in unit_names]
-    return "\n\n".join([identity.rstrip("\n"), *units])
-
-
 def compose_identity(
     *,
     active_agent_id: str,
@@ -325,48 +244,32 @@ def compose_identity(
 ) -> str:
     """L2: the active agent's identity (SOFT-1226), composed at this one seam.
 
-    ``identity_text`` is the registry's ``system_prompt_for(active_agent_id)`` (``None`` when the
-    persona has no prompt). A persona that opts into ``return_contract`` gets the shared Return
-    contract expanded into its one reserved slot; a ``specialist``-tagged persona gets the host's one
-    Communication unit appended; the reserved ad-hoc ``delegate_worker`` gets the compact worker
+    ``identity_text`` is the registry's ``get_system_prompt(active_agent_id)`` (``None`` when the
+    persona has no prompt). A non-root persona gets the host's one Communication unit appended; the reserved ad-hoc ``delegated_worker`` gets the compact worker
     identity with the host FUSE unit; anything else unresolved falls back to the host identity.
-    Last, the manifest's ``prompt_units`` (shared units such as the code-dev buffered-edits rules)
-    are appended in order. ``agent_defs`` compiles native children through this same function, so
-    a child of a persona with units gets them with no second copy.
+    ``agent_defs`` compiles native children through this same function.
     """
     communication_unit = extract_host_communication_unit(host_identity)
-    manifest_opts_in = manifest is not None and manifest.return_contract
-    if manifest_opts_in:
-        if identity_text is None:
-            raise PromptAssemblyError(
-                f"persona {active_agent_id!r} opts into the specialist Return contract but resolved no identity"
-            )
-        identity_text = inject_specialist_return_contract(identity_text, load_specialist_return_contract())
-    elif identity_text is not None and SPECIALIST_RETURN_CONTRACT_SLOT in identity_text:
-        raise PromptAssemblyError(
-            f"persona {active_agent_id!r} contains the reserved specialist Return-contract slot without opt-in"
-        )
-    if identity_text is None and active_agent_id not in {HOST_AGENT_ID, "delegate_worker"}:
+    if identity_text is None and active_agent_id not in {HOST_AGENT_ID, "delegated_worker"}:
         # A non-host persona that resolved no system prompt silently inherits the HOST identity —
         # surface it so a misconfigured persona is observable.
         logger.warning(
             "L2 identity: active_agent_id=%r resolved no system prompt "
-            "(missing/misrouted system_prompt_path); falling back to host identity",
+            "(no prompts/<name>.system_prompt.md); falling back to host identity",
             active_agent_id,
         )
-    if identity_text is None and active_agent_id == "delegate_worker":
-        identity = load_delegate_worker_identity(host_identity)
+    if identity_text is None and active_agent_id == "delegated_worker":
+        identity = load_delegated_worker_identity(host_identity)
     else:
         identity = identity_text or host_identity
-    if identity_text is not None and manifest is not None and "specialist" in manifest.tags:
+    if identity_text is not None and manifest is not None and manifest.name not in ROOT_PERSONAS:
         separator = "\n" if identity_text.endswith("\n") else "\n\n"
         identity = f"{identity_text}{separator}{communication_unit}"
-    unit_names = tuple(getattr(manifest, "prompt_units", None) or ()) if manifest is not None else ()
-    return compose_prompt_units(identity, unit_names)
+    return identity
 
 
 # ---------------------------------------------------------------------------------------------
-# Runtime-state renderers (L6, L7, L7b) and the one gatherer
+# Runtime-state renderers (L6, L7b) and the one gatherer
 # ---------------------------------------------------------------------------------------------
 
 
@@ -422,24 +325,6 @@ def render_skill_prompt_layers(
         or "(no skills bundled)"
     )
     return manual_parts, skills_list
-
-
-def render_tool_catalog_layer(*, manifest: Any, advertised_tool_names: Iterable[str], access: Any, config: Any) -> str:
-    """L7 (SOFT-1528): out-of-scope tool catalog for a scoped persona; ``""`` for tool_catalog="none"."""
-    tool_catalog = manifest.tool_catalog if manifest is not None else "none"
-    if tool_catalog == "none":
-        return ""
-    try:
-        from scigent.skills.exposure import visible_tool_specs
-        from scigent.tools.registry import get_tools_registry, render_tool_catalog
-
-        # SOFT-2360: the catalog is a DISCLOSURE surface, so it gets d6.A role narrowing (ROLE only,
-        # not persona reach — its job is to advertise what is out of scope but still requestable).
-        manifests = visible_tool_specs(get_tools_registry(config).list_all(), ctx=access)
-        return render_tool_catalog(manifests, set(advertised_tool_names), tool_catalog)
-    except Exception:  # noqa: BLE001 — never let a registry hiccup break prompt assembly
-        logger.warning("L7 tool catalog unavailable; omitting", exc_info=True)
-        return ""
 
 
 def render_persona_catalog(
@@ -501,7 +386,7 @@ def gather_prompt_layer_inputs(
     identity = compose_identity(
         active_agent_id=active_agent_id,
         manifest=manifest,
-        identity_text=agents_registry().system_prompt_for(active_agent_id),
+        identity_text=agents_registry().get_system_prompt(active_agent_id),
         host_identity=host_identity,
     )
     persona_label = manifest.name if manifest is not None else active_agent_id
@@ -512,20 +397,10 @@ def gather_prompt_layer_inputs(
         embedded_skill_names=embedded_skill_names,
         persona_label=persona_label,
     )
-    catalog_md = render_tool_catalog_layer(
-        manifest=manifest, advertised_tool_names=advertised, access=access, config=config
-    )
     persona_catalog_md = render_persona_catalog(
         advertised_tool_names=advertised, access=access, agents_registry=agents_registry
     )
     l9_reminders = load_l9_reminders()
-    from scigent.discovery_metadata import render_capability_status
-    from scigent.tools.registry import get_tools_registry
-
-    capability_status = render_capability_status(
-        agents_registry(config).list_all(),
-        get_tools_registry(config).list_all(),
-    )
     return PromptLayerInputs(
         soul_md=soul_md,
         identity=identity,
@@ -535,12 +410,10 @@ def gather_prompt_layer_inputs(
         user_md_block=user_md_block,
         project_memory=snapshot.project_memory,
         skills_list=skills_list,
-        catalog_md=catalog_md,
         persona_catalog_md=persona_catalog_md,
         system_prompt_extras=system_prompt_extras,
         l9_reminders=l9_reminders,
         session_id=session_id,
         active_agent_id=active_agent_id,
         role=role,
-        capability_status=capability_status,
     )

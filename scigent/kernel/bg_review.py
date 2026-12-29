@@ -1,9 +1,9 @@
 """Background review & extraction — the post-turn / lifecycle helpers that mine a session
-for durable memory, compact its context, and spawn scoped helper agents.
+for durable memory and compact its context.
 
 Despite the historical "bg_review" name (L1 spec [level1_taraagent.md BG_REVIEW]), this is
 no longer a single findings-extractor. It now holds several INDEPENDENT best-effort pipelines
-— each a classifier/curator-role LLM call (or a short-lived scoped fork), every one wrapped so
+— each a classifier/curator-role LLM call, every one wrapped so
 a failure never affects the live turn:
 
 SESSION MEMORY / CONTEXT
@@ -22,8 +22,6 @@ SESSION MEMORY / CONTEXT
 
 SKILLS
   - ``synthesize_skill`` — propose a reusable skill draft from a transcript (f6 curator).
-  - ``resolve_skill_mgmt_tools`` + ``spawn_consolidation_fork`` — the read-only curator
-    consolidation fork (f7).
 
 A finding is a structured discovery — a drug/gene/cell-line claim with confidence — kept because
 it would inform a future session.
@@ -36,9 +34,6 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from scigent.agents.capability_policy import CapabilityDeclarationError
-from scigent.kernel.agent import ScigentAgent
-from scigent.kernel.callbacks import Callbacks
 from scigent.kernel.compression import real_tokens_to_chars
 from scigent.model.router import ModelRouter
 from scigent.state.db import StateDB
@@ -850,145 +845,6 @@ def synthesize_skill(
         return None
     finally:
         reset_current_write_origin(token)
-
-
-# f7 (SOFT-1325): the restricted tool scope for the consolidation fork. Just the gated
-# skill_manage (denied in dry-run) + the read-only load_skill. NOT skill_promote
-# (decision #4 — the fork never promotes). Read/Glob/Grep are SDK builtins, auto-allowed by the
-# claude_code worker when this persona's capability grants them (see
-# ``scigent.agents.capability_policy.READ_BUILTINS`` and ``claude_code._build_worker_options``), NOT
-# ToolSpecs — so they are NOT listed here; they flow to the worker independently.
-_FORK_TOOL_NAMES = ("skill_manage", "load_skill")
-
-
-def resolve_skill_mgmt_tools(config: ScigentConfig) -> list[Any]:
-    """Resolve the consolidation fork's restricted ToolSpec list.
-
-    Exact-name resolution through the tools registry (the donor ``resolve`` path). A name
-    that fails to resolve is skipped + logged rather than aborting fork construction — the
-    fork degrades to a smaller toolbelt instead of crashing the post-turn ticker. Returns a
-    list of executable ``ToolSpec`` (each carries ``.func``).
-    """
-    from scigent.tools.registry import get_tools_registry
-
-    registry = get_tools_registry(config)
-    specs: list[Any] = []
-    for name in _FORK_TOOL_NAMES:
-        spec = registry.resolve(name)
-        if spec is None:
-            logger.debug("curator fork: tool %r did not resolve; skipping", name)
-            continue
-        specs.append(spec)
-    return specs
-
-
-# f7 (SOFT-1325): the consolidation fork's iteration ceiling. Bounded so a runaway
-# curator sweep can't loop forever; read via getattr in run_conversation (agent.py:1152).
-_FORK_ITERATION_CAP = 48
-
-
-def spawn_consolidation_fork(
-    *,
-    config: ScigentConfig,
-    host_session_id: str,
-    user_id: str = "local",
-    project_id: str = "default",
-    prompt: str,
-) -> dict[str, Any]:
-    """Spawn the tool-using, ALWAYS-read-only curator consolidation fork.
-
-    Constructs a child ``ScigentAgent`` directly (the ``spawn.py:delegate_worker`` donor
-    pattern — ``delegate_task`` is unusable post-turn). The child runs persona
-    ``skill_curator`` on worker-role Opus, with the restricted ``resolve_skill_mgmt_tools``
-    scope. Post-construction it is made a read-only fork: ``bg_review_enabled=False``
-    (recursion guard), ``_turn_dry_run=True`` (the dry-run gate ALLOWLISTS only read-only
-    tools and denies+audits everything else — incl. builtin Write/Edit/Bash and the MCP
-    mutators — so the LLM never mutates the tree), and a bounded ``_child_iteration_cap``.
-
-    Returns ``{"final", "session_id", "tool_calls", "error"}`` and NEVER raises — a failure is
-    reported as ``{"error": <str>, "final": None, ...}`` so it cannot break the post-turn bg_review
-    ticker.
-    The classifier reads the model's intent back from ``tool_audit`` via
-    ``StateDB.list_tool_calls(session_id, "skill_manage")`` — NOT from ``tool_calls`` (the
-    mutating calls are denied, so they never land in the dispatched-call log).
-
-    The fork is ALWAYS ``dry_run`` (read-only via the allowlist gate), so it needs no
-    restricted ``write_policy`` of its own — and the deterministic replay writes only through
-    the audited ``create_skill``/``patch_skill``/``archive_skill`` (which enforce
-    ``is_within_any`` containment). A hypothetical NON-dry-run curator fork would need a
-    fork-scoped ``write_policy`` before it could be trusted; do not add one to the dry-run path
-    (it would risk normal worker turns).
-    """
-    from scigent.profile.user import LocalProfile
-
-    # Lazy, like the other skills imports here — keeps bg_review free of a
-    # kernel <-> skills import cycle.
-    from scigent.skills.scope import UnscopedPolicy
-
-    try:
-        child = ScigentAgent(
-            config=config,
-            # Honor the caller's user_id / project_id — previously accepted as params but
-            # silently dropped, so the fork always ran under the singleton "local" default
-            # (SOFT-2152 Phase B: identity inheritance for autonomous forks).
-            profile=LocalProfile(user_id=user_id, project_id=project_id),
-            active_agent_id="skill_curator",  # L2 persona axis, NOT a privilege role
-            tools=resolve_skill_mgmt_tools(config),  # restricted: {skill_manage, load_skill}
-            # SOFT-2286: skill_curator is NOT a registered persona, so this child runs
-            # manifest-less and the default DENY would leave it unable to read any skill body
-            # — which IS its job (_FORK_TOOL_NAMES carries load_skill). It would also fail
-            # SILENTLY: the fork swallows every failure into {"error": ...} on a post-turn
-            # background ticker. Opt in explicitly; it is already read-only via _turn_dry_run.
-            # Registering a real skill_curator.yaml is SOFT-2349.
-            skill_scope_policy=UnscopedPolicy.ALLOW,
-            # SOFT-2400: same manifest-less problem, one axis over — the fork's KERNEL capability
-            # (file builtins + find_tools/request_tool) has no manifest to read a capability_profile
-            # off either, so state it explicitly rather than leave it implicit. "inert" is right
-            # here: the fork's tools are exactly the two resolve_skill_mgmt_tools registry tools
-            # above, it is already read-only via _turn_dry_run, and CURATOR_REVIEW_PROMPT
-            # (scigent/skills/curator.py) instructs only load_skill/skill_manage — no file builtin.
-            capability_policy="inert",
-            system_prompt_extras=prompt,
-            callbacks=Callbacks.noop(),  # quiet — children don't stream to the user
-            parent_session_id=host_session_id,  # lineage; child State rows link here
-            spawn_kind="delegate",  # host-spawned focused worker — a delegation edge, not fork/detach
-        )
-        child.bg_review_enabled = False  # the fork's turns never piggyback their own fork
-        child._turn_dry_run = True  # ALWAYS read-only (decision #2)
-        child._child_iteration_cap = _FORK_ITERATION_CAP
-        # SOFT-2479: machine-composed review prompt, not a user turn — see spawn.py.
-        result = child.run_conversation(
-            prompt,
-            origin="composed",
-            human_present_to_answer=True,
-            user_message_authorized=False,
-        )
-    except CapabilityDeclarationError as exc:
-        # SOFT-2400 (PCAP-2): an authoring defect (skill_curator's own manifest-less
-        # capability_policy="inert" is fixed above, so this fires only if a future edit here
-        # ever threads a real manifest through) must not vanish at the bare handler's
-        # ``logger.debug`` below — ``scigent/`` never configures logging, so DEBUG reaches
-        # nowhere while ERROR reaches ``logging.lastResort`` (one raw stderr line). Logged,
-        # not re-raised: this fork's whole contract (docstring above, pinned by
-        # ``test_spawn_consolidation_fork_never_raises``) is that it NEVER raises into the
-        # post-turn bg_review ticker — and the caller two frames up
-        # (``ScigentAgent._spawn_bg_review``) wraps its own call with an equally-silent
-        # ``except Exception: logger.debug(...)``, so re-raising here would only relocate the
-        # silence, not fix it. Logging here, at the source, is the only place that reliably
-        # converts this into a loud signal.
-        logger.error("curator consolidation fork failed: capability declaration error: %s", exc, exc_info=True)
-        return {"final": None, "session_id": None, "tool_calls": [], "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — the fork must never raise into bg_review
-        logger.debug("curator consolidation fork failed", exc_info=True)
-        return {"final": None, "session_id": None, "tool_calls": [], "error": str(exc)}
-
-    response = {
-        "final": result.text,
-        "session_id": result.session_id,
-        "tool_calls": result.tool_calls,
-        "error": None,
-    }
-    return response
 
 
 def _coerce_confidence(val: Any) -> float | None:

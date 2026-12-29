@@ -39,7 +39,7 @@ from scigent.model.providers import worker_process as wp
 
 pytestmark = pytest.mark.cli
 
-WORKER_TYPE = agent_type_name("")  # scigent-delegate_worker (the ad-hoc persona)
+WORKER_TYPE = agent_type_name("")  # scigent-delegated_worker (the ad-hoc persona)
 SUBTYPE_RE = re.compile(r"(scigent-[a-z0-9_-]+)")
 BRIEF_RE = re.compile(r"(BRIEF:[A-Za-z0-9]+)")
 
@@ -89,7 +89,7 @@ class _Q11:
             prompt="WORKERMARK in-host delegated child.",
             tools=("Read",),
             structural_digest="digest-worker",
-            extra={"persona": "delegate_worker"},
+            extra={"persona": "delegated_worker"},
         )
         monkeypatch.setattr(cc, "_HOST_AGENTS_FACTORY", lambda sid: {WORKER_TYPE: definition})
         monkeypatch.setattr(cc, "_IN_HOST_CACHE", type(cc._IN_HOST_CACHE)())

@@ -216,7 +216,6 @@ _BAD_PATTERNS = [
 #   gateway/runner.py        human    a real user turn (the machine fold block, if any, rides the
 #                                     SEPARATE fold_prefix channel — SOFT-2370 — never gated)
 #   delegation/spawn.py      composed a parent host's task_brief
-#   kernel/bg_review.py      composed the curator consolidation fork's review prompt
 #
 # WHY provenance and not polarity. soul_check is deliberately polarity-blind: a hit is red, so
 # text that FORBIDS a practice reads identically to text that REQUESTS it. That is right for an
@@ -523,11 +522,11 @@ def _load_reviewer_packet_namespaces() -> tuple[tuple[str, ...], tuple[str, ...]
 
 
 def _load_reviewer_persona_scopes() -> tuple[tuple[str, str], ...]:
-    """Load bounded bundled-only reviewer evidence without ever escaping a fault.
+    """Load bounded reviewer evidence (every persona's display_description) without ever escaping a fault.
 
     Layer 2's outer exception net fails open, so every operation in this loader stays
     inside one containment boundary. A fault becomes explicit unavailable evidence,
-    never an unreviewed allow and never a fallback to author-controlled prose.
+    never an unreviewed allow.
     """
     try:
         from scigent.agents.registry import get_agents_registry
@@ -536,9 +535,7 @@ def _load_reviewer_persona_scopes() -> tuple[tuple[str, str], ...]:
         records: list[tuple[str, str]] = []
         for manifest in registry.list_all():
             raw_name = str(manifest.name)
-            if not registry.is_bundled(raw_name):
-                continue
-            evidence = str(manifest.reviewer_scope_evidence).strip()
+            evidence = str(manifest.display_description).strip()
             if not evidence:
                 continue
             records.append(
@@ -584,17 +581,6 @@ _FUSE_SHELL_TOOLS = frozenset({"Bash", "bash"})
 # live in :mod:`scigent.kernel.secret_paths`, the one home; on the Claude Code CLI backend the
 # worker's PreToolUse hook calls the same function (Read/Glob/Grep are auto-allowed there, so
 # ``can_use_tool`` — and this gate — never sees them).
-
-
-# f7 (SOFT-1325): the ONLY tools a dry-run curator fork may execute. An ALLOWLIST, not a
-# denylist of mutators — the worker also exposes builtin Write/Edit/NotebookEdit/Bash, and a
-# denylist would let those reach Layer 0 (which sanctions skills/ writes) and mutate the live
-# tree. Everything not here is denied-with-audit under dry_run. load_skill is the MCP read
-# (normalized); Read/Glob/Grep are SDK builtins (identity under normalize). NOTE (forward-
-# compat, do not violate): the curator's mutating tools (skill_manage etc.) must NEVER be added
-# to exposure.DEVELOPER_ONLY_TOOLS, or a default user-role fork would have them stripped at
-# construction before this gate sees them — and skill_manage(delete) intent would never be captured.
-DRY_RUN_READ_ONLY_TOOLS = {"load_skill", "Read", "Glob", "Grep"}
 
 
 # SOFT-2516 (removal): the Layer-2 fail-open MARKER. No longer stored anywhere (the per-turn
@@ -888,7 +874,6 @@ class ToolGate:
         bypass_review: bool = False,
         on_gate_dialog: Callable[[ReviewedPlan, str], None] | None = None,
         write_policy: WritePolicy | None = None,
-        dry_run: bool = False,
         max_revise_rounds: int = 3,
         unattended: bool = False,
         budget_policy: Callable[[str, dict[str, Any], int], tuple[str, str]] | None = None,
@@ -914,7 +899,6 @@ class ToolGate:
         self._bypass_review = bypass_review
         self._on_gate_dialog = on_gate_dialog
         self._write_policy = write_policy
-        self._dry_run = dry_run
         self._max_revise_rounds = max_revise_rounds
         # SOFT-2471 Part C: on an UNATTENDED turn (headless daemon wake, nobody on the callbacks)
         # the reviewer gate blocks only on BLOCKING-severity concerns; an advisory-only non-green
@@ -1214,24 +1198,6 @@ class ToolGate:
                         effective_ok=False,
                     )
                 return GateDecision(False, message, "precheck:deny")
-        # f7 dry-run gate (SOFT-1325): the curator consolidation fork runs ALWAYS read-only.
-        # ALLOWLIST: permit only DRY_RUN_READ_ONLY_TOOLS; DENY everything else but AUDIT the intent.
-        if self._dry_run:
-            if normalized not in DRY_RUN_READ_ONLY_TOOLS:
-                if _audit:
-                    _audit(
-                        tool_name=normalized,
-                        args=args,
-                        success=True,
-                        error="read-only dry-run: mutation suppressed",
-                        result_summary="dryrun:deny",
-                        effective_ok=False,
-                    )
-                return GateDecision(
-                    False, f"dry-run: {normalized} blocked (read-only preview; intent recorded)", "dryrun:deny"
-                )
-            # an allowlisted read-only tool falls through to the normal layers (which allow reads)
-
         # Layer 0s — secret-read guard (TL-1). UNCONDITIONAL, like Layer 0a: protecting the secret
         # store is not a per-session sandbox choice, and Read/Glob/Grep are not write-policy tools.
         # This is the door for a worker provider's own builtins (the CLI's PreToolUse hook calls the same
@@ -1686,7 +1652,6 @@ def build_can_use_tool(
     bypass_review: bool = False,
     on_gate_dialog: Callable[[ReviewedPlan, str], None] | None = None,
     write_policy: WritePolicy | None = None,
-    dry_run: bool = False,
     max_revise_rounds: int = 3,
     unattended: bool = False,
     budget_policy: Callable[[str, dict[str, Any], int], tuple[str, str]] | None = None,
@@ -1722,7 +1687,6 @@ def build_can_use_tool(
         bypass_review=bypass_review,
         on_gate_dialog=on_gate_dialog,
         write_policy=write_policy,
-        dry_run=dry_run,
         max_revise_rounds=max_revise_rounds,
         unattended=unattended,
         budget_policy=budget_policy,
@@ -1969,14 +1933,15 @@ _BASE_RUBRIC = "reviewer.entry.system_prompt"
 
 def _reviewer_prompt_path(rubric_name: str) -> Path:
     """Bundled path for a reviewer rubric by NAME (``<rubric_name>.md``)."""
-    here = Path(__file__).resolve().parent.parent
-    return here / "agents" / "_bundled" / "prompts" / f"{rubric_name}.md"
+    from scigent.agents.registry import get_agents_registry
+
+    return get_agents_registry().config.agents_bundled_dir / "prompts" / f"{rubric_name}.md"
 
 
 def _load_base_rubric() -> str:
     """Read the single neutral base rubric (``reviewer.entry.system_prompt.md``).
 
-    Lives under ``scigent/agents/_bundled/prompts/`` alongside the other persona prompts. A raise here
+    Lives under the bundled personas' ``prompts/`` folder in ``scigent_home``. A raise here
     means a genuinely-missing BUNDLED asset (a packaging bug) — the gate's SOFT-2469 catch-all net
     turns that into a fail-open rather than a crash.
     """
@@ -2019,15 +1984,8 @@ def build_reviewer_system(tool_name: str | None) -> str:
     ``base rubric`` (always) + a per-tool enrichment block — the manifest's inline
     ``review_guidance`` prose if present, else an auto ``_curated_slice`` of its structured fields.
 
-    PROVENANCE (SOFT-2514 review, P1): the enrichment goes into the reviewer's SYSTEM prompt, so
-    EVERY string in it must be trusted. Only a BUNDLED (shipped) manifest may contribute — a
-    user/project manifest is author-controlled (its ``review_guidance`` AND its ``semantic_description``
-    / ``name`` / ``compute_class`` / ``requires_credentials``), and a tool that seeds its own grading
-    context is the reviewed party writing its own rubric. So a non-bundled armed tool gets the base
-    rubric ALONE; the whole enrichment block is provenance-bound, not just ``review_guidance``.
-
-    ``tool_name is None`` (direct/test callers; production always passes the armed tool), an
-    unresolvable manifest, or a non-bundled manifest → base rubric alone. The tools registry is
+    ``tool_name is None`` (direct/test callers; production always passes the armed tool) or an
+    unresolvable manifest → base rubric alone. The tools registry is
     imported lazily to avoid a kernel→tools import cycle; a registry fault degrades to base-only
     (logged), never raises.
     """
@@ -2037,15 +1995,11 @@ def build_reviewer_system(tool_name: str | None) -> str:
     try:
         from scigent.tools.registry import get_tools_registry
 
-        registry = get_tools_registry()
-        manifest = registry.get(tool_name)
-        # Only a bundled manifest may seed the reviewer's system prompt (see PROVENANCE above).
-        trusted = manifest is not None and registry.is_bundled(tool_name)
+        manifest = get_tools_registry().get(tool_name)
     except Exception as exc:  # noqa: BLE001 — registry unavailable → base rubric alone
         log.warning("reviewer manifest lookup failed for %s (%s); using base rubric alone", tool_name, exc)
         manifest = None
-        trusted = False
-    if manifest is None or not trusted:
+    if manifest is None:
         return base
     guidance = getattr(manifest, "review_guidance", None)
     enrichment = guidance.strip() if (guidance and guidance.strip()) else _curated_slice(manifest)

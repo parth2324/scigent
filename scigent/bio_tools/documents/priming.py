@@ -29,8 +29,8 @@ TABLEFORMER_REVISION = "v2.3.0"
 def _default_output_dir() -> Path:
     # Mirrors scigent.config._default_scigent_home() so a worktree-scoped SCIGENT_HOME (e.g. per
     # SOFT-2139 multi-worktree dev) primes weights under its own home instead of always
-    # falling back to the real ~/.scigent_v2 — the bug this function replaces.
-    return Path(os.environ.get("SCIGENT_HOME", Path.home() / ".scigent_v2")) / "docling_models"
+    # falling back to the real ~/.scigent — the bug this function replaces.
+    return Path(os.environ.get("SCIGENT_HOME", Path.home() / ".scigent")) / "docling_models"
 
 
 _log = logging.getLogger("docling_priming")

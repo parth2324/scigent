@@ -10,8 +10,7 @@ A ``ContextVar`` (NOT a ``threading.local``) is used deliberately: it propagates
 in ``scigent/delegation/spawn.py`` do (see the note at the top of that module). The kernel re-publishes the
 sink before every worker call and every tool dispatch (overwrite semantics, never cleared in production —
 each turn re-publishes before any load can run), so a delegated child's loads attribute to the innermost
-active agent (the bg-review curator fork, being a full child ``run_conversation``, publishes its OWN sink
-and so attributes to the child session). A genuinely unpublished context — a direct ``load_skill`` call
+active agent. A genuinely unpublished context — a direct ``load_skill`` call
 outside any kernel turn — emits nothing.
 """
 

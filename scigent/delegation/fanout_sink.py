@@ -170,7 +170,7 @@ class SessionUpdatesFanoutSink(FanoutSink):
     def beat(self, child: ChildRecord, tool_name: str, status: str, call_id: str) -> None:
         if status != "starting":
             return  # per-tool done/error do not settle a row (activity.child_session_delta contract)
-        self._frame(child.child_session_id, {"busy": True, "tool": child.persona or "delegate_worker"})
+        self._frame(child.child_session_id, {"busy": True, "tool": child.persona or "delegated_worker"})
 
     def stream_text(self, child: ChildRecord, text: str) -> None:
         callbacks = self._stream(child)

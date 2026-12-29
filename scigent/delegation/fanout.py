@@ -209,7 +209,7 @@ class FanoutChildSpec:
     child_session_id: str
     brief_id: str
     background_task_id: str
-    persona: str  # "" = ad-hoc delegate_worker
+    persona: str  # "" = ad-hoc delegated_worker
     context: Literal["fresh", "inherit"]
     definition: AgentDefinitionSpec  # agent_defs.build_agent_definition(..., brief=...)
     dispatch: DispatchSpec  # what PreToolUse(Agent) writes via updatedInput

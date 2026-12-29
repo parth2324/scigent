@@ -142,7 +142,7 @@ def clip_input(value: Any, limit: int = MAX_STORED_VALUE_CHARS) -> Any:
 
 
 def _scigent_home() -> Path:
-    return Path(os.environ.get("SCIGENT_HOME") or Path.home() / ".scigent_v2")
+    return Path(os.environ.get("SCIGENT_HOME") or Path.home() / ".scigent")
 
 
 def _inside(path: Path, root: Path) -> bool:

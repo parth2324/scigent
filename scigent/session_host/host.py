@@ -52,7 +52,6 @@ from scigent.model.runtime_controls import (
     validate_initial_runtime_controls,
     worker_models,
 )
-from scigent.profile.role import resolve_access_context
 from scigent.session_host.activity import activity_observer
 from scigent.session_host.child_stream import ChildStreams, child_streams
 from scigent.session_host.contract import (
@@ -89,7 +88,6 @@ from scigent.session_host.idle_notify import IdleNotify
 from scigent.session_host.publisher import FramePublisher, marshal_to_loop
 from scigent.session_host.turns import run_turn_blocking, streaming_callbacks
 from scigent.session_host.wake_stream import WakeStream
-from scigent.skills.exposure import visible_skills
 from scigent.skills.index import get_skills_index
 from scigent.state.db import StateDB, get_state_db
 from scigent.state.transcript import normalize_public_turn_failure, started_at_to_epoch
@@ -344,15 +342,12 @@ def _visible_skill_summaries(config: ScigentConfig) -> list[SkillSummary]:
     """Slash-invocable skills to advertise (SOFT-2848).
 
     Mirrors the set the gateway seeds into every agent's ``_known_skills``
-    (``visible_skills(get_skills_index(config, user_id="local", project_id="default").list_all(), ...)``),
+    (``get_skills_index(config, user_id="local", project_id="default").list_all()``),
     so what the UI offers is what the kernel can actually resolve. ``name`` is the slash token
     (``slash or name``) because that is what the user types and what ``SkillScope.resolve_slash``
     matches first. This is the GATEWAY-wide visible set, not a per-session scope.
     """
-    entries = visible_skills(
-        get_skills_index(config, user_id="local", project_id="default").list_all(),
-        ctx=resolve_access_context(config),
-    )
+    entries = get_skills_index(config, user_id="local", project_id="default").list_all()
     return [SkillSummary(name=(e.slash or e.name), description=(e.description or "")) for e in entries]
 
 

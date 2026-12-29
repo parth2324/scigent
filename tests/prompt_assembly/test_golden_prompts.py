@@ -52,8 +52,7 @@ def test_golden_cover_every_case(cases: dict, golden_index: dict) -> None:
         "child-analyst",
         "child-analyst-advisory",
         "child-librarian",
-        "child-delegate_worker",
-        "catalog-analyst",
+        "child-delegated_worker",
     ],
 )
 def test_prompt_is_byte_identical_to_pre_extraction_capture(cases: dict, golden_index: dict, case: str) -> None:

@@ -58,7 +58,7 @@ def _payload(tmp_path: Path, **extra: Any) -> dict[str, Any]:
     cwd.mkdir(exist_ok=True)
     payload: dict[str, Any] = {
         "cwd": str(cwd),
-        "capability": resolve_capability(None, policy="inspector"),
+        "capability": resolve_capability(None, policy="analyst"),
         "effort": "low",
         "can_use_tool": allow_all,
         "authoritative_session_id": HOST_KEY,

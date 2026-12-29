@@ -23,7 +23,7 @@ Usage:
     python scripts/prime_docling_models.py [--output-dir DIR] [--force] [--progress]
 
 ``--output-dir`` defaults to ``$DOCLING_ARTIFACTS_PATH`` then
-``~/.scigent_v2/docling_models``. After priming, export ``DOCLING_ARTIFACTS_PATH``
+``~/.scigent/docling_models``. After priming, export ``DOCLING_ARTIFACTS_PATH``
 to the printed path so ``scigent/bio_tools/documents/_pdf.py`` runs fully offline
 (it sets ``HF_HUB_OFFLINE=1`` when that env var is present).
 """

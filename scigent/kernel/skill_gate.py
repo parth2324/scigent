@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from scigent.agents.capability_policy import INTERNAL_EXEMPT
+from scigent.agents.capability_policy import EXEMPT_TOOL_NAMES
 from scigent.skills.index import SkillEntry, SkillsIndex, normalize_tool_name
 from scigent.skills.scope import SkillScope
 from scigent.state.transcript import SKILL_MANUAL_FRAME, frame_skill_manual
@@ -39,13 +39,13 @@ SKILL_MANUAL_MAX_CHARS = 65_000
 # the kernel.
 SKILL_INJECTION_FRAME = SKILL_MANUAL_FRAME
 # Tools no procedure governs, by construction rather than by curation gap: the four shared hubs, plus
-# every INTERNAL mechanism wire. ``INTERNAL_EXEMPT`` is SOURCED, not re-listed — the same reason
+# every INTERNAL mechanism wire. ``EXEMPT_TOOL_NAMES`` is SOURCED, not re-listed — the same reason
 # ``session_host/activity.is_internal_mechanism_tool`` sources it: a future internal wire is covered
 # the moment it is exempted, instead of quietly acquiring a governance question it can never answer.
 # ``expand_tool_result`` (the k4/k8 cache drill) is the live case — asking which skill governs the
 # kernel re-revealing a result it already holds is a category error, and it fired a fail-open warning
 # on every drill.
-UNGOVERNED_HUBS = frozenset({"run_python", "get_variables", "load_skill"}) | INTERNAL_EXEMPT
+UNGOVERNED_HUBS = frozenset({"run_python", "get_variables", "load_skill"}) | EXEMPT_TOOL_NAMES
 
 SkillGateAction = Literal["present", "deliver", "claimed", "unmapped", "unavailable"]
 

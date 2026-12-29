@@ -50,7 +50,7 @@ _VALID_STATUSES = ("active", "draft")
 def _skills_root(config: ScigentConfig, scope: str, user_id: str, project_id: str) -> Path:
     if scope == "user":
         return config.skills_user_dir(user_id)
-    return config.skills_project_dir(project_id)
+    return config.skills_project_dir(user_id, project_id)
 
 
 def _validate(name: str, description: str, slash: str, body: str) -> str | None:

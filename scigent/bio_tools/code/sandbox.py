@@ -204,7 +204,7 @@ class PythonSandbox:
         write_roots.append(tmp)
         # Read from the durable artifacts root (session artifacts/reports — possibly a
         # persistent mount) AND the local runtime home, honoring SCIGENT_ARTIFACTS_ROOT /
-        # SCIGENT_HOME instead of a hardcoded ~/.scigent_v2.
+        # SCIGENT_HOME instead of a hardcoded ~/.scigent.
         cfg = ScigentConfig.from_env()
         read_roots = [Path.cwd(), tmp, cfg.artifacts_root, cfg.scigent_home]
         datasets = os.environ.get("SCIGENT_DATASETS_DIR", "").strip()

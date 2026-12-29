@@ -139,7 +139,6 @@ def skill_manage(
     slash: str = "",
     scope: str = "project",
     status: str = "active",
-    absorbed_into: str = "",
 ) -> str:
     """Author or curate a skill. Returns a JSON result string."""
     config = ScigentConfig.from_env()
@@ -180,13 +179,7 @@ def skill_manage(
                 name, body, scope=scope, role=role, config=config, user_id=user_id, project_id=project_id
             )
     elif action == "delete":
-        # `absorbed_into` is the curator's consolidate-vs-prune DECLARATION. It travels as a
-        # tool ARG (captured verbatim in tool_audit.args even when a dry-run gate denies the
-        # call) — never as the authoritative return (the worker path discards tool results).
-        # We echo it for host-path readability; tool_audit.args is the source of truth.
         result = archive_skill(name, scope=scope, config=config, user_id=user_id, project_id=project_id)
-        if isinstance(result, dict) and result.get("ok"):
-            result["absorbed_into"] = absorbed_into
     elif action in ("edit", "write_file"):
         result = {
             "ok": False,

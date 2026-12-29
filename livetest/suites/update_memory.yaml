@@ -23,7 +23,7 @@ per_turn_timeout_s: 240
 # sufficient — the verdict is the on-disk notebook):
 #   1. From livetest/reports/<ts>/report.md, read each case's session_id + tools-fired.
 #   2. Locate the session notebook the agent wrote and read it:
-#        find "$HOME/.scigent_v2" -path "*sessions/<session_id>*/memory.md"   # or $SCIGENT_ARTIFACTS_ROOT
+#        find "$HOME/.scigent" -path "*sessions/<session_id>*/memory.md"   # or $SCIGENT_ARTIFACTS_ROOT
 #   3. Verify on that file:
 #        F1  the um1 "[2026-07-21] ..." fact is STILL present after um2's append
 #        F2  every "## <section>" header appears exactly once

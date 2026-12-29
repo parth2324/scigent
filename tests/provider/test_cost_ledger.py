@@ -75,7 +75,7 @@ def scripted(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> type[_ScriptedCl
 
 def _send(tmp_path: Any, resume: str | None = None, fork: bool = False, system: str = "SYS",
           model: str = "claude-haiku-4-5") -> Any:
-    extra: dict[str, Any] = {"cwd": str(tmp_path / "wd"), "capability": resolve_capability(None, policy="inspector")}
+    extra: dict[str, Any] = {"cwd": str(tmp_path / "wd"), "capability": resolve_capability(None, policy="analyst")}
     if resume:
         extra["resume_session_id"] = resume
     if fork:
@@ -122,7 +122,7 @@ def test_router_bills_the_delta_not_the_cumulative(
             extra["resume_session_id"] = sid
         resp = router.send(
             role="worker", system="SYS", messages=[{"role": "user", "content": "q"}], extra=extra,
-            capability=resolve_capability(None, policy="inspector"), session_id="scigent-session",
+            capability=resolve_capability(None, policy="analyst"), session_id="scigent-session",
         )
         assert resp.provider == "claude_code" and resp.billing == "subscription"
         assert resp.usd == 0.0

@@ -87,7 +87,7 @@ def _valid(value: Any) -> int | None:
 
 
 def _scigent_home() -> Path:
-    return Path(os.environ.get("SCIGENT_HOME") or Path.home() / ".scigent_v2")
+    return Path(os.environ.get("SCIGENT_HOME") or Path.home() / ".scigent")
 
 
 def settings_dir() -> Path:

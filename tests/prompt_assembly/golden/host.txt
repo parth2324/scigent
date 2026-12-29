@@ -294,7 +294,10 @@ stricter evidence, integrity, provenance, statistics, and `soul.md` rule.
 ## Delegatable specialists
 - `analyst` — General-purpose analysis specialist and the default delegated executor. Frames one analysis brief, reads the supplied files and documents, runs Python in the sandbox or one authored script through the local runner, consults the web when the brief needs an outside fact, and returns a typed, evidence-grounded result with numbers and artifact paths. CONSEQUENTIAL: runs code and writes data/figures; its tool set is its authorization boundary.
 
+- `code_dev` — Code-development persona for code sessions. Navigates a codebase by region ids, edits through the shared edit buffer, runs builds and tests in the barrier-ordered shell, and reports what changed and how it was verified. Its tool set and active directory are its authorization boundary.
 - `librarian` — Literature librarian. Searches OpenAlex, Crossref, arXiv, Europe PMC and Wikipedia through the Scigent crawler (gather_*), gathers full text into a corpus, and reads only the documents its own gather jobs downloaded (gather_read: outline first, then the sections it needs). Returns a typed, citation-grounded result. It cannot open local files or directories — route those to `analyst`. Read-only — its tool set is its authorization boundary.
+
+- `reviewer` — Independent reviewer, separate from the worker's context. Owns two rubrics: the pre-execution plan rubric (entry gate — catches methodology errors in a consequential tool call before it runs) and the computational-analysis completion rubric (audits a finished analysis's INTERNAL discipline — model outputs labeled as predictions, numbers carrying their stated confidence, required reporting descriptors present, no causal or out-of-scope over-reach — on the text it presents, without the raw artifact bundle, which is the exit gate's job). Pure text dialog — no tool calls.
 
 
 ## L8 — Project context
@@ -318,4 +321,4 @@ Prevent these verdict-flippers during analysis (full rules in L1):
 - **Ground novelty and application claims in the literature.** Before calling a finding novel or claiming a therapeutic, technological, or other practical application, ground it in the literature (delegate to `librarian`) — search for precedent and contradictions first.
 
 ## L10 — Runtime metadata
-session_id: 00000000-0000-4000-8000-00000000c0de · active_agent: scigent_host · role: user · capabilities: parked personas: none · blocked: none · held: none
+session_id: 00000000-0000-4000-8000-00000000c0de · active_agent: scigent_host · role: user

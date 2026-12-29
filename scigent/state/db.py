@@ -1420,7 +1420,7 @@ class StateDB:
         the ``SkillsIndex`` singleton, ``LocalProfile``'s defaults, ``scigent/skills/manage.py`` — and
         are pinned there by a documented limitation (SOFT-1327 / SOFT-2104). Reserving the string
         keeps every one of them working untouched, and its directory
-        (``~/.scigent_v2/projects/default/``) keeps the contents it already has. Opaque identities are
+        (``~/.scigent/users/<user>/projects/default/``) keeps the contents it already has. Opaque identities are
         for projects a USER creates; this one is infrastructure.
 
         The ONLY path that may set ``is_default=true`` (SOFT-2819) — session init
@@ -1612,12 +1612,8 @@ class StateDB:
         Scoped to ``user_id`` because that is what the uniqueness constraint is
         (``uq_projects_user_name`` on ``(user_id, name)``) — again mirroring ``create_session``,
         which checks against the constraint it must not violate (there, the ``sessions`` PK).
-        HONEST NOTE: ``ScigentConfig.project_dir`` is ``~/.scigent_v2/projects/<name>`` with NO user
-        segment, so two users CAN land on one directory. That is unchanged by this design — two
-        users who both named a project ``kras`` already shared that directory — and a 24-bit clash
-        across users is far rarer than the human collision it replaces. Widening the redraw to a
-        global check would not fix the underlying single-tenant path layout, so it is left as the
-        pre-existing property it is rather than half-addressed here.
+        ``ScigentConfig.project_dir`` is ``~/.scigent/users/<user>/projects/<name>``, so the per-user check is also
+        what keeps two projects off one directory.
         """
         while True:
             identity = uuid.uuid4().hex[:_PROJECT_ID_LEN]
@@ -1665,7 +1661,7 @@ class StateDB:
         caller passed is stored as ``display_name`` and is the only part of this project a user can
         ever edit. The split exists because ``projects.name`` is load-bearing in three places that
         outlive any single request: it is the filesystem path segment
-        ``~/.scigent_v2/projects/<name>/`` (``ScigentConfig.project_dir`` — the project memory card,
+        ``~/.scigent/users/<user>/projects/<name>/`` (``ScigentConfig.project_dir`` — the project memory card,
         project-scoped skills, curator state, the builtin-write allowlist roots), it is the key of
         the process-wide ``(user name, project name) -> ids`` memo in ``scigent/__init__``, and it is
         ``profile.project_id`` on every live agent. A string doing that job cannot also be a label
@@ -1844,7 +1840,7 @@ class StateDB:
         default project (SOFT-2819) — checked by ``is_default``, not by name, before the UPDATE runs.
 
         **This no longer touches ``projects.name``** (SOFT-3155 follow-on). That column is the
-        project's immutable IDENTITY — the ``~/.scigent_v2/projects/<name>/`` path segment, the
+        project's immutable IDENTITY — the ``~/.scigent/users/<user>/projects/<name>/`` path segment, the
         ``resolve_ids`` memo key, ``profile.project_id`` on every live agent — and is never updated
         after creation for any project, ever. What the user edits is the LABEL. So a rename is now
         a purely cosmetic write: no directory is orphaned, no live agent is repointed, no name is
@@ -5704,41 +5700,6 @@ class StateDB:
                 },
             )
 
-    def list_tool_calls(self, session_id: str, tool_name: str | None = None) -> list[dict[str, Any]]:
-        """Audited tool calls for a session in call order (by ``id``), each with full
-        deserialized ``args`` (``{}`` when the row stored NULL). The curator's
-        read-back for delete-time ``absorbed_into`` declarations (f7) — the worker
-        path discards tool *results* but persists full *args*, so this is the
-        authoritative source for the consolidate-vs-prune signal.
-        """
-
-        with self._session() as session:
-            if tool_name is None:
-                rows = (
-                    session.execute(
-                        text(
-                            "SELECT tool_name, args, result_summary, success, turn_id, error, effective_ok "
-                            "FROM tool_audit WHERE session_id = :session_id ORDER BY id"
-                        ),
-                        {"session_id": session_id},
-                    )
-                    .mappings()
-                    .all()
-                )
-            else:
-                rows = (
-                    session.execute(
-                        text(
-                            "SELECT tool_name, args, result_summary, success, turn_id, error, effective_ok "
-                            "FROM tool_audit WHERE session_id = :session_id AND tool_name = :tool_name ORDER BY id"
-                        ),
-                        {"session_id": session_id, "tool_name": tool_name},
-                    )
-                    .mappings()
-                    .all()
-                )
-        return [self._decode_tool_audit_row(row) for row in rows]
-
     def load_tool_calls_page(
         self,
         session_id: str,
@@ -5998,30 +5959,6 @@ class StateDB:
                     ),
                     {"user_id": user_id_int, "project_id": project_id_int, "root": root, "name": name, "state": state},
                 )
-
-    def set_skill_pinned(
-        self, *, user_id_int: int = 1, project_id_int: int = 1, root: str, name: str, pinned: bool
-    ) -> None:
-        """Set the pinned flag (exempts a skill from f5 auto-transitions)."""
-
-        with self._session() as session:
-            session.execute(
-                text(
-                    """
-                    INSERT INTO skill_usage(user_id, project_id, root, name, pinned)
-                    VALUES (:user_id, :project_id, :root, :name, :pinned)
-                    ON CONFLICT(user_id, project_id, root, name)
-                    DO UPDATE SET pinned = excluded.pinned
-                    """
-                ),
-                {
-                    "user_id": user_id_int,
-                    "project_id": project_id_int,
-                    "root": root,
-                    "name": name,
-                    "pinned": 1 if pinned else 0,
-                },
-            )
 
     # ---------- user_prefs (SOFT-2053) ----------
 

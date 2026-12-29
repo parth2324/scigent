@@ -230,7 +230,7 @@ class Harness:
             system="sys",
             messages=[{"role": "user", "content": f"ask {self.turn}"}],
             role="worker",
-            capability=resolve_capability(None, policy="inspector"),
+            capability=resolve_capability(None, policy="analyst"),
             extra=extra,
             stream_callback=_chunk,
         )

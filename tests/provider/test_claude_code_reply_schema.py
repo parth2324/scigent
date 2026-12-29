@@ -311,7 +311,7 @@ def _options(tmp_path: Path, **kw: Any) -> Any:
         max_turns=2,
         model="claude-sonnet-5[1m]",
         effort="low",
-        capability=resolve_capability(None, policy="inspector"),
+        capability=resolve_capability(None, policy="analyst"),
         **kw,
     )
 
@@ -384,7 +384,7 @@ def _send(tmp_path: Path, **extra: Any) -> Any:
         messages=[{"role": "user", "content": "go"}],
         extra={
             "cwd": str(tmp_path),
-            "capability": resolve_capability(None, policy="inspector"),
+            "capability": resolve_capability(None, policy="analyst"),
             "effort": "low",
             **extra,
         },

@@ -67,7 +67,7 @@ def test_login_mode_keeps_default_or_inherited_config_dir(inherited: str | None)
 
 
 def test_default_config_dir_is_under_scigent_home(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert resolve_worker_config_dir({}) == Path.home() / ".scigent_v2" / "claude_config"
+    assert resolve_worker_config_dir({}) == Path.home() / ".scigent" / "claude_config"
 
 
 def test_inherited_claude_family_is_shadowed_except_token_entrypoint_and_sdk_handshake() -> None:
@@ -131,7 +131,7 @@ def test_provider_options_use_the_cli_env_strict_mcp_and_mkdir_config_dir(
         max_turns=3,
         model="claude-haiku-4-5",
         effort="low",
-        capability=resolve_capability(None, policy="inspector"),
+        capability=resolve_capability(None, policy="analyst"),
     )
     assert opts.strict_mcp_config is True
     assert opts.env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
@@ -164,7 +164,7 @@ _DENIED = {
 }
 _BENIGN = {
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
-    "SCIGENT_HOME": "/home/u/.scigent_v2",
+    "SCIGENT_HOME": "/home/u/.scigent",
     "PATH": "C:/bin;C:/Windows",
     "SystemRoot": "C:/Windows",
     "LC_ALL": "C.UTF-8",

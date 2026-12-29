@@ -122,7 +122,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]
         os.environ.pop(key, None)
     os.environ["SCIGENT_DISABLE_ORG_HYDRATION"] = "1"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "userhome"))
-    home = tmp_path / "userhome" / ".scigent_v2"
+    home = tmp_path / "userhome" / ".scigent"
     os.environ["SCIGENT_HOME"] = str(home)
     try:
         yield home
@@ -216,23 +216,3 @@ def test_doctor_reads_the_opt_in_from_the_home_env_file(clean_env: Path) -> None
 
 def test_doctor_is_silent_when_no_model_key_is_involved(clean_env: Path) -> None:
     assert onboarding._check_model_api_keys(ScigentConfig()) is None
-
-
-# ---------- init --env ----------
-
-
-def test_init_env_keeps_an_opted_in_key_and_strips_the_rest(clean_env: Path) -> None:
-    cfg = ScigentConfig(role_providers={"synth": "anthropic"})
-    existing = {"ANTHROPIC_API_KEY": HOME_SENTINEL, "XAI_API_KEY": "xai-test-not-real", "SCIGENT_DB_NAME": "x"}
-    assert onboarding._init_env_mode(cfg, existing, env="dev", non_interactive=True, postgres=False) == 0
-    written = onboarding.load_env_file(cfg)
-    assert written["ANTHROPIC_API_KEY"] == HOME_SENTINEL
-    assert "XAI_API_KEY" not in written
-
-
-def test_init_env_strips_every_model_key_without_an_opt_in(clean_env: Path) -> None:
-    cfg = ScigentConfig(role_providers={})
-    existing = {"ANTHROPIC_API_KEY": HOME_SENTINEL, "SCIGENT_DEEPSEEK_API_KEY": "ds-test-not-real"}
-    onboarding._init_env_mode(cfg, existing, env="dev", non_interactive=True, postgres=False)
-    written = onboarding.load_env_file(cfg)
-    assert not written.keys() & org_config.RETIRED_MODEL_API_KEYS

@@ -722,7 +722,7 @@ def residual_path_spans(text: str, *, exempt_starts: frozenset[int] = frozenset(
     :func:`mask_residual_paths` and :func:`redact_text`, which ACT on the residuals, while this
     is the only way to ask WHERE the backstop thinks an absolute path is. That question is what
     ``tests/share/test_share_redaction.py`` asks ~15 times — the false-positive corpus (a git
-    SHA, ``a/b/c``, a base64 blob, ``.scigent_v2``) asserts an empty span list, and the exemption
+    SHA, ``a/b/c``, a base64 blob, ``.scigent``) asserts an empty span list, and the exemption
     tests assert exact offsets, neither of which ``(text, count)`` can express. Demoting it to a
     private ``_residual_path_spans`` would only mean every one of those tests reached through the
     underscore, which is a worse statement about the boundary than this one.

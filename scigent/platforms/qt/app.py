@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import logging.handlers
 import os
 import sys
 import threading
@@ -442,8 +443,30 @@ def shutdown_core(core: CoreFacade, *, show_progress: bool = True, poll_ms: int 
         splash.deleteLater()
 
 
+def setup_core_log() -> None:
+    """Write log records to ``logs_dir/core.log`` when the config enables it."""
+    try:
+        from scigent.config import ScigentConfig
+
+        config = ScigentConfig.from_env()
+        if not config.core_log_enabled:
+            return
+        config.logs_dir.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            config.logs_dir / "core.log", maxBytes=20_000_000, backupCount=2, encoding="utf-8"
+        )
+    except Exception:  # noqa: BLE001 - logging setup must never stop the app from starting
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+
+
 def main(argv: list[str] | None = None) -> int:
     args, qt_args = build_arg_parser().parse_known_args(sys.argv[1:] if argv is None else argv)
+    setup_core_log()
     app = create_application([sys.argv[0], *qt_args])
 
     guard = None

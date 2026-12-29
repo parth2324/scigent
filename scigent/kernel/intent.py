@@ -14,7 +14,6 @@ class ResolvedIntent(BaseModel):
     model_config = ConfigDict(frozen=True)
     label: IntentLabel
     skill: str | None = None
-    agent: str | None = None
     command: str | None = None
     args: str | None = None
     yolo: bool = False
@@ -73,17 +72,15 @@ def strip_yolo(text: str) -> tuple[str, bool]:
 def dispatch(
     text: str,
     *,
-    known_agents: set[str] | None = None,
     known_skills: set[str] | None = None,
 ) -> ResolvedIntent:
-    """Resolve user input to an intent label + optional skill/agent/command.
+    """Resolve user input to an intent label + optional skill or command.
 
-    Stage 1: ``/<name> [args]`` — agent or skill or built-in command.
+    Stage 1: ``/<name> [args]`` — skill or built-in command.
     Stage 2: strip a leading/embedded/trailing ``--yolo`` execution modifier and
         record it on ``ResolvedIntent.yolo`` (order-independent with Stage 1).
     Stage 3: every other free-text message is ordinary ``chat``.
     """
-    known_agents = known_agents or set()
     known_skills = known_skills or set()
 
     # Stage 2 — strip the mode flag first so it never pollutes the Stage-1 parse.
@@ -93,8 +90,6 @@ def dispatch(
     m = SLASH_PATTERN.match(text)
     if m:
         name, args = m.group(1), m.group(2).strip()
-        if name in known_agents:
-            return ResolvedIntent(label="command", agent=name, args=args, yolo=yolo)
         if name in known_skills:
             return ResolvedIntent(label="command", skill=name, args=args, yolo=yolo)
         return ResolvedIntent(label="command", command=name, args=args, yolo=yolo)

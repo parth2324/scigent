@@ -1,6 +1,6 @@
 """TelemetryLogger — JSONL-based LLM call telemetry for SCIGENT v2.
 
-Activated by setting SCIGENT_TELEMETRY_ENABLE=1 in ~/.scigent_v2/.env.
+Activated by setting SCIGENT_TELEMETRY_ENABLE=1 in ~/.scigent/.env.
 Output directory is controlled by SCIGENT_TELEMETRY_LOG_PATH (defaults to SCIGENT_HOME).
 
 Each run produces two files stamped with the process start time:

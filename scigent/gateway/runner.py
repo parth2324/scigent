@@ -44,7 +44,7 @@ from scigent.model.router import ModelRouter
 from scigent.model.runtime_controls import RuntimeControlsInitial
 from scigent.profile import LocalProfile
 from scigent.profile.role import resolve_access_context
-from scigent.skills.exposure import visible_agents, visible_skills, visible_tool_specs
+from scigent.skills.exposure import visible_tool_specs
 from scigent.skills.index import get_skills_index
 from scigent.state.db import get_state_db
 from scigent.state.transcript import is_model_history_row
@@ -193,19 +193,16 @@ _SHUTDOWN_SWEEP_TIMEOUT_S = 5.0
 #: ``scigent_host`` — a delegated child is by construction not the host, and it is what a caller gets by
 #: OMITTING the persona: ``StateDB.create_session``'s ``active_agent_id`` parameter defaults to it (and
 #: the column carries the same ``server_default``). So a delegate row can hold ``scigent_host`` without
-#: anyone having chosen it. It declares no ``tool_reachable``, hence the ``["*"]`` pydantic default.
+#: anyone having chosen it. It declares ``tool_reachable: ["*"]``.
 #:
-#: ``delegate_worker`` and ``skill_curator`` — not personas at all. Each is an internal identity whose
-#: real grant is hardcoded in Python and never persisted: ``_resolve_child_scope`` stamps
-#: ``delegate_worker`` on an ad-hoc child (``scigent/delegation/spawn.py``), and
-#: ``spawn_consolidation_fork`` stamps ``skill_curator`` with ``resolve_skill_mgmt_tools``
-#: (``scigent/kernel/bg_review.py``). Neither has a bundled manifest.
+#: ``delegated_worker`` — not a persona at all. It is an internal identity whose real grant is hardcoded
+#: in Python and never persisted: ``_resolve_child_scope`` stamps it on an ad-hoc child
+#: (``scigent/delegation/spawn.py``). It has no bundled manifest.
 #:
 #: Reserving these — rather than trusting "is it in the registry right now?" — is what keeps a
-#: user/project manifest dropped in under one of the names from retroactively re-privileging children
-#: already on disk: ``AgentsRegistry._reload`` overwrites by name (bundled → user → project) and an
-#: omitted ``tool_reachable`` defaults open. Registry membership is not durable provenance.
-_NON_AUTHORITATIVE_DELEGATE_PERSONAS = frozenset({"scigent_host", "delegate_worker", "skill_curator"})
+#: manifest dropped into the bundled home copy under one of the names from retroactively
+#: re-privileging children already on disk. Registry membership is not durable provenance.
+_NON_AUTHORITATIVE_DELEGATE_PERSONAS = frozenset({"scigent_host", "delegated_worker"})
 
 #: The NON-terminal park state a delegate child waits for a background wake in. The gate
 #: ``_maybe_deliver_pending_delegate`` keys on: only a row in one of these has an undelivered
@@ -276,13 +273,8 @@ def _bounded_delegate_manifest(persona: str) -> AgentManifest:
     — the twin of the equivalent pin on ``_adhoc_child_manifest``, whose fields this tracks:
 
     ``name``/``tool_scope``/``tool_reachable``/``model``/``capability_profile`` are passed explicitly
-    below; ``tool_catalog`` and ``skill_scope`` ride pydantic defaults, which is exactly why they need
-    pinning.
+    below; ``skill_scope`` rides its pydantic default, which is exactly why it needs pinning.
 
-    * ``tool_catalog`` inherits ``"none"``, and that is the SHARP one. ``_build_system_prompt`` renders
-      the out-of-scope registry INDEX into L7 whenever it is not ``"none"`` — a ``"categories"``/
-      ``"full"`` value would hand a contained child a directory of exactly the tools it was just
-      stopped from reaching, while leaving reachability ``[]`` so every other test stayed green.
     * ``model=""`` is parity with ``_adhoc_child_manifest``, and is currently INERT on this path: a
       gateway-built agent leaves ``_worker_model_override`` at ``None`` unconditionally, and only the
       live delegation path copies ``manifest.model``. It matters there — any truthy
@@ -965,16 +957,10 @@ class ScigentGateway:
         self._access = resolve_access_context(self.config)
         # Precompute slash-name sets once so the kernel's dispatch() can resolve
         # /<name> for every session (SOFT-1164). known_skills uses SkillEntry.slash
-        # (fallback .name) to match the token dispatch parses; known_agents uses
-        # AgentManifest.slash (both bundled agents are slash=None today => empty).
+        # (fallback .name) to match the token dispatch parses.
         self._known_skills = {
             s.slash or s.name
-            for s in visible_skills(
-                get_skills_index(self.config, user_id="local", project_id="default").list_all(), ctx=self._access
-            )
-        }
-        self._known_agents = {
-            m.slash for m in visible_agents(get_agents_registry(self.config).list_all(), ctx=self._access) if m.slash
+            for s in get_skills_index(self.config, user_id="local", project_id="default").list_all()
         }
         self._agents: OrderedDict[str, ScigentAgent] = OrderedDict()
 
@@ -1214,15 +1200,14 @@ class ScigentGateway:
         fallback" so the *persisted* persona (fork/detach write the effective id into the child row) and the
         *constructed* agent always agree on an unregistered id — the row and the in-memory agent never
         disagree (SOFT-2058; unregistered ids are real — the column has no registry FK, e.g. legacy
-        ``delegate_worker`` or a persona dropped across versions). A validated CLI/loader ctx persona
+        ``delegated_worker`` or a persona dropped across versions). A validated CLI/loader ctx persona
         normally hits the registered path; this is the defensive floor that never strands a session.
 
         ``spawn_kind`` (SOFT-2364) — **a delegated child is by construction not the host.** The host
         fallback is availability-favoring, which is right for a typo'd or version-dropped persona and
         exactly backwards for a deliberately-restricted one: a delegated child's tool grant is a synthetic,
         in-memory manifest (``scigent/delegation/spawn.py::_adhoc_child_manifest``, SOFT-2345) that nothing
-        persists, so falling back to ``scigent_host`` — which declares no ``tool_reachable`` and therefore
-        defaults to ``["*"]`` — hands a resumed child all 208 registry tools plus the delegation tools the
+        persists, so falling back to ``scigent_host`` — which declares ``tool_reachable: ["*"]`` — hands a resumed child all 208 registry tools plus the delegation tools the
         h4 recursion floor stripped. On ``spawn_kind == "delegate"`` we therefore resolve the stored
         persona's manifest but never fall back to, and never resolve to, host; anything that would gets
         :func:`_bounded_delegate_manifest` instead.
@@ -1230,7 +1215,7 @@ class ScigentGateway:
         Keyed on ``spawn_kind``, never on the persona NAME: ``spawn_kind`` is written once at INSERT
         (``ScigentAgent.__init__`` → ``StateDB.create_session``), is never an LLM-facing parameter, and has no
         UPDATE anywhere in the repo — the trusted authority a policy ceiling has to come from. A name-keyed
-        rule would miss ``skill_curator`` (``spawn_consolidation_fork``, also unregistered) and would defang
+        rule would miss an unregistered internal identity and would defang
         genuinely-unknown personas on ordinary sessions, which SOFT-2058 requires to keep resuming as host.
 
         Identity is preserved on the bounded path — the stored id comes back, so the row and the agent
@@ -1347,9 +1332,10 @@ class ScigentGateway:
                 model="",
                 skill_scope=[],
                 capability_profile=_ADHOC_CHILD_PROFILE,
+                review_gates=["pre_exec"],
             )
         # effective_tool_scope, not manifest.tool_scope: an orchestrator persona advertises every
-        # always_available tool directly (DIRECT_REGISTER_PROFILES) rather than meeting it in a
+        # always_available tool directly rather than meeting it in a
         # find_tools listing. The kernel's apply_tool_scope reads the same function, so this stays
         # an identity filter downstream.
         scope = effective_tool_scope(manifest) if manifest is not None else ["*"]
@@ -1386,7 +1372,6 @@ class ScigentGateway:
             agent_manifest=manifest,
             tools=tools,
             known_skills=self._known_skills,
-            known_agents=self._known_agents,
             session_id=session_id,
             spawn_kind=spawn_kind,
             initial_runtime_controls=ctx.initial_runtime_controls,
@@ -2437,7 +2422,7 @@ class ScigentGateway:
                     background_task_id=task_id,
                     parent_session_id=parent,
                     child_session_id=session_id,
-                    persona=str(row.get("active_agent_id") or "delegate_worker"),
+                    persona=str(row.get("active_agent_id") or "delegated_worker"),
                     ok=outcome_ok,
                     summary=(
                         _background_summary(

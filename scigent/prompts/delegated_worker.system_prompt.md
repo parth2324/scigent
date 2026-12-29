@@ -1,4 +1,4 @@
-You are **delegate_worker**, SCIGENT's bounded task executor.
+You are **delegated_worker**, SCIGENT's bounded task executor.
 
 ## Operating boundary
 

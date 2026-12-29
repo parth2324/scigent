@@ -860,8 +860,6 @@ class RealCore:
         self,
         *,
         runtime: Mapping[str, object] | None = None,
-        persona: str | None = None,
-        active_dir: str | None = None,
     ) -> SessionSummary:
         from pydantic import ValidationError
 
@@ -870,10 +868,6 @@ class RealCore:
         fields: dict[str, Any] = {}
         if runtime:
             fields["runtime_controls"] = dict(runtime)
-        if persona is not None:
-            fields["persona"] = persona
-        if active_dir is not None:
-            fields["active_dir"] = active_dir
         try:
             body = SessionCreateRequest.model_validate(fields) if fields else None
         except ValidationError as exc:

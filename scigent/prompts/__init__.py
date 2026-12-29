@@ -8,8 +8,8 @@ fallback, mirroring the on-disk pattern in ``scigent.kernel.gates._load_base_rub
 
 Callers that assemble the system prompt (e.g. ``ScigentAgent._build_system_prompt``)
 must pass an explicit ``default`` for assets that may degrade to inline text. The
-required ``_specialist_contract.md`` and ``delegate_worker.system_prompt.md`` assets
-are deliberate exceptions: their callers pass no ``default`` and fail loud.
+required ``delegated_worker.system_prompt.md`` asset is a deliberate exception: its
+callers pass no ``default`` and fail loud.
 """
 
 from __future__ import annotations

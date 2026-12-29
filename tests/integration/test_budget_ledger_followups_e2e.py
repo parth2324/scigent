@@ -46,7 +46,7 @@ def test_worker_send_reaches_the_cli_with_1m_and_contract_send_stays_plain(tmp_p
             system="s",
             messages=[{"role": "user", "content": "hi"}],
             role="worker",
-            capability=resolve_capability(None, policy="inspector"),
+            capability=resolve_capability(None, policy="analyst"),
             extra={"cwd": str(tmp_path), "effort": "low"},
         )
         worker_model = ScriptedClient.seen[-1]["options"].model
@@ -196,7 +196,7 @@ def test_repeated_root_sends_keep_the_live_fingerprint(tmp_path: Path, monkeypat
         "session_key": "k1",
         "authoritative_session_id": "S",
         "cwd": str(tmp_path),
-        "capability": resolve_capability(None, policy="inspector"),
+        "capability": resolve_capability(None, policy="analyst"),
         "effort": "low",
     }
     for _ in range(2):  # two root turns (same tool set: none advertised here)

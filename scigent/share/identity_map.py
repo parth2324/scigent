@@ -90,7 +90,7 @@ _NON_STEM_RE = re.compile(r"[^a-z0-9]+")
 #: :data:`FALLBACK_STEM`, so the delegate is ``specialist-2`` — which is what a delegate with no
 #: recorded persona already gets, and it is still a true statement about the tree. Nothing
 #: legitimate is refused: persona ids are registry identifiers (``scigent_host``, ``librarian``,
-#: ``delegate_worker``).
+#: ``delegated_worker``).
 _PERSONA_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 #: Maximal runs of lowercase hex. ONE unbounded character class, no alternation and no nested

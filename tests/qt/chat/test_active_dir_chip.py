@@ -1,4 +1,4 @@
-"""Code-dev plan I8, UI side: the composer's active-dir chip and the "New code session..." flow.
+"""Code-dev plan I8, UI side: the composer's active-dir chip.
 
 Offscreen, FakeCore only (no database, no model calls). The folder chooser is injected, so no dialog
 ever opens.
@@ -14,13 +14,18 @@ from PySide6.QtWidgets import QApplication
 
 from scigent.platforms.qt import contracts as c
 from scigent.platforms.qt.chat import active_dir_chip as chip_mod
-from scigent.platforms.qt.chat.active_dir_chip import ActiveDirChip, new_code_session
-from scigent.platforms.qt.contracts import CODE_PERSONA
+from scigent.platforms.qt.chat.active_dir_chip import ActiveDirChip
+
+
+def _dir_session(fake_core, folder: str) -> c.SessionSummary:
+    """A session that carries a directory, as a code_dev session does."""
+    sid = fake_core.create_session().id
+    return fake_core._update_session(sid, agent_id="code_dev", active_dir=folder, write_root=folder)
 
 
 @pytest.fixture
 def code_session(fake_core, tmp_path: Path) -> c.SessionSummary:
-    return fake_core.create_session(persona=CODE_PERSONA, active_dir=str(tmp_path))
+    return _dir_session(fake_core, str(tmp_path))
 
 
 def _picker(answer: str | None, seen: list[tuple[str, str]]):
@@ -29,28 +34,6 @@ def _picker(answer: str | None, seen: list[tuple[str, str]]):
         return answer
 
     return pick
-
-
-def test_new_code_session_with_a_picked_folder(fake_core, qtbot, tmp_path: Path, recorder) -> None:
-    seen: list[tuple[str, str]] = []
-    made: list[c.SessionSummary] = []
-    assert new_code_session(fake_core, None, pick_dir=_picker(str(tmp_path), seen), on_created=made.append)
-    qtbot.waitUntil(lambda: bool(made), timeout=5000)
-    summary = made[0]
-    assert summary.agent_id == CODE_PERSONA and summary.active_dir == str(tmp_path) == summary.write_root
-    assert seen[0][0] == chip_mod.NEW_CODE_SESSION_TITLE
-    assert ("create_session", (None, CODE_PERSONA, str(tmp_path))) in fake_core.calls
-    # cancelled chooser: nothing is created
-    assert not new_code_session(fake_core, None, pick_dir=_picker(None, []))
-
-
-def test_code_session_needs_a_real_folder(fake_core, tmp_path: Path) -> None:
-    with pytest.raises(c.CoreError):
-        fake_core.create_session(persona=CODE_PERSONA)
-    with pytest.raises(c.CoreError):
-        fake_core.create_session(persona=CODE_PERSONA, active_dir=str(tmp_path / "nope"))
-    with pytest.raises(c.CoreError):
-        fake_core.create_session(active_dir=str(tmp_path))  # the host persona has no directory
 
 
 def test_chip_shows_only_for_code_sessions(fake_core, make_chat, qtbot, code_session) -> None:
@@ -80,7 +63,7 @@ def test_buffer_dot_cycles(fake_core, make_chat, qtbot, code_session, shot) -> N
     qtbot.waitUntil(lambda: chip.state == "failed", timeout=5000)
     assert "1 failed" in chip.toolTip()
     # another session's update never reaches this chip
-    other = fake_core.create_session(persona=CODE_PERSONA, active_dir=code_session.active_dir)
+    other = _dir_session(fake_core, code_session.active_dir or "")
     fake_core.set_code_buffer(other.id, pending_regions=9)
     QApplication.processEvents()
     assert chip.state == "failed"
@@ -129,7 +112,7 @@ def test_refused_change_is_reported(fake_core, make_chat, qtbot, code_session, t
 def test_missing_folder_turns_the_dot_amber(fake_core, make_chat, qtbot, tmp_path: Path) -> None:
     folder = tmp_path / "proj"
     folder.mkdir()
-    session = fake_core.create_session(persona=CODE_PERSONA, active_dir=str(folder))
+    session = _dir_session(fake_core, str(folder))
     os.rmdir(folder)
     view = make_chat(fake_core, session.id)
     chip = view.active_dir_chip

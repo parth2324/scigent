@@ -109,7 +109,7 @@ def default_backup_dir(env: Mapping[str, str] | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
     home = env.get("SCIGENT_HOME", "").strip()
-    return (Path(home).expanduser() if home else Path.home() / ".scigent_v2") / "backups" / "db"
+    return (Path(home).expanduser() if home else Path.home() / ".scigent") / "backups" / "db"
 
 
 def find_pg_dump(env: Mapping[str, str] | None = None) -> Path | None:

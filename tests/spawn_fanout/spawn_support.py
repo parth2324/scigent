@@ -184,8 +184,8 @@ class Harness:
             scope = self.scopes.get(persona) or {}
             return {
                 "child_tools": scope.get("tools", [tool("read_file")]),
-                "child_agent_id": persona or "delegate_worker",
-                "child_manifest": scope.get("manifest", types.SimpleNamespace(review_completion=False, model=None)),
+                "child_agent_id": persona or "delegated_worker",
+                "child_manifest": scope.get("manifest", types.SimpleNamespace(review_gates=[], model=None)),
                 "unavailable_tools": [],
                 "child_advisory": None,
             }

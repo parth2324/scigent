@@ -1,4 +1,4 @@
-"""The skill AUTHORIZATION boundary — one chokepoint, two stages (SOFT-2286).
+"""The skill AUTHORIZATION boundary — one chokepoint (SOFT-2286).
 
 Tools have had a hard authorization boundary for a while (``tool_reachable``, enforced at
 resolution). Skills had **none**: the analogous field ``skill_scope`` was applied at
@@ -9,12 +9,9 @@ set, the provenance consult hint, a delegated child's prompt) applied no persona
 so ``skill_scope`` was a *disclosure* filter that any caller could step around by naming a
 skill directly.
 
-:class:`SkillScope` is the single place those two filters compose, so a seventh call site
-cannot drift from the other six:
-
-1. **role** — :func:`scigent.skills.exposure.visible_skills`. A ``user`` never sees a
-   ``DEVELOPER_ONLY`` skill; matching is by ``.name`` *and* ``.slash``.
-2. **persona** — :func:`scigent.agents.registry.apply_skill_scope` (``skill_scope``).
+:class:`SkillScope` is the single place the persona filter
+(:func:`scigent.agents.registry.apply_skill_scope`, ``skill_scope``) is applied, so a seventh call
+site cannot drift from the other six.
 
 Every public method here is defined in terms of :meth:`SkillScope.visible`, so there is
 exactly one filter implementation to audit.
@@ -22,24 +19,18 @@ exactly one filter implementation to audit.
 Why the unscoped policy is an explicit parameter
 ------------------------------------------------
 ``ScigentAgent`` resolves ``agent_manifest or get_agents_registry().get(active_agent_id)``,
-and an unregistered id yields ``None``. Two shipped construction sites reach that state and
-they want **opposite** answers:
+and an unregistered id yields ``None``. The ad-hoc delegated worker
+(``scigent/delegation/spawn.py``, ``delegated_worker``) reaches that state and is a
+privilege-escalation vector — its tools are inherited from its parent, so a manifest-less
+child must **DENY**.
 
-* the legacy ad-hoc delegated worker (``scigent/delegation/spawn.py``, ``delegate_worker``) is
-  a privilege-escalation vector — its tools are inherited from its parent, so a
-  manifest-less child must **DENY**;
-* the ``bg_review`` skill-curator fork (``skill_curator``, unregistered) exists **to read
-  skill bodies**, runs read-only under ``_turn_dry_run``, and swallows failures into
-  ``{"error": ...}`` on a post-turn background ticker — so denying it would break it
-  *silently*. It must **ALLOW**.
-
-Because no single default is correct, the decision travels as
-:class:`UnscopedPolicy` and each manifest-less construction site states its intent.
-``DENY`` is the default so a *future* manifest-less site is safe by omission.
+The decision travels as :class:`UnscopedPolicy` so each manifest-less construction site
+states its intent. ``DENY`` is the default so a *future* manifest-less site is safe by
+omission; ``ALLOW`` is a deliberate per-site opt-in.
 
 **The policy must not be inferred from a ``None`` manifest.** ``skill_scope`` defaults to
-``["*"]`` and the agents registry scans the user and project roots, overwriting by name —
-so an authored ``delegate_worker.yaml`` would otherwise turn a DENY into full access.
+``["*"]`` and the bundled personas load from an editable copy in ``scigent_home`` — so a
+``delegated_worker.yaml`` dropped there would otherwise turn a DENY into full access.
 Authority travels on this object, never on the absence of a manifest.
 
 Asymmetry with tools, deliberately
@@ -57,7 +48,6 @@ from enum import Enum
 from typing import TYPE_CHECKING, Protocol
 
 from scigent.agents.registry import apply_skill_scope
-from scigent.skills.exposure import visible_skills
 from scigent.skills.index import _PRECEDENCE, normalize_tool_name
 
 if TYPE_CHECKING:
@@ -116,20 +106,17 @@ class SkillScope:
     unscoped: UnscopedPolicy = UnscopedPolicy.DENY
 
     def visible(self, entries: list[SkillEntry]) -> list[SkillEntry]:
-        """Filter *entries* to what this session may see: role, then persona.
+        """Filter *entries* to what this session may see under its persona scope.
 
-        The single filter implementation in this module. Order is deliberate — the role
-        stage runs first and unconditionally, so ``UnscopedPolicy.ALLOW`` relaxes only the
-        persona stage and can never widen past the role boundary.
+        The single filter implementation in this module.
 
         A ``["*"]`` persona scope returns the *same* entry objects in their input order
         (``apply_scope`` copies the list, not the members), which the L6 render's
         byte-stability invariant depends on.
         """
-        allowed = visible_skills(entries, ctx=self.access)
         if self.manifest is not None:
-            return apply_skill_scope(self.manifest, allowed)
-        return allowed if self.unscoped is UnscopedPolicy.ALLOW else []
+            return apply_skill_scope(self.manifest, entries)
+        return list(entries) if self.unscoped is UnscopedPolicy.ALLOW else []
 
     def names(self, *, index: SkillIndexLike) -> list[str]:
         """In-scope skill names — what a denial message may enumerate.

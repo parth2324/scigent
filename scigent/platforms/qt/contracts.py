@@ -55,10 +55,6 @@ MODELS: tuple[str, ...] = ("claude-opus-5", "claude-sonnet-5")
 
 TERMINAL_CHILD_STATUSES: frozenset[str] = frozenset({"completed", "failed", "stopped", "interrupted"})
 
-#: The root persona of a code session (``scigent.kernel.host_session.CODE_DEV_AGENT_ID``, mirrored so
-#: this module stays core-free; ``tests/qt/core/test_code_dev_surface.py`` pins the equality).
-CODE_PERSONA: Final = "code_dev"
-
 # --------------------------------------------------------------------------------------------------
 # Sessions
 # --------------------------------------------------------------------------------------------------
@@ -1179,12 +1175,8 @@ class CoreFacade(Protocol):
         self,
         *,
         runtime: Mapping[str, object] | None = None,
-        persona: str | None = None,
-        active_dir: str | None = None,
     ) -> SessionSummary:
-        """A new root session. ``persona`` None = the default host; :data:`CODE_PERSONA` starts a code
-        session and REQUIRES ``active_dir`` (an existing absolute directory the user picked), which is
-        refused for any other persona. :class:`CoreError` when refused. Posts ``sessionUpserted``."""
+        """A new root host session. :class:`CoreError` when refused. Posts ``sessionUpserted``."""
         ...
 
     def archive_session(self, session_id: str, archived: bool = True) -> SessionSummary: ...

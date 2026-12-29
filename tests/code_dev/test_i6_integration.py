@@ -514,30 +514,31 @@ def test_host_create_session_passes_persona_and_dir_and_maps_refusals(
 
     gw = _HostGateway()
     host = _host(gw, monkeypatch)
-    out = host.create_session(SessionCreateRequest(persona="code_dev", active_dir=str(tmp_path)))
+    out = host.create_session(SessionCreateRequest(persona="scigent_host", active_dir=str(tmp_path)))
     assert out == {"id": "sid-1"}
-    assert gw.ctxs[-1].active_agent_id == "code_dev" and gw.ctxs[-1].active_dir == str(tmp_path)
+    assert gw.ctxs[-1].active_agent_id == "scigent_host" and gw.ctxs[-1].active_dir == str(tmp_path)
     host.create_session(None)
     assert gw.ctxs[-1].active_agent_id is None and gw.ctxs[-1].active_dir is None
 
-    with pytest.raises(HostRefused) as exc:
-        host.create_session(SessionCreateRequest(persona="analyst"))
-    assert exc.value.code == "invalid" and exc.value.detail == "persona_not_root_selectable"
+    for persona in ("analyst", "code_dev"):
+        with pytest.raises(HostRefused) as exc:
+            host.create_session(SessionCreateRequest(persona=persona))
+        assert exc.value.code == "invalid" and exc.value.detail == "persona_not_root_selectable"
 
     refusing = _host(_HostGateway(error=cdi.ActiveDirError(cdi.ACTIVE_DIR_REQUIRED, "needs a dir")), monkeypatch)
     with pytest.raises(HostRefused) as exc:
-        refusing.create_session(SessionCreateRequest(persona="code_dev"))
+        refusing.create_session(SessionCreateRequest(persona="scigent_host"))
     assert exc.value.code == "invalid" and exc.value.detail == cdi.ACTIVE_DIR_REQUIRED
 
 
-def test_runtime_controls_visible_on_a_code_root(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_runtime_controls_visible_only_on_a_host_root(monkeypatch: pytest.MonkeyPatch) -> None:
     from scigent.config import ScigentConfig
     from scigent.session_host import host as host_mod
 
     monkeypatch.setattr(host_mod, "worker_models", lambda _cfg: ("m1", "m2"))
     cfg = ScigentConfig()
-    assert host_mod._runtime_controls_visible({"active_agent_id": "code_dev", "spawn_kind": None}, cfg)
     assert host_mod._runtime_controls_visible({"active_agent_id": "scigent_host", "spawn_kind": None}, cfg)
+    assert not host_mod._runtime_controls_visible({"active_agent_id": "code_dev", "spawn_kind": None}, cfg)
     assert not host_mod._runtime_controls_visible({"active_agent_id": "analyst", "spawn_kind": None}, cfg)
     assert not host_mod._runtime_controls_visible({"active_agent_id": "code_dev", "spawn_kind": "delegate"}, cfg)
 

@@ -906,7 +906,7 @@ def maybe_compress(agent: ScigentAgent) -> None:
     layer dominates the window, it is folded into one blob before the live-region compression below
     operates on the now-smaller layout.
     """
-    from scigent.kernel.bg_review import extract_checkpoint_payload  # lazy: bg_review imports ScigentAgent
+    from scigent.kernel.bg_review import extract_checkpoint_payload  # lazy: bg_review imports compression
 
     # Part A: gate on the maintained running token total (NOT a recompute of _api_messages).
     if agent._messages_tokens < agent._compression_threshold_tokens:

@@ -25,7 +25,6 @@ from scigent.code_dev.interfaces import ActiveDir, BufferStatus
 from scigent.code_dev.workspace.active_dir import display, is_within, make_active_dir
 
 __all__ = [
-    "ACTIVE_DIRECTORY_UNIT",
     "CODE_DEV_PERSONAS",
     "TURN_LINE_PREFIX",
     "PersonaPredicate",
@@ -34,11 +33,11 @@ __all__ = [
 ]
 
 TURN_LINE_PREFIX = "Active directory: "
-ACTIVE_DIRECTORY_UNIT = "active_directory"
-"""The prompt unit (``AgentManifest.prompt_units``, item I1/I2) whose presence marks a code persona."""
+CODE_DEV_PROFILE = "code_dev"
+"""The capability profile that marks a code persona."""
 
 CODE_DEV_PERSONAS: frozenset[str] = frozenset({"code_dev"})
-"""Persona names treated as code-dev before ``prompt_units`` lands (bench arms use ``code_dev_*``)."""
+"""Persona names treated as code-dev without a registry lookup (bench arms use ``code_dev_*``)."""
 
 PersonaPredicate = Callable[["str | None"], bool]
 
@@ -61,8 +60,8 @@ def _by_name(agent_id: str) -> bool:
 
 
 def is_code_persona(agent_id: str | None) -> bool:
-    """Whether ``agent_id`` runs the code-dev machinery: its manifest lists the ``active_directory``
-    prompt unit, or (before that field exists) its name is ``code_dev`` / ``code_dev_*``. Never
+    """Whether ``agent_id`` runs the code-dev machinery: its name is ``code_dev`` / ``code_dev_*``, or
+    its manifest's ``capability_profile`` is ``code_dev``. Never
     raises: a registry failure falls back to the name rule."""
     if not isinstance(agent_id, str) or not agent_id:
         return False
@@ -74,8 +73,7 @@ def is_code_persona(agent_id: str | None) -> bool:
         manifest = get_agents_registry().get(agent_id)
     except Exception:  # noqa: BLE001 - a registry fault must not break a turn; the name rule decides
         return False
-    units = getattr(manifest, "prompt_units", None)
-    return isinstance(units, (list, tuple, frozenset, set)) and ACTIVE_DIRECTORY_UNIT in units
+    return getattr(manifest, "capability_profile", None) == CODE_DEV_PROFILE
 
 
 def _as_active_dir(value: object) -> ActiveDir | None:

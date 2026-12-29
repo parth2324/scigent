@@ -1,7 +1,7 @@
 """Canonical host-session authority predicate, and the root-persona set.
 
-:data:`ROOT_PERSONAS` / :func:`is_root_persona` answer "may this persona own a root session" (the
-host and the code-dev persona). :func:`is_host_session` stays the narrower host-only rule below.
+:data:`ROOT_PERSONAS` / :func:`is_root_persona` answer "may this persona own a root session" (only
+the host). :func:`is_host_session` stays the narrower host-only rule below.
 
 This module is the only authorized spelling of the combined identity/delegation rule for host-only
 context and tools. Three choices are deliberate:
@@ -25,14 +25,9 @@ from typing import Final, Protocol
 
 HOST_AGENT_ID: Final = "scigent_host"
 
-#: The persona that runs code-development root sessions (buffered edits, active directory).
-CODE_DEV_AGENT_ID: Final = "code_dev"
-
-#: Personas a user may start a ROOT session as. Pinned equal to the set of bundled manifests that
-#: declare ``root_selectable: true`` (``tests/agents/test_code_dev_persona.py``), so a new root persona
-#: needs both a manifest flag and an entry here. Use :func:`is_root_persona` instead of comparing a
-#: persona against ``"scigent_host"``: that literal misclassifies a code-dev root as a child.
-ROOT_PERSONAS: Final[frozenset[str]] = frozenset({HOST_AGENT_ID, CODE_DEV_AGENT_ID})
+#: Personas a user may start a ROOT session as: the one source for root-vs-delegatable. Every other
+#: persona is a delegation target.
+ROOT_PERSONAS: Final[frozenset[str]] = frozenset({HOST_AGENT_ID})
 
 
 def is_root_persona(persona: str | None) -> bool:

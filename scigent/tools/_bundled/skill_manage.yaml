@@ -14,9 +14,7 @@ semantic_description: >
   replaces the BODY of an existing skill (frontmatter preserved — description/slash/status
   are NOT editable via patch and a patch that sets them is rejected; use skill_promote to
   activate a draft). action='delete'
-  archives a skill (recoverable, never destroyed) — when consolidating, pass
-  absorbed_into='<umbrella>' if you merged its content into another skill, or
-  absorbed_into='' when truly pruning. Writes are sandboxed to the config skill
+  archives a skill (recoverable, never destroyed). Writes are sandboxed to the config skill
   roots (the package is never writable) and the body is content-scanned.
 used_for:
   - saving a repeatable analysis workflow as a reusable skill

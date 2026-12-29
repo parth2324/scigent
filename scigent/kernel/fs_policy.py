@@ -6,8 +6,8 @@ following symlinks via ``os.path.realpath``) and permits it **only** when the re
 location lies inside a sanctioned root:
 
 - the session artifact dir,
-- the per-user config root ``~/.scigent_v2/users/<id>/skills``,
-- the per-project config root ``~/.scigent_v2/projects/<id>/skills``.
+- the per-user config root ``~/.scigent/users/<id>/skills``,
+- the per-project config root ``~/.scigent/users/<id>/projects/<id>/skills``.
 
 (``tools`` was closed in SOFT-2514 — see the ``for_session`` comment; ``agents`` in SOFT-2399.)
 
@@ -220,14 +220,10 @@ class WritePolicy:
         silently having them ignored.
         """
         raw: list[Path] = [artifact_dir]
-        for base in (config.user_dir(user_id), config.project_dir(project_id)):
-            # SOFT-2399: `base / "agents"` was here, sanctioned for a persona-authoring lane
-            # that was never built. A persona manifest is an authorization object (tool_scope /
-            # tool_reachable / skill_scope / is_review_agent), so a writable
-            # agents root let the plain `user` role — and, through run_python's WritePolicy
-            # bypass, an agent itself — mint one. `AgentsRegistry` now refuses every non-bundled
-            # root; this closes the write half so both halves agree. Re-open only alongside a
-            # gated persona writer (SOFT-2380/2381/2382).
+        for base in (config.user_dir(user_id), config.project_dir(user_id, project_id)):
+            # SOFT-2399: `base / "agents"` is not sanctioned. A persona manifest is an
+            # authorization object (tool_scope / tool_reachable / skill_scope / prompt files), so
+            # a writable agents root would let an agent mint one for itself.
             #
             # SOFT-2514: `base / "tools"` is closed for the SAME reason. It was kept on the
             # premise that a tool manifest is INERT — its `impl` is allowlisted and its `name`
@@ -237,12 +233,7 @@ class WritePolicy:
             # grading criteria). No shipped writer targets this root anyway (the skill curator
             # writes `skills`, never `tools`), so this was dead write-sanction. The registry's
             # read of non-bundled tool roots stays (an allowlisted-impl user/project tool is a
-            # real, `scan_extension`-gated capability); provenance for the reviewer prompt is
-            # enforced at the USE seam instead — `gates.build_reviewer_system` gates the WHOLE
-            # enrichment block on `ToolsRegistry.is_bundled`, so a non-bundled armed tool draws the
-            # base rubric alone (not just its `review_guidance` — `name`/`compute_class` can't be
-            # stripped at load without breaking the tool, so the check has to be at use time). This
-            # WritePolicy drop is defense in depth, not the sole trust boundary. Only `skills`
+            # real, `scan_extension`-gated capability). Only `skills`
             # remains: the skill curator (`skill_manage`/`skill_promote`) is a shipped, gated,
             # content-scanned writer.
             raw += [base / "skills"]

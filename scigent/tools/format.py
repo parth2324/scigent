@@ -10,7 +10,6 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
-from scigent.discovery_metadata import DiscoveryStatus
 
 _MAX_MODEL_EXAMPLE_INPUT_WIRE_CHARS = 1_280
 _ADVERTISED_MODE_RE = re.compile(r"^[A-Za-z_]\w*=[A-Za-z0-9]+(?:[_.-][A-Za-z0-9]+)*$")
@@ -31,7 +30,6 @@ class ToolExample(BaseModel):
 
 class ToolManifest(BaseModel):
     name: str
-    discovery_status: DiscoveryStatus | None = None
     advertised_modes: tuple[str, ...] = ()
     # When a model-facing adapter deliberately differs from a store's trusted Python API,
     # derive structured access modes from that canonical entrypoint while executing ``impl``.
@@ -139,14 +137,6 @@ class ToolManifest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_model_examples(self) -> ToolManifest:
-        if self.discovery_status is not None and self.discovery_status.state not in {"blocked", "held"}:
-            raise ValueError("tool discovery_status may declare only blocked or held states")
-        if self.discovery_status is not None and self.discovery_status.label is None:
-            DiscoveryStatus(
-                state=self.discovery_status.state,
-                label=self.name,
-                reason_code=self.discovery_status.reason_code,
-            )
         if self.model_example_count > len(self.examples):
             raise ValueError(
                 "model_example_count exceeds the number of available examples "

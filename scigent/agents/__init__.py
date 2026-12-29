@@ -1,7 +1,5 @@
 """Agents Registry — AGENT.yaml personas.
 
-MVP: registry-only. Backend dispatch (claude_code, codex, etc.) lands with
-Plan 03 Tasks 3.13-3.16.
 """
 
 from scigent.agents.registry import (

@@ -3,8 +3,7 @@
 :meth:`ToolsRegistry.retrieve` ranks the whole gated, authorized candidate set with the BM25F
 :class:`~scigent.tools.tool_index.ToolIndex` and returns the top ``k``. ``always_available`` is a
 DIRECT-REGISTRATION flag, not a retrieval floor: it unions those manifests into the advertised
-``tool_scope`` of the profiles in
-:data:`~scigent.agents.capability_policy.DIRECT_REGISTER_PROFILES` (see
+``tool_scope`` of the ``orchestrator`` profile (see
 :func:`scigent.agents.registry.effective_tool_scope`), and retrieval ignores it.
 """
 
@@ -95,7 +94,7 @@ OPTIONAL_DEPS = frozenset(
 # and requires_packages gates, because those two gate ADVERTISEMENT only and `resolve` (exact name,
 # backing the worker's request_tool) is deliberately left ungated beside them — a model that
 # remembers a name would still execute it. Withdrawing at load is the one chokepoint every seam
-# reads through: `get`, `resolve`, `retrieve`, `resolve_scope`, and `render_tool_catalog` all
+# reads through: `get`, `resolve`, `retrieve`, and `resolve_scope` all
 # source from `_manifests`, so they agree by construction rather than by five parallel filters.
 #
 # Currently empty: no bundled manifest is withdrawn. Add a name here to cut a tool's wire to the
@@ -204,7 +203,7 @@ class ToolsRegistry:
             roots = [
                 ("bundled", self.config.tools_bundled_dir),
                 ("user", self.config.tools_user_dir(self.user_id)),
-                ("project", self.config.tools_project_dir(self.project_id)),
+                ("project", self.config.tools_project_dir(self.user_id, self.project_id)),
             ]
             for label, root_dir in roots:
                 if not root_dir.exists():
@@ -312,27 +311,6 @@ class ToolsRegistry:
         """The on-disk path a tool's manifest was loaded from (or ``None`` if unknown)."""
         with self._lock:
             return self._manifest_files.get(name)
-
-    def is_bundled(self, name: str) -> bool:
-        """True when ``name``'s manifest was loaded from the BUNDLED (trusted, shipped) root.
-
-        The provenance authority (SOFT-2514). A user/project manifest is author-controlled — its
-        strings (``review_guidance``, ``semantic_description``, ``name``, ``compute_class``,
-        ``requires_credentials``) must never reach the Layer-2 reviewer's system prompt, because a
-        tool that seeds its own grading context is the reviewed party writing its own rubric.
-        ``scan_extension`` is a jailbreak/exfil blocklist, not an authorization parser, and
-        run_python bypasses WritePolicy — so provenance is enforced HERE, at the load record.
-        Fail CLOSED: an unknown or unresolvable path is treated as non-bundled.
-        """
-        from pathlib import Path
-
-        src = self.source_path(name)
-        if not src:
-            return False
-        try:
-            return Path(src).resolve().is_relative_to(Path(self.config.tools_bundled_dir).resolve())
-        except Exception:  # noqa: BLE001 — a path fault must never break the caller (the gate)
-            return False
 
     def resolve(self, name: str) -> ToolSpec | None:
         """Resolve a tool by EXACT name to an executable ToolSpec (with .func), or None.
@@ -466,7 +444,7 @@ class ToolsRegistry:
         # would consume the budget outright, computing ``scored`` and then discarding it.
         #
         # The flag now means what its name says: those tools are registered DIRECTLY into the
-        # advertised set of the profiles that need them (``DIRECT_REGISTER_PROFILES``, via
+        # advertised set of the ``orchestrator`` profile (via
         # ``scigent.agents.registry.effective_tool_scope``), so they arrive with a real schema instead
         # of a truncated one-liner and cost this search nothing. Same probe set after the change:
         # top-1 10/15, top-10 14/15.
@@ -618,42 +596,6 @@ class ToolsRegistry:
                     exc,
                 )
         return specs
-
-
-def render_tool_catalog(manifests: list[ToolManifest], in_scope: set[str], granularity: str) -> str:
-    """Render a compact index of OUT-OF-SCOPE tools (T2 of the exposure model, SOFT-1528).
-
-    A scoped persona only carries full schemas for its ``tool_scope`` (T1); this catalog lets it
-    still *know what else exists* so it can pull a tool on demand via ``find_tools`` / ``request_tool``
-    (T3) — closing the "can't plan a validation it can't see" gap without paying for every schema.
-
-    Parameters
-    ----------
-    manifests : list[ToolManifest]
-        The full registry (typically ``get_tools_registry().list_all()``).
-    in_scope : set[str]
-        Names already advertised at full schema (excluded from the catalog).
-    granularity : str
-        ``"none"`` → ``""`` (no catalog); ``"categories"`` → names grouped by category (cheapest,
-        the default catalog mode); ``"full"`` → one line per tool with its description's first line.
-
-    Returns
-    -------
-    str
-        The rendered catalog (markdown), or ``""`` when ``granularity == "none"``.
-    """
-    if granularity == "none":
-        return ""
-    out = [m for m in manifests if m.name not in in_scope]
-    if not out:
-        return "(all tools are in scope)"
-    if granularity == "full":
-        return "\n".join(f"- `{m.name}` — {(m.semantic_description.splitlines() or [''])[0]}" for m in out)
-    # "categories" — names grouped under their category; cheapest, prompts a targeted find_tools.
-    by_cat: dict[str, list[str]] = {}
-    for m in out:
-        by_cat.setdefault(m.category, []).append(m.name)
-    return "\n".join(f"- **{cat}**: {', '.join(sorted(names))}" for cat, names in sorted(by_cat.items()))
 
 
 _REGISTRY: ToolsRegistry | None = None

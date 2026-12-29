@@ -1,5 +1,3 @@
-name: librarian
-slash: null
 display_description: >-
   Literature librarian — searches scholarly indexes, gathers papers with the Scigent crawler, reads
   the documents it gathered, and returns citation-grounded answers; read-only.
@@ -9,14 +7,8 @@ description: >
   own gather jobs downloaded (gather_read: outline first, then the sections it needs). Returns a
   typed, citation-grounded result. It cannot open local files or directories — route those to
   `analyst`. Read-only — its tool set is its authorization boundary.
-reviewer_scope_evidence: >-
-  Read-only literature specialist on the Scigent crawler; returns citation-grounded results from
-  search records, abstracts, and full text of the documents its gather jobs downloaded.
 version: 1.0.0
-tags: [specialist, literature]
-is_review_agent: false
 model: claude-opus-5
-system_prompt_path: prompts/librarian.system_prompt.md
 capability_profile: retrieval  # SOFT-2400: reads text written by strangers online — discovery is itself a disclosure channel
 tool_scope:                    # the Scigent crawler only (scigent/crawl)
   - gather_search
@@ -35,9 +27,7 @@ tool_reachable:                # HARD - mirrors tool_scope; it ingests untrusted
   - gather_stop
   - gather_documents
   - gather_read
-tool_catalog: none             # untrusted web text → minimize prompt surface
 # skill_scope is derived from TOOL OWNERSHIP (SOFT-2287 AC2): rds_split_check requires no tools.
 skill_scope: [rds_split_check]
 skill_embed: [rds_split_check]
 review_gates: []
-requires_clarify: false

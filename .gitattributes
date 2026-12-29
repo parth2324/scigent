@@ -19,5 +19,4 @@ scigent/platforms/qt/shell/resources/SOURCES.sha256 -text
 # Model-facing assets and prompt goldens are compared byte for byte (tests assert LF); keep them LF on
 # every checkout, including Windows with core.autocrlf=true.
 scigent/agents/_bundled/** text eol=lf
-scigent/prompts/units/** text eol=lf
 tests/prompt_assembly/golden/** text eol=lf

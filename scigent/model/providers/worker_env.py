@@ -396,14 +396,14 @@ def resolve_worker_config_dir(source_env: Mapping[str, str] | None = None) -> Pa
     """The fixed scigent-owned ``CLAUDE_CONFIG_DIR`` used under token auth.
 
     ``SCIGENT_CLAUDE_CONFIG_DIR`` wins; otherwise ``<SCIGENT_HOME>/claude_config`` (``SCIGENT_HOME``
-    defaults to ``~/.scigent_v2``, the same default as ``ScigentConfig.scigent_home``).
+    defaults to ``~/.scigent``, the same default as ``ScigentConfig.scigent_home``).
     """
     src = os.environ if source_env is None else source_env
     explicit = (src.get("SCIGENT_CLAUDE_CONFIG_DIR") or "").strip()
     if explicit:
         return Path(explicit).expanduser()
     home = (src.get("SCIGENT_HOME") or "").strip()
-    return (Path(home).expanduser() if home else Path.home() / ".scigent_v2") / "claude_config"
+    return (Path(home).expanduser() if home else Path.home() / ".scigent") / "claude_config"
 
 
 def build_claude_worker_env(

@@ -1,11 +1,10 @@
 """The ``ledger`` tool reaches every tool-bearing session, delegate children included
-(SESSION_LEDGER.md section 2; ``capability_policy.UNIVERSAL_SESSION_TOOLS``)."""
+(SESSION_LEDGER.md section 2)."""
 
 from __future__ import annotations
 
 import pytest
 
-from scigent.agents.capability_policy import UNIVERSAL_SESSION_TOOLS, UNIVERSAL_TOOL_EXEMPT_PROFILES
 from scigent.agents.registry import effective_tool_scope, get_agents_registry
 
 
@@ -14,10 +13,6 @@ def _bundled() -> list[object]:
     return (
         [registry.get(name) for name in registry.names()] if hasattr(registry, "names") else list(registry.list_all())
     )
-
-
-def test_universal_set_names_the_ledger_tool() -> None:
-    assert "ledger" in UNIVERSAL_SESSION_TOOLS
 
 
 def test_every_tool_bearing_bundled_persona_advertises_the_ledger() -> None:
@@ -29,7 +24,7 @@ def test_every_tool_bearing_bundled_persona_advertises_the_ledger() -> None:
         profile = getattr(manifest, "capability_profile", None)
         if scope == ["*"]:
             continue
-        if profile in UNIVERSAL_TOOL_EXEMPT_PROFILES:
+        if profile == "inert":
             assert "ledger" not in scope, manifest.name  # type: ignore[attr-defined]
             continue
         assert "ledger" in scope, manifest.name  # type: ignore[attr-defined]

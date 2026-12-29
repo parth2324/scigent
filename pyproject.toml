@@ -22,7 +22,6 @@ dependencies = [
     "numpy>=1.24",
     "pandas>=2.0",
     "rich>=13.9",
-    "typer>=0.12",
     "psycopg[binary]>=3.2",
     "python-dotenv>=1.0",
     # psutil (plan 0.7): process-tree kill sweeps, CLI liveness/memory probes and the capacity
@@ -201,9 +200,6 @@ dev-qt = [
     "pytest-qt>=4.4",
 ]
 all = ["scigent[tools,document]"]
-
-[project.scripts]
-scigent = "scigent.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["scigent"]

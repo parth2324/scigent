@@ -193,7 +193,7 @@ def test_flag_matrix_cell(
         (``_scoped_legacy_child``), finalized once through the same CAS."""
         h.legacy_launches.append(kw)
         child_id = f"legacy-{kw['task_id']}"
-        h.db.insert_child(child_id, HOST, kw["persona"] or "delegate_worker")
+        h.db.insert_child(child_id, HOST, kw["persona"] or "delegated_worker")
 
         def body(**_: Any) -> dict[str, Any]:
             from scigent.model.providers import claude_code as cc
@@ -237,7 +237,7 @@ def test_flag_matrix_cell(
 
     # -- host turns through the production router -------------------------------------------------
     router = ModelRouter(ScigentConfig.from_env())
-    capability = resolve_capability(None, policy="inspector")
+    capability = resolve_capability(None, policy="analyst")
 
     def host_turn(prompt: str, resume: str | None) -> Any:
         extra: dict[str, Any] = {"cwd": str(host_cwd)}

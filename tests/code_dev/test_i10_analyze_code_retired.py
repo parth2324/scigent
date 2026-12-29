@@ -35,24 +35,13 @@ def test_no_remaining_references_in_the_package() -> None:
     assert hits == []
 
 
-def test_cli_has_no_analyze_command() -> None:
-    from scigent import cli
-
-    names = {cmd.name or cmd.callback.__name__ for cmd in cli.app.registered_commands}
-    assert "analyze" not in names
-
-
 def test_exposure_sets_are_empty_but_the_filter_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exposure.DEVELOPER_ONLY_TOOLS == frozenset()
-    assert exposure.DEVELOPER_ONLY_SKILLS == frozenset()
     ctx = AccessContext(role="user")
     specs = [SimpleNamespace(name="a"), SimpleNamespace(name="b")]
     assert exposure.visible_tool_specs(specs, ctx=ctx) == specs  # type: ignore[arg-type]
     monkeypatch.setattr(exposure, "DEVELOPER_ONLY_TOOLS", frozenset({"b"}))
     assert [s.name for s in exposure.visible_tool_specs(specs, ctx=ctx)] == ["a"]  # type: ignore[arg-type]
-    skills = [SimpleNamespace(name="x", slash="xs"), SimpleNamespace(name="y", slash="ys")]
-    monkeypatch.setattr(exposure, "DEVELOPER_ONLY_SKILLS", frozenset({"ys"}))
-    assert [s.name for s in exposure.visible_skills(skills, ctx=ctx)] == ["x"]  # type: ignore[arg-type]
 
 
 def test_cache_authority_digest_tracks_the_sets(monkeypatch: pytest.MonkeyPatch) -> None:

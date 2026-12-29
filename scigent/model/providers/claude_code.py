@@ -196,7 +196,7 @@ def _build_worker_options(
       classic insecure default). Callers resolve one ``Capability`` and pass it explicitly.
     - ``tools`` (the SDK's positive allowlist, ``ClaudeAgentOptions.tools``) is set to
       ``sorted(capability.builtins)`` — the base set of built-ins available AT ALL. ``[]`` for a
-      no-builtin profile (``retrieval``/``inert``/``supervised``) genuinely disables every
+      no-builtin profile (``retrieval``/``inert``) genuinely disables every
       built-in tool; a 9-name denylist over an open set could never express that, and silently
       decayed as the CLI added tools (every new built-in landed available-but-gated by default).
     - ``allowed_tools`` carries only the read-only builtins THIS persona is granted

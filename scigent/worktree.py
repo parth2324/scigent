@@ -1,6 +1,6 @@
 """Per-worktree environment isolation — a private home and state DB per branch.
 
-Motivating incident: every git worktree defaulted to the shared ``~/.scigent_v2`` home and
+Motivating incident: every git worktree defaulted to the shared ``~/.scigent`` home and
 therefore to the shared ``scigent_dev`` database. A branch carrying unmerged Alembic revisions
 ran ``upgrade head`` on ``StateDB`` init and stamped ``scigent_dev`` three revisions *ahead* of
 ``main``; every subsequent ``scigent`` invocation from ``main`` then died inside
@@ -25,13 +25,8 @@ invocation — or a bare ``import scigent`` from a script or pytest — is alrea
 ``alembic_version`` is written with ``version_table_schema=cfg.db_schema`` into a *per-database*
 schema, a branch's migrations can only ever stamp its own database.
 
-One deliberate non-goal:
-
-* **One cluster, many databases.** :func:`scigent.onboarding.bootstrap_local_postgres` derives its
-  data dir from the shared default home (``DEFAULT_HOME_DIRNAME``, not ``cfg.scigent_home``)
-  precisely so a per-worktree home never causes it to ``initdb`` a separate Postgres cluster
-  per branch. Nothing here calls it — we only ``CREATE DATABASE`` inside the cluster that
-  already exists.
+One cluster, many databases: nothing here runs ``initdb``; we only ``CREATE DATABASE`` inside the
+cluster that already exists.
 
 All Postgres work goes through psycopg rather than a ``psql`` subprocess: ``psql`` is not on
 ``PATH`` in a plain uv dev environment, whereas psycopg is a hard dependency of the state layer.
@@ -52,13 +47,13 @@ from scigent.config import ScigentConfig
 
 logger = logging.getLogger(__name__)
 
-# Where per-worktree homes live: a sibling of the default ``~/.scigent_v2``, mirroring how the
-# worktrees themselves sit in a ``SCIGENT_v2-wt/`` sibling of the main checkout.
-HOMES_DIRNAME = ".scigent_v2-wt"
+# Where per-worktree homes live: a sibling of the default ``~/.scigent``, mirroring how the
+# worktrees themselves sit in a ``scigent-wt/`` sibling of the main checkout.
+HOMES_DIRNAME = ".scigent-wt"
 
 # The shared default home. Referenced explicitly rather than via ``cfg.scigent_home`` because
 # provisioning frequently runs from a worktree whose home is already redirected.
-DEFAULT_HOME_DIRNAME = ".scigent_v2"
+DEFAULT_HOME_DIRNAME = ".scigent"
 
 # Database name prefix. Matched by the reaper, so it must stay distinct from any hand-made
 # database (``scigent_dev``, ``graph_run_*``) — the ``_wt_`` infix is the marker that says "this
@@ -212,7 +207,7 @@ def _pg_identifier(prefix: str, slug: str) -> str:
 
 
 def default_homes_root() -> Path:
-    """Return the parent directory for per-worktree homes (``~/.scigent_v2-wt``)."""
+    """Return the parent directory for per-worktree homes (``~/.scigent-wt``)."""
     return Path.home() / HOMES_DIRNAME
 
 
@@ -599,7 +594,7 @@ def provision(
         raise ValueError(
             f"{iso.worktree_path} is the main checkout, not a worktree — provisioning it would "
             "overwrite the .env that worktrees inherit credentials from. Main uses the shared "
-            "database by design; run this from a worktree under SCIGENT_v2-wt/ instead."
+            "database by design; run this from a worktree under scigent-wt/ instead."
         )
     if iso.env_file.exists() and not overwrite:
         raise FileExistsError(f"{iso.env_file} already exists — pass overwrite=True (CLI: --force) to regenerate it.")
@@ -735,12 +730,12 @@ def default_source_env_files(worktree_path: Path, *, home: Path | None = None) -
 
     SCIGENT's credentials are split across two files and a worktree needs both:
 
-    1. ``~/.scigent_v2/.env`` — what ``scigent init`` writes. ``SCIGENT_DB_PASSWORD`` lives here, so
+    1. ``~/.scigent/.env`` — what ``scigent init`` writes. ``SCIGENT_DB_PASSWORD`` lives here, so
        omitting it yields a worktree whose very first connection dies with ``fe_sendauth: no
        password supplied``. Always the *shared default* home, never ``cfg.scigent_home``: when this
        runs from an already-provisioned worktree the latter is that worktree's own empty home.
     2. ``<main checkout>/.env`` — the repo-level file holding the API keys. The main checkout is
-       a **sibling** of the worktree tree (``…/SCIGENT_v2/.env`` beside ``…/SCIGENT_v2-wt/<branch>/``),
+       a **sibling** of the worktree tree (``…/scigent/.env`` beside ``…/scigent-wt/<branch>/``),
        so a parent walk never reaches it; git is asked instead.
 
     Later wins, mirroring the runtime: the autoload merges the nearest repo ``.env`` first and
@@ -876,7 +871,7 @@ def isolation_status(cfg: ScigentConfig | None = None, *, cwd: Path | None = Non
     """
     cfg = cfg or ScigentConfig.from_env()
     here = (cwd or Path.cwd()).resolve()
-    in_worktree_tree = f"{os.sep}SCIGENT_v2-wt{os.sep}" in f"{here}{os.sep}"
+    in_worktree_tree = f"{os.sep}scigent-wt{os.sep}" in f"{here}{os.sep}"
     isolated = cfg.db_name.startswith(f"{STATE_DB_PREFIX}_")
 
     if isolated:

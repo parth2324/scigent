@@ -174,7 +174,7 @@ def _cli_options(tmp_path: Path):
         max_turns=2,
         model="claude-haiku-4-5",
         effort="low",
-        capability=resolve_capability(None, policy="inspector"),
+        capability=resolve_capability(None, policy="analyst"),
     )
 
 

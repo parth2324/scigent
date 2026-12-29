@@ -100,9 +100,9 @@ resolver serves the persistent host (A: T → turn binding) and B or Q-11 childr
 class PromptLayerInputs:   # every value _build_system_prompt reads today, in layer order
     soul_md: str; identity: str; persona_manual_parts: tuple[str, ...]
     reference_cards: str; findings_digest: str; user_md_block: str; project_memory: str
-    skills_list: str; catalog_md: str; persona_catalog_md: str
+    skills_list: str; persona_catalog_md: str
     system_prompt_extras: str; l9_reminders: str
-    session_id: str; active_agent_id: str; role: str; capability_status: str
+    session_id: str; active_agent_id: str; role: str
 
 @dataclass(frozen=True)
 class ComposedSystemPrompt:
@@ -111,7 +111,7 @@ class ComposedSystemPrompt:
     def full(self) -> str: ...         # f"{static}\n{dynamic}"; byte-identical to today
 
 def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt: ...
-def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str, capability_status: str) -> str: ...  # L10, the one renderer
+def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str) -> str: ...  # L10, the one renderer
 ```
 
 `ScigentAgent._build_system_prompt` becomes: gather the inputs, call `compose_system_prompt`, then
@@ -247,7 +247,7 @@ Acceptance: A1–A3, A6, A12, A13 and A18 (the 16-cell matrix runner), plus the 
 |---|---|
 | `kernel/prompt_assembly.py` | §3.2. `_build_system_prompt` calls it, so the host prompt is byte-identical (a test compares it against a pre-refactor capture). |
 | `agent.py` public additions | `prompt_layer_inputs() -> PromptLayerInputs`; `headless_tool_gate(*, user_request: str, user_message_id: int \| None, unattended: bool = True) -> ToolGate` (the `_build_api_tool_gate` wiring with child-turn fields set, never running a turn); `worker_dispatch_kwargs() -> dict` (the claude_code-only extras `_call_llm` builds today: `tool_cache_resolver`, `on_tool_exec`, `on_expand`, `on_tool_invocation`, `on_tool_result_capture`, `tool_cache_bypass`, `registry_lookup`; `_call_llm` is refactored to use it). |
-| `agent_defs.py` | Fill in the stub. Also add `host_agent_definitions(*, config, host_session_id, user_id_int, project_id, access) -> dict[str, AgentDefinitionSpec]`, one per visible delegatable persona plus `delegate_worker`, per-persona shape (Q-11). |
+| `agent_defs.py` | Fill in the stub. Also add `host_agent_definitions(*, config, host_session_id, user_id_int, project_id, access) -> dict[str, AgentDefinitionSpec]`, one per visible delegatable persona plus `delegated_worker`, per-persona shape (Q-11). |
 | Child brief prefix | `prompts/child_brief_prefix.md` + `compose_child_brief` must be byte-identical to today's inline text. **D** switches `spawn.py` to call it. Until then the duplicate exists; record it in the change description (CLAUDE.md interim rule). |
 
 Acceptance: A15 (per-brief equality for every persona and the ad-hoc child; per-persona equality

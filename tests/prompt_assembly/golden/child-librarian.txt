@@ -305,4 +305,4 @@ Prevent these verdict-flippers during analysis (full rules in L1):
 - **Ground novelty and application claims in the literature.** Before calling a finding novel or claiming a therapeutic, technological, or other practical application, ground it in the literature (delegate to `librarian`) — search for precedent and contradictions first.
 
 ## L10 — Runtime metadata
-session_id: 00000000-0000-4000-8000-00000000c0de · active_agent: librarian · role: user · capabilities: parked personas: none · blocked: none · held: none
+session_id: 00000000-0000-4000-8000-00000000c0de · active_agent: librarian · role: user

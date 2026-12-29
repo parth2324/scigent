@@ -19,8 +19,7 @@ an unusable folder) is reported through ``failed`` (the chat view shows a toast)
 
 It follows ``hub.codeDevStatusChanged`` for its session (the runtime's coalesced buffer updates), and
 re-reads when the session's turn settles (a ``cd`` by the model moves the directory) or its rail row
-changes. :func:`new_code_session` is the "New code session..." flow: pick a folder, then
-``create_session(persona=CODE_PERSONA, active_dir=...)``.
+changes.
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent
 from PySide6.QtWidgets import QFileDialog, QMenu, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton, QWidget
 
 from scigent.platforms.qt import chrome
-from scigent.platforms.qt.contracts import CODE_PERSONA, CodeDevStatus, SessionSummary, TurnStatus
+from scigent.platforms.qt.contracts import CodeDevStatus, SessionSummary, TurnStatus
 from scigent.platforms.qt.rendering.theme import SHAPE, palette, status_color, warn_color
 from scigent.platforms.qt.workers import run_async
 
@@ -52,7 +51,6 @@ CHANGE_FOLDER = "Change folder..."
 CHANGE_WRITE_ROOT = "Change write root..."
 PICK_FOLDER_TITLE = "Choose the folder for this code session"
 PICK_WRITE_ROOT_TITLE = "Choose where this session may write without asking"
-NEW_CODE_SESSION_TITLE = "Choose a folder for the new code session"
 
 _STATE_TEXT: dict[str, str] = {
     "flushed": "All edits are on disk",
@@ -263,24 +261,3 @@ class ActiveDirChip(QToolButton):
         sp.drawText(text_r, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), text)
         sp.end()
 
-
-def new_code_session(
-    core: CoreFacade,
-    parent: QWidget | None,
-    *,
-    pick_dir: DirPicker | None = None,
-    on_created: Callable[[SessionSummary], None] | None = None,
-    on_error: Callable[[BaseException], None] | None = None,
-) -> bool:
-    """The "New code session..." flow: the user picks a folder, then the core creates a code session there (off
-    the GUI thread). False when the user cancelled the chooser."""
-    picked = (pick_dir or pick_directory)(parent, NEW_CODE_SESSION_TITLE, "")
-    if not picked:
-        return False
-    run_async(
-        lambda: core.create_session(persona=CODE_PERSONA, active_dir=picked),
-        on_result=on_created or (lambda _s: None),
-        on_error=on_error or (lambda _e: None),
-        context=parent,
-    )
-    return True

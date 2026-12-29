@@ -156,12 +156,12 @@ def test_default_predicate_by_name_needs_no_registry(monkeypatch: pytest.MonkeyP
     assert not is_code_persona(None) and not is_code_persona("")
 
 
-def test_default_predicate_uses_prompt_units(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_predicate_uses_capability_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     reg = _FakeRegistry(
         {
-            "scigent_host": SimpleNamespace(name="scigent_host"),  # predates prompt_units
-            "analyst": SimpleNamespace(prompt_units=[]),
-            "rust_dev": SimpleNamespace(prompt_units=["active_directory", "buffered_edits"]),
+            "scigent_host": SimpleNamespace(name="scigent_host"),
+            "analyst": SimpleNamespace(capability_profile="analyst"),
+            "rust_dev": SimpleNamespace(capability_profile="code_dev"),
         }
     )
     _patch_registry(monkeypatch, lambda *_a, **_k: reg)

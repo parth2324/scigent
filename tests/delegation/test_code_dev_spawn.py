@@ -72,7 +72,7 @@ def _fake_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         spawn,
         "_resolve_child_scope",
-        lambda **kw: {"child_tools": [], "child_agent_id": "delegate_worker", "child_manifest": None},
+        lambda **kw: {"child_tools": [], "child_agent_id": "delegated_worker", "child_manifest": None},
     )
 
 
@@ -148,9 +148,9 @@ def test_a_missing_directory_is_refused(code_parent: Path) -> None:
 
 def test_child_brief_line_is_the_turn_context_line(code_parent: Path) -> None:
     child, parent, _ = spawn._child_active_dir(_ctx(), "sub")
-    line = spawn._child_dir_brief_line({"child_active_dir": child, "parent_active_dir": parent}, "delegate_worker")
+    line = spawn._child_dir_brief_line({"child_active_dir": child, "parent_active_dir": parent}, "delegated_worker")
     assert line == f"Active directory: {child.logical} (inside parent's ./sub)"
-    assert spawn._child_dir_brief_line({}, "delegate_worker") is None
+    assert spawn._child_dir_brief_line({}, "delegated_worker") is None
 
 
 # -- the spawn gate -------------------------------------------------------------------------------

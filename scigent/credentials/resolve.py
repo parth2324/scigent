@@ -54,7 +54,7 @@ def resolve_tavily_key(
     if not key:
         raise CredentialNotFound(
             f"No Tavily key in env (${cfg.tavily_key_env}). "
-            "web_search/web_fetch require it; set the env var or rerun `scigent init`."
+            "web_search/web_fetch require it; set the env var or add it to ~/.scigent/.env."
         )
     return key
 
@@ -75,7 +75,7 @@ def resolve_paperclip_key(
     if not key:
         raise CredentialNotFound(
             f"No PaperClip key in env (${effective_name}). "
-            "The paperclip_* tools require it; set the env var or rerun `scigent init`."
+            "The paperclip_* tools require it; set the env var or add it to ~/.scigent/.env."
         )
     return key
 
@@ -99,6 +99,6 @@ def resolve_linear_key(
     if not key:
         raise CredentialNotFound(
             f"No Linear key in env (${cfg.linear_key_env}). "
-            "linear_file_issue requires it; set the env var or rerun `scigent init`."
+            "linear_file_issue requires it; set the env var or add it to ~/.scigent/.env."
         )
     return key

@@ -37,7 +37,7 @@ registry exposure, and the kernel import from here rather than re-reading the en
 
 Resolution precedence (first match wins):
 1. ``$SCIGENT_ROLE`` (explicit per-process opt-in)
-2. the ``~/.scigent_v2/role`` marker file (persistent install setting)
+2. the ``~/.scigent/role`` marker file (persistent install setting)
 3. default ``user``
 
 **Fail-safe to least privilege:** any unrecognized value — a typo, a stale ``developer`` marker, an
@@ -125,7 +125,7 @@ def write_role_marker(config: ScigentConfig, role: str) -> Path:
     half-written marker, and an already-valid marker is left byte-identical.
 
     **The marker carries no authority.** It was previously documented as "a local capability flag,
-    not an auth boundary (single-tenant install): whoever can write ``~/.scigent_v2/role`` IS the
+    not an auth boundary (single-tenant install): whoever can write ``~/.scigent/role`` IS the
     install owner." That sentence was load-bearing and **false**: SOFT-2372 measured the worker's
     ``Bash`` tool writing this file by 17 shapes, plus ``run_python`` writing it in-process, so the
     worker qualified as "the install owner" under it. The marker is still worker-writable — closing
