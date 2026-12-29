@@ -10,12 +10,12 @@ description: How and when SCIGENT searches published literature to ground hypoth
 # web_search is the ONE contested exclusion. It IS row 6 of that table and :176 mandates it to
 # re-confirm a `novel` verdict — but :86-87 assigns it to another actor and names a substitute route
 # for the same step: "web_search is the host's own inline tool; for a deeper or broader open-web
-# sweep, delegate to the `websearch` specialist." A step with a stated alternative path is not
+# sweep, delegate to `analyst`." A step with a stated alternative path is not
 # individually required. (Corroboration, not the reason: librarian — this skill's natural owner —
 # has a HARD reach without web_search, so including it would make the skill unassignable to the very
 # persona built for it. The textual ground came first.)
 # Also excludes: the prior-work prelude — `search_findings` + `memory`
-# since the KG read path was unhooked (:46-52); `websearch` (:87 — an AGENT manifest, not a tool: a delegation pointer);
+# since the KG read path was unhooked (:46-52); `analyst` (:87 — an AGENT manifest, not a tool: a delegation pointer);
 # web_fetch (:87-89 "follow the DOI to the publisher page" implies but never names it).
 # Fences here are query templates, not code — no substrate.
 required_tools:
@@ -76,7 +76,7 @@ into body-text reading. Reach for
 `web_search` (2) for recency — the published index lags, so a "novel" verdict
 from the indexed literature should be sanity-checked on the web before you bank it as a
 discovery. `web_search` is the host's own inline tool; for a deeper or broader open-web
-sweep, delegate to the `websearch` specialist. For scientific body-text evidence, use
+sweep, delegate to `analyst`. For scientific body-text evidence, use
 PaperClip through the conditional policy below; do not substitute a publisher web page
 for its canonical document/section path when PaperClip is available.
 

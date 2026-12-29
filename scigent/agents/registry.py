@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 #     ever fixed by SHIPPING a ``delegate_worker.yaml``: the test fails by design and forces the
 #     name back out of this set, because a reserved refusal reports ``kept=None`` and would
 #     then be lying about there being no survivor. Keep-first covers it correctly instead.
-_RESERVED_PERSONA_NAMES = frozenset({"delegate_worker", "skill_curator"})
+_RESERVED_PERSONA_NAMES = frozenset({"delegate_worker", "skill_curator", "report_reviewer"})
 
 # System persona identities that outlive their manifest files (SOFT-2399, AC 4).
 #
@@ -70,7 +70,10 @@ _RESERVED_PERSONA_NAMES = frozenset({"delegate_worker", "skill_curator"})
 # identity for the same reason ``scigent_host`` is: root sessions on disk name it. Spelled out here
 # (importing ``scigent.kernel`` at module scope closes an import cycle); a test pins
 # ``ROOT_PERSONAS <= _SYSTEM_PERSONA_NAMES``.
-_SYSTEM_PERSONA_NAMES = frozenset({"scigent_host", "code_dev", "reviewer", "report_reviewer"})
+# ``report_reviewer`` was the default completion rubric until it was retired; its name moved to
+# ``_RESERVED_PERSONA_NAMES`` so a manifest from a user/project root cannot take it over for configs
+# that still name it.
+_SYSTEM_PERSONA_NAMES = frozenset({"scigent_host", "code_dev", "reviewer"})
 
 
 @dataclass(frozen=True)
@@ -160,11 +163,10 @@ class AgentManifest(BaseModel):
     review_completion: bool = False
     # SOFT-2707: which REVIEW persona's completion rubric the Class-B completion cycle judges this
     # persona's deliverable against (resolved by ``AgentsRegistry.completion_rubric_for``). Default
-    # "report_reviewer" (the experiment-report auditor); the analyst sets "reviewer", whose
-    # ``completion_rubric_path`` is the computational-analysis rubric (claim discipline + reporting
-    # completeness). Only consulted when review_completion is True. Turn-flow control — see
+    # "reviewer", whose ``completion_rubric_path`` is the computational-analysis rubric (claim
+    # discipline + reporting completeness). Only consulted when review_completion is True. Turn-flow control — see
     # NON_AUTHORITY_MANIFEST_FIELDS.
-    completion_review_rubric: str = "report_reviewer"
+    completion_review_rubric: str = "reviewer"
     # Tolerated no-op key (X1): nothing reads it. Routing is the model router's: the configured provider
     # serves every persona. Kept only so an older user manifest that still declares it loads unchanged.
     backend: str = ""
@@ -814,8 +816,7 @@ class AgentsRegistry:
         A worker's ``completion_review_rubric`` names a review persona; this resolves it to rubric
         text: the persona's ``completion_rubric_path`` asset when declared (``reviewer`` — whose
         system prompt is the entry-gate PLAN rubric and must never grade a finished deliverable),
-        else its ``system_prompt_path`` asset (``report_reviewer``, the same text the exit gate
-        assembles). Both resolve and are contained exactly as :meth:`system_prompt_for` resolves.
+        else its ``system_prompt_path`` asset. Both resolve and are contained exactly as :meth:`system_prompt_for` resolves.
 
         Returns ``None`` (never raises) when the persona is unknown, is not a review agent, declares
         no asset, or the asset is unreadable / out of root — the completion cycle then falls back to

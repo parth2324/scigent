@@ -992,7 +992,7 @@ def delegate_task(
         The user-style instruction the child should follow. Be specific —
         children have NO conversation history, only this brief.
     persona
-        Name of a registered specialist persona (e.g. ``"librarian"``, ``"websearch"``).
+        Name of a registered specialist persona (e.g. ``"librarian"``, ``"analyst"``).
         When set, the child is scoped to that persona's ``tool_scope`` (resolved from the
         registry, NOT the parent's tools) and adopts its identity. Takes precedence over
         ``tool_allowlist``.
@@ -4191,7 +4191,7 @@ def _run_completion_review(
 
         manifest = get_agents_registry().get(child_agent_id)
         if manifest is None or not getattr(manifest, "review_completion", False):
-            return result, outcome  # websearch/librarian & unknown agents → no completion review
+            return result, outcome  # librarian & unknown agents → no completion review
 
         # state_db: the SAME durable store the reviewer writes its denial audit rows into, so WU-E's
         # count_reviewer_denials reads the very rows this cycle records.
@@ -4202,8 +4202,8 @@ def _run_completion_review(
             parent_session_id=parent_session_id,
             child_session_id=child_sid,
             # SOFT-2707: judge this persona's deliverable against its declared rubric
-            # (reviewer's analysis completion rubric for analyst; report_reviewer by default).
-            review_persona=getattr(manifest, "completion_review_rubric", "report_reviewer"),
+            # (reviewer's completion rubric by default).
+            review_persona=getattr(manifest, "completion_review_rubric", "reviewer"),
             activity_emitter=getattr(child, "_activity_emitter", None) or NOOP_EMITTER,
             trace_id=getattr(child, "_trace_id", ""),
         )
@@ -4525,7 +4525,7 @@ def _construct_child_agent(
     )
     child.bg_review_enabled = False
     # PR-3: a delegated PERSONA child runs on its declared manifest.model (e.g. Sonnet for
-    # librarian/websearch) rather than the default worker tier. Guarded on child_manifest —
+    # librarian) rather than the default worker tier. Guarded on child_manifest —
     # the legacy allowlist path (child_manifest is None) leaves the override None, so it (and
     # the host) keep config.worker_model (+[1m]). Threaded into _call_llm → router.send.
     if child_manifest is not None and getattr(child_manifest, "model", None):

@@ -96,8 +96,8 @@ INTERNAL_EXEMPT: frozenset[str] = frozenset({"expand_tool_result"})
 #: SDK tool names denied for every profile, on both worker backends. Matching against this tuple
 #: is EXACT-NAME and CASE-SENSITIVE — do not normalize, lowercase, or fuzzy-match. A registry tool
 #: named ``web_fetch`` (``scigent/tools/_bundled/web/web_fetch.yaml``) coexists with the SDK
-#: ``WebFetch`` builtin and is one of only two tools the ``retrieval``-profile ``websearch``
-#: persona has; a normalizing match would silently deny it (RT-07).
+#: ``WebFetch`` builtin and is held by the ``analyst`` persona for web reading; a normalizing match
+#: would silently deny it (RT-07).
 DENIED_SDK_TOOLS: tuple[str, ...] = (
     "WebFetch",
     "WebSearch",

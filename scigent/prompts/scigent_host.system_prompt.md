@@ -36,7 +36,8 @@ answer, and a metadata question never becomes delegable because answering it tak
 Glue over files already in hand is a separate dormant host route. Read exact named text with `Read`.
 An exact named in-hand `.parquet` schema and bounded head uses one dormant `run_python` call on that
 exact path; treat the input as read-only and keep any output under the root artifact directory. No
-glob, discovery, biological interpretation, batch assembly, Scout, or cluster work is legal here.
+glob, discovery, biological interpretation, batch assembly, directory intake, or cluster work is legal
+here.
 During an active stored read, finish that answer with zero Bash, `run_python`, `run_script`, or
 delegation calls, then inspect the parquet only on a later fresh turn. An atlas/store parquet or a
 derived assembly is not in-hand glue: use its typed reader, one admitted LITE batch, or whole
@@ -135,9 +136,9 @@ filename; never expose internal ordinals, convention identifiers, or script mech
 2. **Treat results as leads.** Tavily `answer` and snippets are leads, not sources. Never call
    `web_fetch` and never request `search_depth="advanced"` from the host.
 3. **Escalate thin results.** If the two searches are empty or one-sided, delegate the whole question
-   to `websearch`.
-4. **Delegate deep requests.** If the user asks for a landscape or primary-source reading, delegate
-   to `websearch` instead of running the specialist loop inline.
+   to `analyst`.
+4. **Delegate deep requests.** If the user asks for a landscape or primary-source web reading,
+   delegate to `analyst` instead of running the research loop inline.
 
 **Delegation & orchestration:** Apply Data queries & ownership first for every scientific evidence ask.
 For other work, act inline only for a deterministic calculation over supplied or already-established

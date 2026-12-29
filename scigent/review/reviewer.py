@@ -4,7 +4,7 @@
 free of any ``scigent.kernel`` import so it can sit below the kernel.
 The two *rubrics* stay where they are: the entry gate assembles ``reviewer_base.md`` +
 the armed tool's guidance and passes it with the plan; the exit gate passes
-``report_reviewer.md`` + the deliverable/evidence. The
+a completion rubric + the deliverable/evidence. The
 per-rubric verdict coercion (green/yellow/red vs passed/flagged) also stays with
 each caller — it is inherently different per rubric. What is shared, and lives
 here, is: the ``router.send`` call, the strict ``json_schema`` response_format, the
@@ -130,7 +130,7 @@ PLAN_SCHEMA: dict[str, Any] = {
 
 # Exit rubric: passed/flagged report audit. NEW for the exit path (SOFT-2469) — the exit
 # call had no response_format; adding it deletes most of review.py's coercion. Shape matches
-# report_reviewer.md's OUTPUT CONTRACT (status / flagged_claims[{section,claim,why_unsupported}]
+# the completion rubrics' OUTPUT CONTRACT (status / flagged_claims[{section,claim,why_unsupported}]
 # / assessment).
 REPORT_SCHEMA: dict[str, Any] = {
     "type": "json_schema",

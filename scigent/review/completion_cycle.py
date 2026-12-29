@@ -18,10 +18,9 @@ can tell "they fixed my last concern" from "they ignored it".
   round's ``router.send`` carries the whole prior conversation.
 - Released/finalized on :meth:`resolve` with a completed lifecycle stamp and terminal disposition.
 
-The deliverable is judged against a **completion** rubric — by default the report rubric
-(``report_reviewer.md``, the same system prompt the exit gate assembles); the worker persona's
-``completion_review_rubric`` may name another review persona (the analyst names ``reviewer``, whose
-completion rubric is ``reviewer_completion_analysis.md``) — NEVER the entry-gate plan rubric: this
+The deliverable is judged against a **completion** rubric — the review persona named by the worker's
+``completion_review_rubric`` (default ``reviewer``, whose completion rubric is
+``reviewer_completion_analysis.md``) — NEVER the entry-gate plan rubric: this
 cycle audits a finished report/deliverable, not a plan. The verdict is coerced into the shared ``ReviewedPlan``
 shape (severity coercion + a ``_review_blocks``-style predicate) so "blocking" here means
 exactly what it means everywhere else in the system.
@@ -145,9 +144,9 @@ _MAX_USER_REQUEST_BYTES = 4000
 
 log = logging.getLogger(__name__)
 
-# The persona whose rubric this cycle judges against. A finished deliverable is a report-shaped artifact,
-# so it is audited by the report reviewer rubric, not the plan rubric.
-_REVIEW_PERSONA = "report_reviewer"
+# The review persona whose completion rubric this cycle judges against by default — its completion
+# rubric, never its entry-gate plan rubric.
+_REVIEW_PERSONA = "reviewer"
 
 # Inline fallback if the persona prompt file cannot be loaded — a benign config hiccup must
 # never break the cycle.
@@ -257,9 +256,7 @@ def _report_system_prompt(persona: str = _REVIEW_PERSONA) -> str:
     failure.
 
     ``persona`` names the REVIEW persona whose completion rubric judges the deliverable (SOFT-2707):
-    ``report_reviewer`` (default) for experiment reports — its system prompt, the SAME text the exit
-    gate assembles — and ``reviewer`` for computational-analysis deliverables (analyst) — its
-    ``completion_rubric_path`` asset, never its entry-gate plan rubric. Resolution is the registry's
+    ``reviewer`` (default) — its ``completion_rubric_path`` asset, never its entry-gate plan rubric. Resolution is the registry's
     (``completion_rubric_for``), so each surface judges against one authored rubric text, not
     drifting copies. An unknown or non-review persona resolves to ``None`` → the inline fallback."""
     try:
@@ -570,7 +567,7 @@ class CompletionReviewCycle:
         self._parent_session_id = parent_session_id
         self._child_session_id = child_session_id
         # SOFT-2707: which reviewer rubric to judge this deliverable against (the persona's
-        # completion_review_rubric; report_reviewer by default).
+        # completion_review_rubric; reviewer by default).
         self._review_persona = review_persona or _REVIEW_PERSONA
         self._emit = activity_emitter or NOOP_EMITTER
         self._trace_id = trace_id

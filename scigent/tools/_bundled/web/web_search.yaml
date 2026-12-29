@@ -6,7 +6,7 @@ semantic_description: >
   Search the web via Tavily and return a synthesized answer plus ranked title, URL, and content-snippet results.
 
   Tavily synthesis uses include_answer=True. max_results clamps to 1–20; search_depth defaults to basic;
-  advanced costs two credits and is restricted to a websearch specialist deep pass; time_range accepts day,
+  advanced costs two credits and is restricted to an analyst deep web pass; time_range accepts day,
   week, month, or year. Read-only; requires TAVILY_API_KEY.
 used_for:
   - Quick web lookups and current-events / "what's the latest on X" questions

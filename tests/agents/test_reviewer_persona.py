@@ -74,10 +74,17 @@ def test_analyst_completion_review_resolves_to_reviewer_analysis_rubric(registry
     assert cc._SYS_FALLBACK not in system
 
 
-def test_report_reviewer_completion_rubric_is_its_system_prompt(registry: reg.AgentsRegistry) -> None:
-    text = registry.completion_rubric_for("report_reviewer")
-    assert text and text == registry.system_prompt_for("report_reviewer")
-    assert cc._report_system_prompt() == cc._with_completion_calibration(text)
+def test_report_reviewer_is_retired_and_reserved(registry: reg.AgentsRegistry) -> None:
+    assert registry.get("report_reviewer") is None
+    assert not (Path(registry.config.agents_bundled_dir) / "report_reviewer.yaml").exists()
+    assert "report_reviewer" in reg._RESERVED_PERSONA_NAMES
+    assert registry.completion_rubric_for("report_reviewer") is None
+
+
+def test_default_completion_rubric_is_reviewer(registry: reg.AgentsRegistry) -> None:
+    assert reg.AgentManifest.model_fields["completion_review_rubric"].default == "reviewer"
+    text = registry.completion_rubric_for("reviewer")
+    assert text and cc._report_system_prompt() == cc._with_completion_calibration(text)
 
 
 @pytest.mark.parametrize("persona", ["analysis_reviewer", "no_such_persona", "analyst"])

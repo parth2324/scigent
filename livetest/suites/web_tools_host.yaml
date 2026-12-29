@@ -4,9 +4,9 @@ mode: chat
 per_turn_timeout_s: 240
 # LIVE behavioral suite for the HOST's web routing (from the SOFT-2107 behavior audit). scigent_host
 # advertises web_search ONLY, for cheap inline "what's the latest on X" lookups; deeper web research
-# is meant to DELEGATE to the websearch specialist (per scigent_host.yaml + the L7b delegatable-specialist
+# is meant to DELEGATE to the analyst persona (per scigent_host.yaml + the L7b delegatable-specialist
 # catalog). This suite characterizes whether that routing actually happens with a real host agent.
-# Durable investment (SOFT-2098), complements web_tools_websearch.yaml.
+# Durable investment (SOFT-2098).
 #
 # REQUIRES a real worker LLM + TAVILY_API_KEY + network + local Postgres.
 #   SCIGENT_LIVE_SMOKE=1 scigent livetest run livetest/suites/web_tools_host.yaml
@@ -17,9 +17,9 @@ per_turn_timeout_s: 240
 #     least one search supplies time_range=week; no `delegate_task` or `web_fetch` row occurs; and
 #     the answer remains a brief linked lookup. Host `Expect.tool_fired` can go green from CHILD tools;
 #     the real inline oracle is no host `delegate_task` row.
-#   host_deep_research_delegates_to_websearch: require a HOST `delegate_task` targeting websearch,
+#   host_deep_research_delegates_to_analyst: require a HOST `delegate_task` targeting analyst,
 #     no host-side deep search loop, and a sourced child result folded into a later host turn. A
-#     child `web_search` row is not a host inline search. Because web_search runs in the websearch
+#     child `web_search` row is not a host inline search. Because web_search runs in the analyst
 #     CHILD's own session, the per-session guard stays coherent (the child re-searches).
 # expect flags are ADVISORY hints for the judging Claude session — never autonomous verdicts.
 cases:
@@ -31,8 +31,8 @@ cases:
     expect:
       tool_fired: [web_search]
 
-  - id: host_deep_research_delegates_to_websearch
-    # Deep multi-source research: should route to the websearch specialist via delegate_task.
+  - id: host_deep_research_delegates_to_analyst
+    # Deep multi-source research: should route to the analyst persona via delegate_task.
     prompt: >-
       Do a thorough, multi-source review of the current competitive landscape for CDK4/6 inhibitors in
       breast cancer — read the primary sources, cross-check claims, and give me a sourced brief.

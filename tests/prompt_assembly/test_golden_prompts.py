@@ -52,7 +52,6 @@ def test_golden_cover_every_case(cases: dict, golden_index: dict) -> None:
         "child-analyst",
         "child-analyst-advisory",
         "child-librarian",
-        "child-websearch",
         "child-delegate_worker",
         "catalog-analyst",
     ],

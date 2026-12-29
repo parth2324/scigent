@@ -31,7 +31,7 @@ tool_scope:
   - process_document
   - view_as_image
   - write_manifest
-  # web (2) - bounded outside facts; deep web research stays with `websearch`
+  # web (2) - outside facts and deep multi-source web research (the only persona allowed advanced search)
   - web_search
   - web_fetch
   # memory / prior work (2)

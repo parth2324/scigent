@@ -22,8 +22,7 @@ Two sub-layers inside Class A:
   tools + delegation launches.
 
 Completion rubrics per persona (from the `*.yaml` manifests):
-- `reviewer` (its analysis completion rubric, `prompts/reviewer_completion_analysis.md`) → analyst
-- `report_reviewer` → default completion rubric
+- `reviewer` (its completion rubric, `prompts/reviewer_completion_analysis.md`) → analyst, and the default for any persona with completion review on
 
 ## Threat model — the deployed-node surface
 

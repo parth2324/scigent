@@ -125,7 +125,7 @@ def web_search(
 ) -> dict:
     """Search the web; return {answer, results:[{title,url,content}]}.
 
-    Advanced search is restricted to a dispatch bound to the websearch specialist; callers may
+    Advanced search is restricted to a dispatch bound to the analyst persona (deep web pass); callers may
     request less authority with basic search but cannot promote themselves through tool arguments.
     """
     if not isinstance(query, str) or not query.strip():
@@ -145,8 +145,8 @@ def web_search(
         return {"error": "time_range must be one of: day, week, month, year, or omitted."}
     if search_depth == "advanced":
         context = current_brief_context()
-        if context is None or context.active_agent_id != "websearch":
-            return {"error": "search_depth='advanced' is restricted to the websearch specialist."}
+        if context is None or context.active_agent_id != "analyst":
+            return {"error": "search_depth='advanced' is restricted to the analyst persona."}
 
     payload = {
         "query": query,

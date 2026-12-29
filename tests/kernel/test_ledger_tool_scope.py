@@ -35,12 +35,12 @@ def test_every_tool_bearing_bundled_persona_advertises_the_ledger() -> None:
         assert "ledger" in scope, manifest.name  # type: ignore[attr-defined]
         checked += 1
     names = {m.name for m in personas}  # type: ignore[attr-defined]
-    for expected in {"scigent_host", "analyst", "librarian", "websearch"} & names:
+    for expected in {"scigent_host", "analyst", "librarian"} & names:
         assert "ledger" in effective_tool_scope(get_agents_registry().get(expected)), expected  # type: ignore[arg-type]
     assert checked >= 2
 
 
-@pytest.mark.parametrize("persona", ["analyst", "librarian", "websearch"])
+@pytest.mark.parametrize("persona", ["analyst", "librarian"])
 def test_persona_child_resolution_keeps_the_ledger(persona: str) -> None:
     from scigent.config import ScigentConfig
     from scigent.delegation.spawn import _resolve_child_scope

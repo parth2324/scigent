@@ -40,7 +40,7 @@ tool_scope:
   - skill_manage
   - skill_promote
   - update_memory
-  - web_search             # basic inline web lookup; deeper web research → delegate(websearch)
+  - web_search             # basic inline web lookup; deeper web research → delegate(analyst)
   # SOFT-2861: in-chat Linear filing (/feedback). ACTIVATED here: before SOFT-2785, SOFT-2646
   # measured the prepended retrieval floor crowding this operation out; the host also renders no L7 out-of-scope catalog (its prompt is
   # byte-stable), so the explicit grant remains the activation contract. The bundled report_issue

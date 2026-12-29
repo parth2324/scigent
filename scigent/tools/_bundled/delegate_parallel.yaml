@@ -37,7 +37,7 @@ examples:
         - task: "Find 5 recent papers on KRAS G12C resistance mechanisms."
           persona: "librarian"
         - task: "Find the official release notes for sotorasib's most recent label update and summarize the changes."
-          persona: "websearch"
+          persona: "analyst"
     output: "{ok, background:true, n_launched:2, tasks:[{brief_index:0, background_task_id:'a1b2…', status:'running'}, {brief_index:1, background_task_id:'c3d4…', status:'running'}], n_refused:0, refusals:[]}"
     context: "Two independent sub-experiments fanned out from the host session; each reports back on a later turn"
 latency_ms: 60000
