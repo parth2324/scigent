@@ -482,9 +482,7 @@ class SessionContextEmbedding(Base):
     model: Mapped[str | None] = mapped_column(nullable=True)
     dims: Mapped[int | None] = mapped_column(nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    # Embed-attempt sentinel (SOFT-1833 #3): "ok" (embedding stored), "disabled" (no key —
-    # never backfill), "failed" (embed raised — the backfill job re-embeds these). NULL on
-    # legacy pre-migration rows, which the conservative backfill query deliberately skips.
+    # Embed-attempt sentinel: "ok" (embedding stored), "disabled" (no key), "failed" (embed raised).
     embed_status: Mapped[str | None] = mapped_column(nullable=True)
     created_at: Mapped[str] = mapped_column(nullable=False, server_default=text("CURRENT_TIMESTAMP"))
 

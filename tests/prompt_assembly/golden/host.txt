@@ -289,7 +289,6 @@ stricter evidence, integrity, provenance, statistics, and `soul.md` rule.
 - `rds` (slash: /rds) — Recursive data intelligence — make recursive decisions over data in hand, using falsification as the method rather than the goal; every exit chooses a sharper claim, one named ask, or a check-in.
 - `rds_split_check` (slash: /rds_split_check) — Run one host-assigned RDS free-set check with one already-owned specialist tool and return only a three-way status plus the source-grained fact.
 - `red_team_hypothesis` (slash: /red_team) — Attack an already-held claim: kill this claim, attack my hypothesis, play devil's advocate, stress-test it, or ask am I fooling myself; rank claim-specific attacks, run only admitted evidence checks, and return a local advisory verdict.
-- `report_issue` (slash: /feedback) — File a bug report or feature request about SCIGENT itself into Linear — a short intake (bug or feature? what happened vs what you expected? how to reproduce it?), your confirmation of the drafted ticket, then one linear_file_issue call that lands it in the pinned Tarabot Feedback project. Use when the user asks to report a bug, says something is broken or wrong, or wants to request a feature. Not for logging science notes (that is memory) and not for filing anything the user has not asked to file.
 - `research_state_view` (slash: /research_state_view) — Render the elected six-section session research-state view from the session ledger and live activity.
 
 ## Delegatable specialists

@@ -5,9 +5,7 @@ tags: [documents, extraction, pdf, docx, pptx, xlsx, html, markdown]
 # Converts ONE document per call to markdown. project_id + project_name are kernel-injected
 # (inject_project_context) and scope the durable library/ conversion cache to the project.
 volatile: false  # content-addressed + durable — the same bytes reconvert to the same markdown
-max_result_size_chars: 0  # CRITICAL (spec §6.1): disable the 65k pre-cache cap — it is LOSSY and
-                          # would silently truncate real documents before the k-cache (which is
-                          # lossless and bounds what the model sees via the top stub) ever sees them.
+max_result_size_chars: 0  # no cap: whole documents reach the tool cache, which serves them as stubs
 inject_project_context: true  # kernel injects project_id (int) + project_name (str) from the session profile
 cache_content_key: true  # SOFT-2139: kernel injects content_key=<sha of the file> BEFORE the cache lookup so
                          # the k-cache key is content-addressed — identical bytes HIT (skip Docling), an in-place

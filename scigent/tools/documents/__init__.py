@@ -267,53 +267,6 @@ def _section_subdir(section_id: str) -> str:
     return "sec-" + hashlib.sha256(section_id.encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def _wildcard_ceiling() -> int:
-    """Byte ceiling (in tokens) on ONE durable ``library/`` entry.
-
-    Config knob; see ``_default_document_wildcard_max_tokens``.
-    """
-    try:
-        from scigent.config import ScigentConfig
-
-        return int(ScigentConfig().document_wildcard_max_tokens)
-    except Exception:  # noqa: BLE001 — config trouble must never break a tool call
-        return 60000
-
-
-def _persistable(body: str) -> bool:
-    """True when *body* is small enough to earn a durable ``library/`` entry.
-
-    THE CEILING IS A PERSISTENCE GATE, NOT A REFUSAL. The model always gets what it asked for; what
-    the ceiling decides is whether the result also lands in the un-evictable durable store.
-
-    It used to be a refusal on ``["*"]``, and that was broken three ways, each of which this shape
-    removes rather than patches:
-
-    1. The refusal listed ids from ``sections_from_markdown`` (``s1``, ``s2``…) even for pdf/xlsx,
-       which own a DIFFERENT id space (``p3-7``, sheet index). Every id it offered was one the
-       retry would reject as unknown — the "actionable in one round-trip" claim was false exactly
-       where the ceiling actually bit.
-    2. Only the wildcard branch was gated, so ``sections=["s1"]`` walked straight past it. For a
-       single-sheet workbook ``s1`` IS the whole document, so the biggest documents had the
-       cheapest bypass.
-    3. ``sections=["p1-500"]`` on a 4-page PDF silently returned everything, because a page range
-       is clamped by the format, not checked against the ceiling.
-
-    Gating PERSISTENCE instead is uniform by construction: every write to ``library/`` goes through
-    ``_cache_write``, and every call site of ``_cache_write`` is gated here, so NO addressing mode
-    can persist something oversized. Nothing is refused, so no id-space mismatch can arise.
-
-    Context is still bounded, and by the mechanism that was always doing that job: the k-cache
-    ``put`` renders the top stub the model actually sees (``agent.py`` — ``served`` falls back to
-    the RAW text only when there is no put). That put is untouched here; only the durable write is
-    conditional.
-
-    Measured on the body we would actually write, not on the extractor's self-reported estimate —
-    the gate is about bytes on disk.
-    """
-    return estimate_tokens(body) <= _wildcard_ceiling()
-
-
 def _source_problem(path: str) -> str | None:
     """Return why *path* is unusable as a document source, or ``None`` when it reads fine.
 
@@ -567,11 +520,6 @@ def process_document(
     2. **Cache miss** — the format's own partial path (pdf page range, xlsx sheet) or the shared
        ``##`` slice, written back under the matching dir.
 
-    Size never changes WHAT is returned: whatever was asked for is always served. The ceiling gates
-    only the durable ``library/`` write, because ``library/`` has no eviction and would otherwise
-    pin megabytes per entry forever. What the model SEES is bounded by the k-cache top stub, which
-    is unaffected. See :func:`_persistable`.
-
     ``content_key`` is kernel-supplied (``cache_content_key`` manifest flag): the kernel already
     hashed the file to content-address the k-cache key, so we REUSE that hash as the library key
     rather than re-reading the file. Not LLM-facing (hidden from ``input_schema``).
@@ -584,18 +532,13 @@ def process_document(
         key = content_key or library_key(path)
 
         if wanted == [WILDCARD]:
-            # No pre-flight probe: the ceiling no longer decides whether to CONVERT, so there is
-            # nothing to learn before converting. (The old probe also had to special-case
-            # cheap-outline formats, because ``_outline`` runs the extractor for the rest and would
-            # have doubled the work.) The document is converted, served, and then gated on whether
-            # it earns a durable entry.
             cached = _cache_lookup(path, key, project_id, project_name)
             if cached is not None:
                 body, tok = cached, estimate_tokens(cached)
             else:
                 result = _process_one(path)
                 body, tok = result.body, result.token_estimate
-                if result.status != "error" and _persistable(result.body):
+                if result.status != "error":
                     _cache_write(path, key, result, project_id, project_name)
         else:
             parts: list[str] = []
@@ -607,10 +550,7 @@ def process_document(
                     continue
                 result = _process_section(path, section_id)
                 parts.append(result.body)
-                # Per SECTION, on the bytes this write would store. A section is the persisted
-                # unit, so gating it here is what closes the old wildcard-only hole: a single-sheet
-                # workbook addressed as ``["s1"]`` is the whole document and is bounded identically.
-                if result.status != "error" and _persistable(result.body):
+                if result.status != "error":
                     _cache_write(path, key, result, project_id, project_name, subdir)
             body = "\n\n".join(parts)
             tok = estimate_tokens(body)

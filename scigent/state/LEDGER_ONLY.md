@@ -214,7 +214,7 @@ Config knobs removed: `SCIGENT_BRIEF_GOVERNANCE_MODE`, `SCIGENT_FANOUT_MEMO`, `m
 - Skills:
   - `hypothesis_pipeline.md` (D1). Its new `required_tools` is `[delegate_task, ledger]`.
   - `research_state_view.md`: re-base on `ledger` + `list_background_activity`, with `governs_tools: [list_background_activity]`. The ledger is not governed here; `ledger.yaml` is its home.
-  - `rds.md`, `red_team_hypothesis.md`, `brainstorm.md`, `literature_search.md`, `analysis_authoring_contract.md`, `publication_figures_guide.md`, `report_issue.md`.
+  - `rds.md`, `red_team_hypothesis.md`, `brainstorm.md`, `literature_search.md`, `analysis_authoring_contract.md`, `publication_figures_guide.md`.
 - Personas and bundled YAML:
   - `agents/_bundled/scigent_host.yaml`: tool list and skill scope.
   - `agents/_bundled/analyst.yaml`: `return_contract: true`.

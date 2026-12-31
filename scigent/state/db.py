@@ -3013,7 +3013,7 @@ class StateDB:
 
         **The embedding partition moves too** (SOFT-3155). ``session_context_embeddings.project_id``
         is a DENORMALIZED copy of the owning session's project stamped at embed time
-        (:meth:`store_context_embedding` / :meth:`update_embedding_row`) so the pgvector KNN can scope
+        (:meth:`store_context_embedding`) so the pgvector KNN can scope
         without joining ``sessions``. It has NO foreign key, so nothing failed loudly when a move left
         it behind: ``/recall``'s lexical channel (:meth:`_lexical_candidates`, which joins ``sessions``)
         followed the move while its semantic channel (:meth:`_semantic_candidates`, which filters
@@ -3681,9 +3681,8 @@ class StateDB:
             searches ``session_context_embeddings.search_tsv`` over the ``sentence`` text) even in the
             vec-less degrade path. Nothing is mirrored to the pgvector ``embedding_vec`` column.
 
-        ``embed_status`` (SOFT-1833 #3) is a sentinel recorded on every inserted row so a boot-time
-        backfill can tell a TRANSIENT embed failure (``"failed"`` — retry) from an intentionally
-        DISABLED write (``"disabled"`` — no key, never retry) from a good row (``"ok"``). The caller
+        ``embed_status`` is a sentinel recorded on every inserted row: a failed embed (``"failed"``),
+        a write with embeddings disabled (``"disabled"`` — no key), or a good row (``"ok"``). The caller
         (``embed_and_store``) passes ``"ok"`` on the with-vectors path and ``"failed"``/``"disabled"``
         on the sentence-only path. It is written on BOTH insert paths; legacy rows keep it NULL.
 
@@ -3766,7 +3765,7 @@ class StateDB:
                     "model": model,
                     "dims": int(arr.shape[0]),
                     "embedding": arr.tobytes(),
-                    "status": embed_status,  # SOFT-1833 #3: 'ok' on the with-vectors path
+                    "status": embed_status,
                 }
                 # Populate the pgvector column + denormalized project_id for production-width vectors —
                 # vector bound as a TEXT literal cast with CAST(... AS vector). Non-1536 vectors leave
@@ -3788,147 +3787,6 @@ class StateDB:
                         "VALUES (:cid, :sentence, :model, :dims, :embedding, :status)"
                     )
                 session.execute(text(insert_sql), params)
-
-    def find_failed_embedding_rows(self, limit: int) -> list[dict[str, Any]]:
-        """Atomically CLAIM up to ``limit`` sentence rows eligible for embed BACKFILL (SOFT-1833 #3).
-
-        A row is eligible when ``embed_status = 'failed'`` — the sentinel is the SINGLE SOURCE OF TRUTH
-        for "needs backfill", set in exactly one place (``embed_and_store``'s except branch, which always
-        stores ``vectors=None``), so ``embedding IS NULL`` holds by construction. Filtering on
-        ``embedding IS NULL`` too would be redundant at best and, if a ``'failed'`` row ever carried a
-        vector (a status/embedding drift), would SILENTLY skip it rather than self-heal — so we trust the
-        status alone. This CONSERVATIVELY skips: ``'disabled'`` rows (no key — an intentional degrade,
-        re-embedding would surprise-spend), ``'ok'`` rows (already have a vector), ``'claiming'`` rows
-        (in-flight in another backfill — see below), and legacy NULL-status rows (pre-migration — we
-        can't tell disabled from failed, so we never touch them).
-
-        C3 (PR #287 review): this is a CROSS-PROCESS atomic claim, not a plain SELECT. The boot sweep's
-        in-process one-shot lock (``_EMBED_BACKFILL_CLAIM``) only serializes ONE process — two concurrent
-        gateway processes (two desktop apps, livetest fan-out, a daemon boot racing an admin command)
-        would otherwise each SELECT the identical oldest-id ``'failed'`` rows, each call the metered
-        ``router.embed``, and each write a cost row → the same sentences embedded and billed twice. So we
-        flip the returned rows ``'failed' → 'claiming'`` in the SAME statement that selects them: an
-        ``UPDATE ... WHERE id IN (SELECT ... WHERE embed_status='failed' ORDER BY id LIMIT :lim FOR
-        UPDATE SKIP LOCKED) RETURNING ...``. ``FOR UPDATE SKIP LOCKED`` (Postgres) means a second caller
-        racing the row-lock skips it rather than blocking, and because the UPDATE has already moved it off
-        ``'failed'`` by commit, that second caller's own ``embed_status='failed'`` filter can't re-pull
-        it. The claim closes on the ``backfill_failed_embeddings`` side: a successful re-embed flips
-        ``'claiming' → 'ok'`` (``update_embedding_row``); a failure reverts ``'claiming' → 'failed'``
-        (``release_claimed_embedding_rows``) so the row is retried next run and never stuck ``'claiming'``.
-
-        Returns ``[{"id", "context_id", "session_id", "sentence"}]`` ordered by id (oldest failures
-        first) so repeated bounded batches make forward progress. ``session_id`` (joined from the owning
-        context) lets the backfill ledger the re-embed cost against the right session. Empty when
-        nothing is eligible.
-        """
-        if limit <= 0:
-            return []
-        # Postgres supports FOR UPDATE SKIP LOCKED (this repo is PG-only since SOFT-1847); keep a dialect
-        # branch so the claim degrades to a plain locking-free SELECT on any non-PG dialect rather than
-        # emitting invalid SQL. On PG the SKIP LOCKED + status-flip is what makes the claim atomic.
-        skip_locked = " FOR UPDATE SKIP LOCKED" if self._engine.dialect.name == "postgresql" else ""
-        with self._session() as session:
-            rows = (
-                session.execute(
-                    text(
-                        "WITH claimed AS ("
-                        "  UPDATE session_context_embeddings SET embed_status = 'claiming' "
-                        "  WHERE id IN ("
-                        "    SELECT id FROM session_context_embeddings "
-                        "    WHERE embed_status = 'failed' ORDER BY id LIMIT :lim"
-                        + skip_locked
-                        + "  ) RETURNING id, context_id, sentence"
-                        ") "
-                        "SELECT c.id AS id, c.context_id AS context_id, sc.session_id AS session_id, "
-                        "c.sentence AS sentence FROM claimed c "
-                        "JOIN session_contexts sc ON sc.id = c.context_id ORDER BY c.id"
-                    ),
-                    {"lim": int(limit)},
-                )
-                .mappings()
-                .all()
-            )
-        return [
-            {"id": r["id"], "context_id": r["context_id"], "session_id": r["session_id"], "sentence": r["sentence"]}
-            for r in rows
-        ]
-
-    def release_claimed_embedding_rows(self, row_ids: list[int]) -> None:
-        """Revert claimed rows ``'claiming' → 'failed'`` so a failed backfill retries them (SOFT-1833 #3, C3).
-
-        The un-claim counterpart to ``find_failed_embedding_rows``'s claim: when a backfill batch fails to
-        re-embed (``router.embed`` raised) or fails to persist mid-loop, the rows it claimed must go back
-        to ``'failed'`` — else they're stranded in ``'claiming'`` and no future sweep (which filters on
-        ``'failed'``) ever retries them. Only flips rows still ``'claiming'`` (a row already re-embedded to
-        ``'ok'`` earlier in the same loop is left alone). No-op on an empty ``row_ids``.
-        """
-        ids = list(dict.fromkeys(int(r) for r in row_ids))  # dedup, preserve order; short-circuits []
-        if not ids:
-            return
-        params = {f"id{i}": rid for i, rid in enumerate(ids)}
-        placeholders = ", ".join(f":{k}" for k in params)
-        with self._session() as session:
-            session.execute(
-                text(
-                    "UPDATE session_context_embeddings SET embed_status = 'failed' "
-                    f"WHERE id IN ({placeholders}) AND embed_status = 'claiming'"
-                ),
-                params,
-            )
-
-    def update_embedding_row(self, row_id: int, vector: list[float], model: str) -> None:
-        """Fill in a previously-``'claiming'`` sentence row once it has been re-embedded (SOFT-1833 #3).
-
-        Writes ``embedding``/``dims``/``model`` and flips ``embed_status`` to ``'ok'`` for the row
-        with ``id = row_id`` (the row was moved ``'failed' → 'claiming'`` by ``find_failed_embedding_rows``;
-        this is the success half of that claim — the failure half is ``release_claimed_embedding_rows``). On POSTGRES a production-width (``_EMBED_DIMS``) vector ALSO populates the
-        pgvector ``embedding_vec`` column (+ denormalized ``project_id``) so the re-embedded row is
-        immediately KNN-searchable — mirroring ``store_context_embedding``'s with-vectors path (SOFT-1843).
-        SQLite and non-1536 vectors leave ``embedding_vec`` out (NULL). Transactional: the UPDATE lands in
-        one ``_session()`` txn, so a crash can't flip the row to ``'ok'`` without its vector. No-op if the
-        row no longer exists (e.g. its context was superseded/cascaded away).
-        """
-        arr = np.asarray(vector, dtype=np.float32)
-        is_pg = self._engine.dialect.name == "postgresql"
-        with self._session() as session:
-            # Fetch the owning project alongside existence so a production-width Postgres row can populate
-            # the denormalized project_id the pgvector KNN scopes on (mirrors store_context_embedding).
-            row = (
-                session.execute(
-                    text(
-                        "SELECT s.project_id AS pid FROM session_context_embeddings sce "
-                        "JOIN session_contexts sc ON sc.id = sce.context_id "
-                        "JOIN sessions s ON s.id = sc.session_id WHERE sce.id = :rid"
-                    ),
-                    {"rid": int(row_id)},
-                )
-                .mappings()
-                .first()
-            )
-            if row is None:
-                return  # row gone (superseded/cascaded) — nothing to backfill
-            params: dict[str, Any] = {
-                "embedding": arr.tobytes(),
-                "dims": int(arr.shape[0]),
-                "model": model,
-                "rid": int(row_id),
-            }
-            if is_pg and arr.shape[0] == _EMBED_DIMS and row["pid"] is not None:
-                params["embedding_vec"] = "[" + ",".join(str(float(x)) for x in arr) + "]"
-                params["scope_pid"] = int(row["pid"])
-                update_sql = (
-                    "UPDATE session_context_embeddings "
-                    "SET embedding = :embedding, dims = :dims, model = :model, embed_status = 'ok', "
-                    "embedding_vec = CAST(:embedding_vec AS vector), project_id = :scope_pid "
-                    "WHERE id = :rid"
-                )
-            else:
-                update_sql = (
-                    "UPDATE session_context_embeddings "
-                    "SET embedding = :embedding, dims = :dims, model = :model, embed_status = 'ok' "
-                    "WHERE id = :rid"
-                )
-            session.execute(text(update_sql), params)
 
     def get_context_tags(self, context_id: int) -> str | None:
         """Return the ``tags`` string AS WRITTEN on a context row (or None).
@@ -4280,8 +4138,7 @@ class StateDB:
         sessions share a common ancestor chain, so the full inherited context is returned. Set it
         False to bound the walk to THIS session's own rows: the traversal stops as soon as it
         reaches a row belonging to another session (an ancestor/fork parent), so only rows whose
-        ``session_id`` matches are returned (e.g. the j12 vault export, which wants just this
-        session's deltas + RAW transcript).
+        ``session_id`` matches are returned.
         """
 
         row = self.get_session(session_id)
@@ -6593,31 +6450,6 @@ class StateDB:
                         "cutoff": cutoff,
                         "lim": int(limit),
                     },
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(r) for r in rows]
-
-    def get_session_user_findings(self, session_id: str) -> list[dict[str, Any]]:
-        """Project-memory rows (findings) written for ``session_id``, chronological (created_at, id).
-        Empty when none.
-
-        Session-scoped counterpart to ``recent_user_findings`` (project-scoped) — used by the j12
-        vault export to list this session's discoveries.
-        """
-
-        with self._session() as session:
-            rows = (
-                session.execute(
-                    text(
-                        """
-                SELECT title, body, confidence, entity_drug, entity_gene, entity_cell_line,
-                       source, source_ref, created_at
-                FROM user_findings WHERE session_id = :sid ORDER BY created_at, id
-                """
-                    ),
-                    {"sid": session_id},
                 )
                 .mappings()
                 .all()

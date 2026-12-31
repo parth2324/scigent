@@ -33,12 +33,6 @@ tool_scope:
   - skill_promote
   - update_memory
   - web_search             # basic inline web lookup; deeper web research → delegate(analyst)
-  # SOFT-2861: in-chat Linear filing (/feedback). ACTIVATED here: before SOFT-2785, SOFT-2646
-  # measured the prepended retrieval floor crowding this operation out; the host also renders no L7 out-of-scope catalog (its prompt is
-  # byte-stable), so the explicit grant remains the activation contract. The bundled report_issue
-  # skill can only NAME the
-  # tool; load_skill does not consult required_tools, so it cannot make it callable.
-  - linear_file_issue      # SOFT-2861: file a bug/feature request into Linear (Tarabot Feedback)
   - batch                  # ordered / mixed batches of the advertised tools above (each call gated as a direct one)
 # SOFT-2346: SOFT reach, and a RECORDED decision (SOFT-1964/2110) rather than an inherited
 # default. The host is a thin orchestrator: shedding a tool from tool_scope above lowers how

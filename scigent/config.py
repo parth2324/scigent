@@ -77,24 +77,11 @@ def _optional_bool_env(name: str) -> bool | None:
 
 
 def _default_tool_cache_max_projects() -> int:
-    return _int_env("SCIGENT_TOOL_CACHE_MAX_PROJECTS", 16)
+    return _int_env("SCIGENT_TOOL_CACHE_MAX_PROJECTS", 4)
 
 
 def _default_tool_cache_max_entries() -> int:
     return _int_env("SCIGENT_TOOL_CACHE_MAX_ENTRIES", 512)
-
-
-def _default_document_wildcard_max_tokens() -> int:
-    # Persistence gate only: larger results are still returned, just not stored in library/.
-    return _int_env("SCIGENT_DOCUMENT_WILDCARD_MAX_TOKENS", 60000)
-
-
-def _default_tool_stub_prefix_chars() -> int:
-    return _int_env("SCIGENT_TOOL_STUB_PREFIX_CHARS", 325)
-
-
-def _default_tool_stub_drill_history() -> bool:
-    return os.environ.get("SCIGENT_TOOL_STUB_DRILL_HISTORY", "1").strip().lower() in ("1", "true", "yes")
 
 
 def _default_tool_cache_ttl_seconds() -> int:
@@ -105,34 +92,36 @@ def _default_tool_cache_hash_chars() -> int:
     return _int_env("SCIGENT_TOOL_CACHE_HASH_CHARS", 12)
 
 
-def _default_embed_backfill_enabled() -> bool:
-    return os.environ.get("SCIGENT_EMBED_BACKFILL", "").lower() in ("1", "true", "yes")
-
-
-def _default_embed_backfill_limit() -> int:
-    return _int_env("SCIGENT_EMBED_BACKFILL_LIMIT", 256)
-
-
 def _default_tool_cache_sweep_interval_s() -> int:
     return _int_env("SCIGENT_TOOL_CACHE_SWEEP_INTERVAL_S", 3600)
 
 
-def _default_telemetry_enabled() -> bool:
-    return os.environ.get("SCIGENT_TELEMETRY_ENABLE", "").lower() in ("1", "true", "yes")
+def _default_tool_stub_prefix_chars() -> int:
+    return _int_env("SCIGENT_TOOL_STUB_PREFIX_CHARS", 1024)
+
+
+def _default_tool_stub_drill_history() -> bool:
+    return _bool_env("SCIGENT_TOOL_STUB_DRILL_HISTORY", True)
 
 
 def _default_core_log_enabled() -> bool:
-    return os.environ.get("SCIGENT_CORE_LOG", "").lower() in ("1", "true", "yes")
+    return _bool_env("SCIGENT_CORE_LOG", False)
 
 
-def _default_telemetry_log_path() -> str:
+def _default_telemetry_enabled() -> bool:
+    return _bool_env("SCIGENT_TELEMETRY_ENABLE", False)
+
+
+def _default_telemetry_log_path() -> Path:
     explicit = os.environ.get("SCIGENT_TELEMETRY_LOG_PATH", "")
     if explicit:
-        return explicit
-    return os.environ.get("SCIGENT_HOME", str(Path.home() / ".scigent"))
+        return Path(explicit)
+    return _default_scigent_home() / "telemetry"
 
 
-RETIRED_DATADOG_ENV_PREFIXES: tuple[str, ...] = ("DD_", "DATADOG_")
+def _default_telemetry_verbose() -> bool:
+    # Off by default: full bodies are a PII/secret surface.
+    return _bool_env("SCIGENT_TELEMETRY_VERBOSE", False)
 
 
 def _default_otel_endpoint() -> str:
@@ -140,38 +129,7 @@ def _default_otel_endpoint() -> str:
 
 
 def _default_otel_body_max_bytes() -> int:
-    return _int_env("SCIGENT_OTEL_BODY_MAX_BYTES", 12288)
-
-
-def _default_telemetry_verbose() -> bool:
-    # Off by default: full bodies are a PII/secret surface.
-    return os.environ.get("SCIGENT_TELEMETRY_VERBOSE", "").lower() in ("1", "true", "yes")
-
-
-def _default_vault_path() -> Path | None:
-    """Return the session-export vault root, or None when disabled."""
-    raw = os.environ.get("SCIGENT_VAULT", "").strip()
-    return Path(raw).expanduser() if raw else None
-
-
-def _default_linear_team_id() -> str:
-    """Return the Linear team id that issues are filed into."""
-    return os.environ.get("SCIGENT_LINEAR_TEAM_ID", "").strip() or "656ac044-5646-4335-a481-7e5e27d61010"
-
-
-def _default_linear_project_id() -> str:
-    """Return the Linear project id that issues are filed into."""
-    return os.environ.get("SCIGENT_LINEAR_PROJECT_ID", "").strip() or "3de1ee56-040f-459d-a3ff-61f6b54999e1"
-
-
-def _default_linear_label_id_bug() -> str:
-    """Return the Linear Bug label id."""
-    return os.environ.get("SCIGENT_LINEAR_LABEL_ID_BUG", "").strip() or "5e80ccb8-69af-4db9-835d-51a8bbef92b8"
-
-
-def _default_linear_label_id_feature() -> str:
-    """Return the Linear Feature label id."""
-    return os.environ.get("SCIGENT_LINEAR_LABEL_ID_FEATURE", "").strip() or "6cda5412-108f-4830-b1c1-4440cf4cb9e8"
+    return _int_env("SCIGENT_OTEL_BODY_MAX_BYTES", 8 * 1024 * 1024)
 
 
 def resolve_claude_cli_path() -> str | None:
@@ -207,8 +165,7 @@ def parse_role_providers(raw: str) -> dict[str, str]:
 
 def _default_reviewer_enabled() -> bool:
     """Return whether LLM review is enabled, off unless explicitly opted in."""
-    raw = os.environ.get("SCIGENT_REVIEWER_ENABLED", "").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
+    return _bool_env("SCIGENT_REVIEWER_ENABLED", False)
 
 
 _FANOUT_MODES = ("legacy", "auto", "fresh", "fork")
@@ -291,20 +248,13 @@ class ScigentConfig(BaseModel):
     tavily_key_env: str = "TAVILY_API_KEY"
     paperclip_key_env: str = "PAPERCLIP_API_KEY"
     paperclip_timeout_s: int = Field(default_factory=lambda: _int_env("SCIGENT_PAPERCLIP_TIMEOUT_S", 180))
-    # Linear ids are a ceiling: no tool argument can select or raise them.
-    linear_key_env: str = "LINEAR_API_KEY"
-    linear_team_id: str = Field(default_factory=_default_linear_team_id)
-    linear_project_id: str = Field(default_factory=_default_linear_project_id)
-    linear_label_id_bug: str = Field(default_factory=_default_linear_label_id_bug)
-    linear_label_id_feature: str = Field(default_factory=_default_linear_label_id_feature)
     scigent_role_env: str = "SCIGENT_ROLE"
     telemetry_enabled: bool = Field(default_factory=_default_telemetry_enabled)
     core_log_enabled: bool = Field(default_factory=_default_core_log_enabled)
-    telemetry_log_path: str = Field(default_factory=_default_telemetry_log_path)
+    telemetry_log_path: Path = Field(default_factory=_default_telemetry_log_path)
     otel_endpoint: str = Field(default_factory=_default_otel_endpoint)
     otel_body_max_bytes: int = Field(default_factory=_default_otel_body_max_bytes)
     telemetry_verbose: bool = Field(default_factory=_default_telemetry_verbose)
-    vault_path: Path | None = Field(default_factory=_default_vault_path)
     max_result_size_chars: int = Field(default_factory=_default_max_result_size_chars)
     # Callers may request less than these byte bounds, never more.
     tool_cache_max_projects: int = Field(
@@ -312,7 +262,6 @@ class ScigentConfig(BaseModel):
     )  # process-wide registry cap (mirrors the agent LRU)
     tool_cache_max_entries: int = Field(default_factory=_default_tool_cache_max_entries)  # per-project LRU cap
     tool_stub_prefix_chars: int = Field(default_factory=_default_tool_stub_prefix_chars)  # stub text bound (chars)
-    document_wildcard_max_tokens: int = Field(default_factory=_default_document_wildcard_max_tokens)
     tool_cache_ttl_seconds: int = Field(default_factory=_default_tool_cache_ttl_seconds)  # sliding TTL window (seconds)
     tool_stub_drill_history: bool = Field(
         default_factory=_default_tool_stub_drill_history
@@ -320,10 +269,6 @@ class ScigentConfig(BaseModel):
     tool_cache_hash_chars: int = Field(
         default_factory=_default_tool_cache_hash_chars
     )  # git-style node-address base length (hex chars; extend on collision)
-    embed_backfill_enabled: bool = Field(
-        default_factory=_default_embed_backfill_enabled
-    )  # opt-in (SCIGENT_EMBED_BACKFILL)
-    embed_backfill_limit: int = Field(default_factory=_default_embed_backfill_limit)  # rows re-embedded per boot sweep
     tool_cache_sweep_interval_s: int = Field(
         default_factory=_default_tool_cache_sweep_interval_s
     )  # seconds between daemon TTL-sweeps; 0 disables the periodic sweep

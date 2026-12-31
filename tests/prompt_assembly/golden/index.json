@@ -1,5 +1,5 @@
 {
-  "assets_digest": "385dc7f6f9dd766bba193fb98bbbc697b15a311ccd6ed2140f5ff0e02e9f410e",
+  "assets_digest": "024dd8825966110688e93eab803f92c4965742acf682f018c89bfc94f4cc3e12",
   "cases": {
     "child-analyst": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user",
@@ -27,7 +27,7 @@
     },
     "host": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scigent_host \u00b7 role: user",
-      "static_len": "42677"
+      "static_len": "42136"
     }
   }
 }

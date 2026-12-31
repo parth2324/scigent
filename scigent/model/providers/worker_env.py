@@ -155,7 +155,7 @@ _ALLOWED_PREFIXES: tuple[str, ...] = ("LC_",)
 #   FORWARDED, not shadowed: a present-but-empty value defeats ``os.environ.get(name, default)``
 #   and scigent code in the worker's Bash would resolve a cwd-relative ``./sessions`` root.
 #   A path, not a secret.
-# Everything else SCIGENT_* (DB URL/password/host, vault, SSM, OTEL endpoint, provider keys,
+# Everything else SCIGENT_* (DB URL/password/host, SSM, OTEL endpoint, provider keys,
 # UI knobs) is host-side configuration the CLI never reads, and is shadowed.
 _ALLOWED_SCIGENT: frozenset[str] = frozenset({"SCIGENT_HOME"})
 

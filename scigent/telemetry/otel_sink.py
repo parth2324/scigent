@@ -502,11 +502,11 @@ class OtelSink:
         capture_bodies: bool = False,
         identity: Any = None,
         provider: Any = None,
-        body_max_bytes: int = 12288,
+        body_max_bytes: int = 8 * 1024 * 1024,
     ) -> None:
         self._capture_bodies = capture_bodies
         # S4 (SOFT-2068): per-attribute body cap (UTF-8 bytes). The collector's max_attribute_bytes
-        # must be raised to match, or it re-chops our already-bounded body (documented). Default ~12 KiB.
+        # must be raised to match, or it re-chops our already-bounded body (documented). Default 8 MiB.
         # Floor at 1 KiB so a degenerate ``SCIGENT_OTEL_BODY_MAX_BYTES`` (0/negative/absurdly small) can't
         # invert the S4 invariant: the valid-JSON sentinel (~60 B) and the ``_BODY_STRUCTURAL_RESERVE``
         # (512 B) must both fit UNDER the cap, or ``_bounded_*`` would emit an over-cap "bounded" body

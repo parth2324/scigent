@@ -1,7 +1,7 @@
 """TelemetryLogger — JSONL-based LLM call telemetry for SCIGENT v2.
 
 Activated by setting SCIGENT_TELEMETRY_ENABLE=1 in ~/.scigent/.env.
-Output directory is controlled by SCIGENT_TELEMETRY_LOG_PATH (defaults to SCIGENT_HOME).
+Output directory is controlled by SCIGENT_TELEMETRY_LOG_PATH (defaults to SCIGENT_HOME/telemetry).
 
 Each run produces two files stamped with the process start time:
   trace_YYYYMMDD_HHMMSS.jsonl   — raw event stream
@@ -255,7 +255,7 @@ class TelemetryLogger:
         now = datetime.now(timezone.utc)
         date_str = now.strftime("%Y%m%d")
         self._stamp = now.strftime("%Y%m%d_%H%M%S")
-        self._run_dir = Path(log_dir) / "telemetry" / date_str / self._stamp
+        self._run_dir = Path(log_dir) / date_str / self._stamp
         # The verbose JSONL can hold full bodies (PII + any regex-missed secret), so keep the run
         # dir and its files owner-only. mkdir's mode is masked by the process umask and parents
         # created by parents=True are NOT restricted, so chmod the leaf dir explicitly after.

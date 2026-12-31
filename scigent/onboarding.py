@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-from scigent.config import RETIRED_DATADOG_ENV_PREFIXES as _RETIRED_DATADOG_ENV_PREFIXES
 from scigent.config import ROLE_PROVIDERS_ENV, ScigentConfig, parse_role_providers
 from scigent.worktree import DEFAULT_HOME_DIRNAME
 
@@ -119,8 +118,8 @@ ENV_FILE_DENIED_SUFFIXES = ("_BASE_URL",)  # ANTHROPIC_BASE_URL, OPENAI_BASE_URL
 WALKUP_ENV_DENYLIST = frozenset({"SCIGENT_DB_HOST", "SCIGENT_DB_PORT", "SCIGENT_DB_USER", ROLE_PROVIDERS_ENV})
 # Keys a walked-up ``.env`` may set ONLY to a path inside the default home or the per-worktree
 # homes root. ``SCIGENT_HOME`` chooses which ``.env`` is trusted to route the DB, so an arbitrary
-# value would launder a planted file into the trusted slot; the vault is where notes are written.
-WALKUP_ENV_HOME_SCOPED = frozenset({"SCIGENT_HOME", "SCIGENT_VAULT"})
+# value would launder a planted file into the trusted slot.
+WALKUP_ENV_HOME_SCOPED = frozenset({"SCIGENT_HOME"})
 
 
 def _normalize_env_key(key: str) -> str:
@@ -166,7 +165,7 @@ def walkup_env_key_denied(key: str, value: str) -> bool:
     """True when a WALKED-UP ``.env`` may not set ``key`` to ``value``.
 
     Superset of :func:`env_file_key_denied`: also refuses DB routing keys
-    (:data:`WALKUP_ENV_DENYLIST`) and home/vault paths outside the trusted home roots
+    (:data:`WALKUP_ENV_DENYLIST`) and home paths outside the trusted home roots
     (:data:`WALKUP_ENV_HOME_SCOPED`).
     """
     if env_file_key_denied(key):
@@ -216,8 +215,8 @@ def write_env_file(values: dict[str, str], *, config: ScigentConfig | None = Non
     lines = [ENV_HEADER, ""]
     dropped: list[str] = []
     for k, v in sorted(values.items()):
-        # SOFT-2399: never PERSIST a key an env file may not set. `scigent init` and
-        # `scigent vault enable` round-trip this file through load_env_file -> write_env_file, so
+        # SOFT-2399: never PERSIST a key an env file may not set. `scigent init`
+        # round-trips this file through load_env_file -> write_env_file, so
         # without this a denylisted key an operator added by hand survives every rewrite while
         # being ignored on every read — the worst of both, and it looks like the flag is broken.
         if env_file_key_denied(k):
@@ -482,24 +481,6 @@ def _check_claude_sdk_traceparent() -> CheckResult:
         name=name,
         ok=True,
         detail=f"v{version} ≥ {_MIN_SDK_TRACEPARENT} (traceparent propagation)",
-    )
-
-
-def _check_retired_datadog_env() -> CheckResult | None:
-    """Advisory: name any leftover Datadog env vars, which are now ignored.
-
-    The Datadog LLM-Obs sink was removed; OTLP (``SCIGENT_OTEL_ENDPOINT``) and the native JSONL
-    span log are the supported telemetry outputs. A stale ``DD_*`` / ``DATADOG_*`` var must not
-    break anything, so this is report-only (never in ``required``) and returns ``None`` when no
-    such var is set. Only variable NAMES are reported — never values (``DD_API_KEY`` is a secret).
-    """
-    names = sorted(k for k in os.environ if k.startswith(_RETIRED_DATADOG_ENV_PREFIXES))
-    if not names:
-        return None
-    return CheckResult(
-        name="datadog_env",
-        ok=True,
-        detail="ignored (Datadog sink removed; use SCIGENT_OTEL_ENDPOINT): " + ", ".join(names),
     )
 
 
@@ -906,9 +887,6 @@ def run_doctor(*, ping_providers: bool = False) -> int:
     checks.append(_check_pth_not_hidden())
     checks.append(_check_sessions())
     checks.append(_check_claude_sdk_traceparent())  # obs2b / SOFT-1716 — advisory, NOT in `required`
-    retired_dd = _check_retired_datadog_env()  # advisory, NOT in `required`; only when DD_* is set
-    if retired_dd is not None:
-        checks.append(retired_dd)
     checks.append(_check_telemetry_delivery())  # SOFT-1970 — advisory span-drop surface, NOT in `required`
     checks.extend(_check_registries())
     checks.append(_check_datasets())  # SOFT-2061 / E-REG.1 — report-only, NOT in `required`
@@ -959,7 +937,7 @@ def maybe_autoload_env() -> None:
       2. ``<SCIGENT_HOME>/.env`` (home resolved from step 1 if it set ``SCIGENT_HOME``).
 
     Both sources drop keys an env file may not set (:func:`env_file_key_denied`); the walk-up
-    additionally may not route the DB or point the home/vault outside the trusted home roots
+    additionally may not route the DB or point the home outside the trusted home roots
     (:func:`walkup_env_key_denied`).
 
     Then the **org config store** (SOFT-2190): when ``SCIGENT_CONFIG_SSM_ENV`` is set,

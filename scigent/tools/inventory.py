@@ -40,8 +40,8 @@ Decision = Literal["keep", "merge", "drop"]
 # It counts SHIPPED MANIFESTS ON DISK; ``registry.py``'s ``_UNHOOKED_TOOLS`` (currently empty) is
 # subtracted explicitly by any comparison against the live registry rather than loosening to an
 # inequality (an inequality would stop catching a genuine drop).
-EXPECTED_TOOL_COUNT = 37  # minimal harness: session ledger, delegation, documents, session memory,
-# web, memory/findings, skills, Linear, PaperClip literature + assess_novelty (LEDGER_ONLY.md: the
+EXPECTED_TOOL_COUNT = 36  # minimal harness: session ledger, delegation, documents, session memory,
+# web, memory/findings, skills, PaperClip literature + assess_novelty (LEDGER_ONLY.md: the
 # research brief/ask_user/memo/workflow/report tools are gone).
 
 # Closed family taxonomy (SOFT-1580 / SOFT-1579): orchestration (host/runtime) and literature.

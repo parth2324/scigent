@@ -429,14 +429,6 @@ def safe_evaluate_rabbit_hole_budget(
     return (verdict, message)
 
 
-# SOFT-1833 review: the boot embed-backfill sweep must fire AT MOST ONCE per process, not once per
-# root-host agent construction. Two host agents built within one sweep's (seconds-long) embed latency
-# would each pull the same still-``'failed'`` rows and re-embed + double-bill them. This lock is a
-# one-shot process-global CLAIM: the first constructor to acquire it (non-blocking) owns the sweep and
-# never releases it — subsequent constructors fail the acquire and skip. (A process backfills once; more
-# than ``limit`` failed rows drain across restarts, as documented on backfill_failed_embeddings.)
-_EMBED_BACKFILL_CLAIM = threading.Lock()
-
 # h3 PR2 (SOFT-1514): a captured worker SDK session_id is only a valid ClaudeAgentOptions.resume id if
 # it's a canonical UUID. SCIGENT uses non-UUID ids elsewhere ('cli-session'/'default'); the SDK does NOT
 # pre-validate the resume id (the CLI errors at runtime), so we gate before assigning it.
@@ -1930,44 +1922,10 @@ class ScigentAgent:
         # a child Mind with no prior rows) loads nothing — this is a no-op for them.
         self._rehydrate_from_db()
 
-        # SOFT-1833 #3: boot-time embed backfill. Rows that a TRANSIENT embed failure left un-vectored
-        # (embed_status='failed') otherwise stay permanently degraded for semantic recall. Fire ONE
-        # bounded re-embed sweep, off-thread, so a resumed install self-heals — but only:
-        #   * on the ROOT host (parent_session_id is None): a delegated child would re-fire it on every
-        #     spawn, and the host already covers the whole DB (the sweep is partition-agnostic);
-        #   * when opt-in (SCIGENT_EMBED_BACKFILL) is set: OFF by default so a fresh install never spends.
-        # Fire-and-forget via state_db._spawn_bg (daemon + registered for flush_background), so startup
-        # stays non-blocking and a wedged embed can't hang shutdown. The FUNCTION (backfill_failed_embeddings)
-        # is the well-tested unit; this wiring is intentionally light-touch (best-effort, never raises).
-        # The _EMBED_BACKFILL_CLAIM one-shot guard (module scope) makes this fire once PER PROCESS, not
-        # once per root-host construction — else two host agents built within one sweep's embed latency
-        # double-bill the same 'failed' rows (SOFT-1833 review). acquire(blocking=False) → first wins.
-        if (
-            self.parent_session_id is None
-            and self.config.embed_backfill_enabled
-            and _EMBED_BACKFILL_CLAIM.acquire(blocking=False)
-        ):
-            self.state_db._spawn_bg(
-                self._run_embed_backfill,
-                name="ScigentEmbedBackfill",
-            )
         # Ledger v2 restart sweep: re-queue closed units of this ROOT session still lacking a contract
         # verdict (one query; never raises). Skipped units just stay pending.
         if self.parent_session_id is None and not self._session_is_delegate:
             self._sweep_contract_checks()
-
-    def _run_embed_backfill(self) -> None:
-        """Boot-time re-embed sweep body (daemon thread). Best-effort: never raises into the pool."""
-        from scigent.kernel.embedding import backfill_failed_embeddings
-
-        try:
-            n = backfill_failed_embeddings(
-                router=self.router, state_db=self.state_db, limit=self.config.embed_backfill_limit
-            )
-            if n:
-                logger.info("embed backfill re-embedded %d previously-failed sentence row(s)", n)
-        except Exception:  # noqa: BLE001 — best-effort: a backfill failure must never crash boot
-            logger.warning("embed backfill sweep failed", exc_info=True)
 
     # ---------- obs1 correlation triple (backed by the shared TurnTrace) ----------
     # These expose the single-source-of-truth TurnTrace (self._trace) under their historical attribute
@@ -3759,7 +3717,7 @@ class ScigentAgent:
         # ``scigent.kernel.session_context.active_session_id`` (set in run_conversation) — are visible
         # inside the worker threads. Without this, a bare ``ex.submit`` runs on a fresh thread with
         # default-valued ContextVars, so a co-batched session-scoped tool (``web_fetch``,
-        # ``linear_file_issue``, ``memory``) would observe session_id="" and fail closed. A ``Context`` is single-use (``run`` can be entered only once), so we take a
+        # ``memory``) would observe session_id="" and fail closed. A ``Context`` is single-use (``run`` can be entered only once), so we take a
         # FRESH copy per submission — each seeded identically from this thread (its ContextVars don't
         # change between iterations) but independently runnable. The existing per-thread re-publication
         # inside _invoke_tool (set_parent_context / set_activity_emitter / set_trace_context) still
@@ -7115,7 +7073,7 @@ class ScigentAgent:
             return ResultDict(session_id=self.session_id, text="(empty input)", iterations_used=0, cost_usd=0.0)
 
         # Bind the session_id into a contextvar so MCP-dispatched tool calls
-        # (web_fetch, linear_file_issue, memory) can recover the
+        # (web_fetch, memory) can recover the
         # active session without the worker LLM passing it explicitly.
         set_active_session_id(self.session_id)
 
@@ -8080,17 +8038,6 @@ class ScigentAgent:
                 self.state_db.end_session(self.session_id)
             except Exception:  # noqa: BLE001
                 logger.debug("close end_session failed for %s", self.session_id, exc_info=True)
-        # j12 (SOFT-1597): opt-in vault push. No-op unless config.vault_path is set; internally
-        # best-effort (warns + swallows), but guarded here too so it can never affect close. Runs
-        # after end_session so the note reflects final state.
-        try:
-            from scigent.state.vault import export_session_to_vault
-
-            export_session_to_vault(
-                self.state_db, self.session_id, vault_path=self.config.vault_path, config=self.config
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("vault export call failed for %s", self.session_id, exc_info=True)
 
     # ---------- checkpoint ----------
 
@@ -8308,7 +8255,7 @@ class ScigentAgent:
         # timeout, and append_raw_checkpoint (DB write) + embed_and_store (timeout=5s) are bounded — so the
         # finally reliably runs. And even a pathological unbounded hang degrades ONLY best-effort leave-flush
         # mining for this one agent: core turn durability (transcript via _persist) is independent, and the
-        # next process boot's rehydrate + embed-backfill recover the findings/RAW tip. A watchdog/timeout
+        # next process boot's rehydrate recovers the findings/RAW tip. A watchdog/timeout
         # would trade this for reintroducing overlapping flushes (the recoverable tip-regression the coalesce
         # exists to avoid), so it isn't worth it for a pathological trigger.
         try:

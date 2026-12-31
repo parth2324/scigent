@@ -1,7 +1,7 @@
 """Credential resolution — env-backed, with an org layer hydrated at startup.
 
 No model role resolves a key here (X1: subscription only — the model provider authenticates
-through its own login). These resolvers serve the tool credentials (Tavily, PaperClip, Linear).
+through its own login). These resolvers serve the tool credentials (Tavily, PaperClip).
 
 The full spec (Plan 01 Task 1.9) is user > project > org > env precedence with
 audit logging to ``credential_audit``. The **org** tier is now live: when a process
@@ -79,26 +79,3 @@ def resolve_paperclip_key(
         )
     return key
 
-
-def resolve_linear_key(
-    *,
-    user_id: str = "local",
-    project_id: str = "default",
-    config: ScigentConfig | None = None,
-) -> str:
-    """Resolve the Linear API key for ``linear_file_issue`` (env-only MVP).
-
-    Deliberately ``.strip()``s, unlike its siblings above (bare ``if not key``): AC4 for
-    SOFT-2861 says "missing **or blank**", and a whitespace-only value is truthy under a bare
-    check. The org-config layer already treats a whitespace value as unset
-    (``org_config._fill``), so stripping here makes this resolver agree with the layer that
-    populates it rather than with its own siblings.
-    """
-    cfg = config or ScigentConfig.from_env()
-    key = (os.environ.get(cfg.linear_key_env) or "").strip()
-    if not key:
-        raise CredentialNotFound(
-            f"No Linear key in env (${cfg.linear_key_env}). "
-            "linear_file_issue requires it; set the env var or add it to ~/.scigent/.env."
-        )
-    return key

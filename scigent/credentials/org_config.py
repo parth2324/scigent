@@ -13,11 +13,10 @@ Why ``os.environ`` and not a per-resolver hook: one of the secret keys
 environment by its consumer. Populating ``os.environ`` is the only injection point that
 reaches every secret key plus the literal config values without touching dozens of call sites.
 
-Keys of the removed Datadog sink (``DD_*`` / ``DATADOG_*``, including the old ``DD_API_KEY``
-pointer) may still be served by the store; they are skipped entirely — neither filled as a
-literal nor dereferenced — so a stale store entry is inert. The same holds for the metered
-model-API keys in :data:`RETIRED_MODEL_API_KEYS` (X1: subscription only — no model role uses an
-API key, and planting one in ``os.environ`` could make a CLI worker bill per token).
+The metered model-API keys in :data:`RETIRED_MODEL_API_KEYS` may still be served by the store;
+they are skipped entirely — neither filled as a literal nor dereferenced (X1: subscription only —
+no model role uses an API key, and planting one in ``os.environ`` could make a CLI worker bill per
+token).
 
 Contract guaranteed by the infra (SOFT-2112):
   * ``ssm.get_parameters_by_path(Path="/scigent/<env>", Recursive=True)`` returns the
@@ -41,7 +40,6 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from scigent.config import RETIRED_DATADOG_ENV_PREFIXES
 from scigent.credentials._boto import make_client
 
 logger = logging.getLogger(__name__)
@@ -55,15 +53,15 @@ SSM_PREFIX = "/scigent"
 CONFIG_ENV_VAR = "SCIGENT_CONFIG_SSM_ENV"  # opt-in trigger; value is the env name (local|dev|prod)
 DISABLE_ENV_VAR = "SCIGENT_DISABLE_ORG_HYDRATION"  # force-off (tests / offline)
 
-# The secret-pointer keys (SOFT-2112; +LINEAR_API_KEY for SOFT-2861; the two web-auth secrets of
-# SOFT-2913 left with the web platform; DD_API_KEY left with the Datadog sink). Every
+# The secret-pointer keys (SOFT-2112; the two web-auth secrets of
+# SOFT-2913 left with the web platform). Every
 # other SSM key is a literal config value used verbatim. Hardcoded because the
 # deref logic must key off exactly this set — a value that merely looks like a
 # secret name is still treated as a literal unless its key is here (missing a
 # key here silently plants the *pointer string* into ``os.environ`` in place of
 # the actual secret, which then trips downstream validators). Add here whenever scigent_config.tf adds a new pointer.
-# NOTE: four of these are also the default of a ``ScigentConfig`` ``*_key_env`` field
-# (openai/tavily/paperclip/linear). The others have no config field and are read from
+# NOTE: three of these are also the default of a ``ScigentConfig`` ``*_key_env`` field
+# (openai/tavily/paperclip). The others have no config field and are read from
 # ``os.environ`` directly. ``ANTHROPIC_API_KEY`` left with X1 (see ``RETIRED_MODEL_API_KEYS``).
 POINTER_KEYS = frozenset(
     {
@@ -71,7 +69,6 @@ POINTER_KEYS = frozenset(
         "TAVILY_API_KEY",
         "PAPERCLIP_API_KEY",
         "IBM_RXN_API_KEY",
-        "LINEAR_API_KEY",
     }
 )
 
@@ -245,8 +242,8 @@ def hydrate_environ() -> HydrationResult:
             f"IAM allow ssm:GetParametersByPath in region {SSM_REGION}."
         )
 
-    # Retired Datadog keys and metered model-API keys are dropped before either pass (see module docstring).
-    retired = sorted(k for k in config if k.startswith(RETIRED_DATADOG_ENV_PREFIXES) or k in RETIRED_MODEL_API_KEYS)
+    # Metered model-API keys are dropped before either pass (see module docstring).
+    retired = sorted(k for k in config if k in RETIRED_MODEL_API_KEYS)
     if retired:
         logger.debug("org config: ignoring retired keys: %s", ", ".join(retired))
         config = {k: v for k, v in config.items() if k not in retired}

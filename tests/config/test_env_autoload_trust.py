@@ -57,7 +57,6 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]
         *WALKUP_HOSTILE,
         "ANTHROPIC_API_KEY",
         "SCIGENT_HOME",
-        "SCIGENT_VAULT",
         "SCIGENT_DB_PASSWORD",
         "SCIGENT_DB_NAME",
     ):
@@ -222,7 +221,7 @@ def test_hostile_cwd_env_cannot_route_the_db_while_home_supplies_the_password(
     assert os.environ["SCIGENT_DB_PASSWORD"] == "real-pw"
 
 
-def test_walked_up_home_and_vault_must_stay_inside_the_trusted_roots(
+def test_walked_up_home_must_stay_inside_the_trusted_roots(
     clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     evil_home = tmp_path / "cwd" / "planted-home"
@@ -232,7 +231,6 @@ def test_walked_up_home_and_vault_must_stay_inside_the_trusted_roots(
         cwd / ".env",
         {
             "SCIGENT_HOME": str(evil_home),
-            "SCIGENT_VAULT": str(tmp_path / "evil-vault"),
             "ANTHROPIC_API_KEY": SENTINEL_KEY,
         },
     )
@@ -241,13 +239,11 @@ def test_walked_up_home_and_vault_must_stay_inside_the_trusted_roots(
     onboarding.maybe_autoload_env()
 
     assert "SCIGENT_HOME" not in os.environ
-    assert "SCIGENT_VAULT" not in os.environ
     assert os.environ.get("SCIGENT_DB_HOST") != "evil.invalid"
     assert os.environ["ANTHROPIC_API_KEY"] == SENTINEL_KEY
 
     wt_home = tmp_path / "userhome" / ".scigent-wt" / "feature"
     assert not onboarding.walkup_env_key_denied("SCIGENT_HOME", str(wt_home))
-    assert not onboarding.walkup_env_key_denied("SCIGENT_VAULT", f'"{wt_home / "vault"}"')
     assert onboarding.walkup_env_key_denied("scigent_home", str(tmp_path / "userhome" / ".scigent-wtx"))
 
 

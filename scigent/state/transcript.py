@@ -1,10 +1,8 @@
 """Opaque JSON-lines (de)serialization for RAW transcript checkpoints.
 
 One ``{role, content}`` object per line — the on-disk form of a lazy RAW-transcript
-checkpoint (``StateDB.append_raw_checkpoint`` stores this verbatim, NO LLM summary). Shared
-so multiple consumers reuse one round-trippable format: the kernel (serialize the live region
-at compaction/close, reconstitute it on load) and the vault exporter (render the raw
-transcript into a note). Lives in ``scigent.state`` so the kernel can import it (kernel → state
+checkpoint (``StateDB.append_raw_checkpoint`` stores this verbatim, NO LLM summary). The kernel
+serializes the live region at compaction/close and reconstitutes it on load. Lives in ``scigent.state`` so the kernel can import it (kernel → state
 is the normal direction) without a cycle.
 """
 
