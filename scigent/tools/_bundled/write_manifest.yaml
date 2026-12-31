@@ -1,5 +1,5 @@
 name: write_manifest
-qualified_name: scigent.bio_tools.documents.manifest_tool.write_manifest
+qualified_name: scigent.tools.documents.manifest_tool.write_manifest
 category: documents
 tags: [documents, manifest, summary, library]
 # Scout-only. The MEANING half of the per-source manifest; discover_document writes the mechanical
@@ -50,4 +50,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.documents.manifest_tool:write_manifest"
+impl: "scigent.tools.documents.manifest_tool:write_manifest"

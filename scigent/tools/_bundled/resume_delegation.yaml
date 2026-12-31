@@ -1,5 +1,5 @@
 name: resume_delegation
-qualified_name: scigent.delegation.spawn.resume_delegation
+qualified_name: scigent.tools.delegation.resume_delegation
 category: meta
 tags: [delegation, meta, resilience]
 semantic_description: >
@@ -36,4 +36,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:resume_delegation"
+impl: "scigent.tools.delegation:resume_delegation"

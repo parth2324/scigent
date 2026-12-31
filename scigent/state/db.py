@@ -39,8 +39,6 @@ from scigent.config import ScigentConfig
 from scigent.share.contract import ShareMember, SnapshotPin
 from scigent.state.backup import upgrade_to_head
 from scigent.state.engine import make_engine
-from scigent.state.local_script import NONTERMINAL_STATUSES as LOCAL_SCRIPT_NONTERMINAL_STATUSES
-from scigent.state.local_script import TERMINAL_STATUSES as LOCAL_SCRIPT_TERMINAL_STATUSES
 from scigent.state.models import ProjectMemory, Session_, SessionLedgerNode, UserFindings
 from scigent.state.pref_ops import AddOp, ConfirmOp, PrefOp, RetractOp
 from scigent.state.schema_contract import assert_schema_contract
@@ -88,11 +86,10 @@ _CHILD_UNDRAINED_WHERE = "drained_at IS NULL"
 
 
 def _activity_timestamp(row: dict[str, Any]) -> float:
-    """Sort key for background-activity rows: epoch seconds of the row's start time, by kind
-    (local scripts use ``submitted_at``, delegates use ``started_at``). Missing/unparseable → 0.0 (sorts
-    last under a newest-first sort), never raises — parse, don't string-sort (mixed fractional
+    """Sort key for background-activity rows: epoch seconds of ``started_at``. Missing/unparseable → 0.0
+    (sorts last under a newest-first sort), never raises — parse, don't string-sort (mixed fractional
     precision misorders lexically at the ``.``/``+`` boundary)."""
-    ts = row.get("submitted_at") if row.get("kind") == "local_script" else row.get("started_at")
+    ts = row.get("started_at")
     if not ts:
         return 0.0
     try:
@@ -2768,30 +2765,14 @@ class StateDB:
         return [dict(r) for r in rows]
 
     def background_activity(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
-        """This session's background activity — its delegate children + local script runs — as
-        transport-neutral, ``kind``-tagged (``"delegate"`` / ``"local_script"``) rows, newest-first,
-        capped at ``limit``. Pure read (composes :meth:`list_child_sessions` + :meth:`list_local_script_runs`).
+        """This session's delegate children as transport-neutral, ``kind="delegate"`` rows, newest-first,
+        capped at ``limit``. Pure read over :meth:`list_child_sessions`.
 
         The single read model behind BOTH the web Agents panel (via ``ScigentGateway.background_activity`` →
         ``scigent/delegation/child_sessions.py``) and the ``list_background_activity`` agent tool
         (``scigent/tools/background_activity.py``) — each consumer applies its own presentation shape on top."""
         delegates = [{**row, "kind": "delegate"} for row in self.list_child_sessions(session_id, spawn_kind="delegate")]
-        local_scripts = [
-            {
-                "kind": "local_script",
-                "run_id": row["run_id"],
-                "session_id": row["session_id"],
-                "source_display_path": row["source_display_path"],
-                "status": row["status"],
-                "busy": row["status"] in LOCAL_SCRIPT_NONTERMINAL_STATUSES,
-                "submitted_at": row["submitted_at"],
-                "terminated_at": row.get("terminated_at"),
-                "output_dir": row["output_dir"],
-                "error": (row.get("error") or "")[:500] or None,
-            }
-            for row in self.list_local_script_runs(session_id=session_id, limit=limit)
-        ]
-        return sorted(delegates + local_scripts, key=_activity_timestamp, reverse=True)[:limit]
+        return sorted(delegates, key=_activity_timestamp, reverse=True)[:limit]
 
     def latest_session_with_children(self, user_id_int: int) -> str | None:
         """Most recent session OWNED BY ``user_id_int`` that has >=1 DELEGATED child — the default
@@ -3067,7 +3048,7 @@ class StateDB:
         take its own remembered facts with it, and on its next turn it is served the TARGET project's
         memory instead. That is the point — the session joined a new body of knowledge, it did not
         carry a private one around. Whether the row's ``session_id`` is set (checkpoint-mined) or
-        NULL (everything the memory TOOL writes — ``scigent/bio_tools/memory.py`` passes no session id)
+        NULL (everything the memory TOOL writes — ``scigent/tools/memory.py`` passes no session id)
         is therefore no longer a distinction this method makes: neither kind moves, and the SOFT-2993
         repartition migration reached the same conclusion about the same rows.
 
@@ -3629,28 +3610,6 @@ class StateDB:
                 text("UPDATE sessions SET stop_requested_at = NULL WHERE id = :id"),
                 {"id": session_id},
             )
-
-    def claim_pending_delegate_delivery(self, session_id: str, *, status: str, exit_reason: str) -> bool:
-        """Atomically flip a PARKED delegate (``status='awaiting_background'``) to its terminal outcome,
-        returning ``True`` iff THIS caller won the flip (rowcount == 1).
-
-        The single-delivery gate for the pending-delegate wake (PR #487 review — TOCTOU): the whole
-        read→check→publish in ``_maybe_deliver_pending_delegate`` runs unlocked across concurrent
-        ``_deliver`` workers, so two near-simultaneous terminal jobs could both pass the checks and
-        double-publish the parent fold. Folding the guard into a conditional UPDATE keyed on the parked
-        status makes exactly one worker win — and, unlike an in-process lock, it holds even if the
-        supervisor ever moves cross-process. The loser gets ``False`` and MUST NOT publish. Stamps
-        ``ended_at`` (terminal), mirroring ``set_session_outcome``."""
-        with self._session() as session:
-            result = session.execute(
-                text(
-                    "UPDATE sessions SET status = :status, exit_reason = :exit_reason, "
-                    "ended_at = CAST(CURRENT_TIMESTAMP AS VARCHAR) "
-                    "WHERE id = :id AND status = 'awaiting_background'"
-                ),
-                {"status": status, "exit_reason": exit_reason, "id": session_id},
-            )
-            return result.rowcount == 1
 
     # ---------- session contexts ----------
 
@@ -7631,271 +7590,6 @@ class StateDB:
 
         return result
 
-    # ---------- driver-local authored scripts ----------
-
-    def reserve_local_script_run(
-        self,
-        *,
-        run_id: str,
-        session_id: str,
-        source_display_path: str,
-        effective_timeout_s: int,
-        effective_max_rss_mb: int,
-        memory_backend: str,
-        run_dir: str,
-        output_dir: str,
-        stdout_path: str,
-        stderr_path: str,
-        staged_source_path: str,
-    ) -> None:
-        with self._session() as session:
-            session.execute(
-                text(
-                    """
-                    INSERT INTO local_script_runs(
-                        run_id, session_id, source_display_path,
-                        effective_timeout_s, effective_max_rss_mb, memory_backend,
-                        run_dir, output_dir, stdout_path, stderr_path, staged_source_path, sort_ns
-                    ) VALUES (
-                        :run_id, :session_id, :source_display_path,
-                        :effective_timeout_s, :effective_max_rss_mb, :memory_backend,
-                        :run_dir, :output_dir, :stdout_path, :stderr_path, :staged_source_path, :sort_ns
-                    )
-                    """
-                ),
-                {
-                    "run_id": run_id,
-                    "session_id": session_id,
-                    "source_display_path": source_display_path,
-                    "effective_timeout_s": effective_timeout_s,
-                    "effective_max_rss_mb": effective_max_rss_mb,
-                    "memory_backend": memory_backend,
-                    "run_dir": run_dir,
-                    "output_dir": output_dir,
-                    "stdout_path": stdout_path,
-                    "stderr_path": stderr_path,
-                    "staged_source_path": staged_source_path,
-                    "sort_ns": time.time_ns(),
-                },
-            )
-
-    def attach_local_script_identity(
-        self,
-        run_id: str,
-        *,
-        pid: int,
-        pgid: int,
-        boot_id: str,
-        leader_start_ticks: int,
-        cgroup_path: str | None,
-    ) -> bool:
-        with self._session() as session:
-            result = session.execute(
-                text(
-                    "UPDATE local_script_runs SET pid=:pid, pgid=:pgid, boot_id=:boot_id, "
-                    "leader_start_ticks=:leader_start_ticks, cgroup_path=:cgroup_path, status='running', "
-                    "started_at=CAST(CURRENT_TIMESTAMP AS VARCHAR) "
-                    "WHERE run_id=:run_id AND status='launching' AND pid IS NULL "
-                    "AND stop_requested_at IS NULL"
-                ),
-                {
-                    "run_id": run_id,
-                    "pid": pid,
-                    "pgid": pgid,
-                    "boot_id": boot_id,
-                    "leader_start_ticks": leader_start_ticks,
-                    "cgroup_path": cgroup_path,
-                },
-            )
-            return result.rowcount == 1
-
-    def request_local_script_stop(self, run_id: str) -> bool:
-        with self._session() as session:
-            result = session.execute(
-                text(
-                    "UPDATE local_script_runs SET "
-                    "status=CASE WHEN status='launching' THEN status ELSE 'stop_requested' END, "
-                    "stop_requested_at=COALESCE(stop_requested_at, CAST(CURRENT_TIMESTAMP AS VARCHAR)) "
-                    "WHERE run_id=:run_id AND status IN ('launching', 'running', 'stop_requested')"
-                ),
-                {"run_id": run_id},
-            )
-            return result.rowcount == 1
-
-    def finish_local_script_run(
-        self,
-        run_id: str,
-        *,
-        status: str,
-        exit_code: int | None,
-        terminating_signal: int | None,
-        error: str | None,
-        stdout_tail: str,
-        stderr_tail: str,
-        artifact_manifest: str,
-    ) -> bool:
-        if status not in LOCAL_SCRIPT_TERMINAL_STATUSES:
-            raise ValueError(f"invalid terminal local-script status: {status!r}")
-        with self._session() as session:
-            result = session.execute(
-                text(
-                    "UPDATE local_script_runs SET status=:status, exit_code=:exit_code, "
-                    "terminating_signal=:terminating_signal, error=:error, stdout_tail=:stdout_tail, "
-                    "stderr_tail=:stderr_tail, artifact_manifest=:artifact_manifest, "
-                    "terminated_at=CAST(CURRENT_TIMESTAMP AS VARCHAR) "
-                    "WHERE run_id=:run_id AND status IN ('launching', 'running', 'stop_requested')"
-                ),
-                {
-                    "run_id": run_id,
-                    "status": status,
-                    "exit_code": exit_code,
-                    "terminating_signal": terminating_signal,
-                    "error": error[:500] if error else None,
-                    "stdout_tail": stdout_tail,
-                    "stderr_tail": stderr_tail,
-                    "artifact_manifest": artifact_manifest,
-                },
-            )
-            return result.rowcount == 1
-
-    def get_local_script_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._session() as session:
-            row = (
-                session.execute(text("SELECT * FROM local_script_runs WHERE run_id=:run_id"), {"run_id": run_id})
-                .mappings()
-                .first()
-            )
-        return dict(row) if row else None
-
-    def list_nonterminal_local_script_runs(self) -> list[dict[str, Any]]:
-        with self._session() as session:
-            rows = (
-                session.execute(
-                    text(
-                        "SELECT * FROM local_script_runs WHERE status IN "
-                        "('launching', 'running', 'stop_requested') ORDER BY submitted_at, run_id"
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(row) for row in rows]
-
-    def list_terminal_undelivered_local_script_runs(
-        self, *, session_id: str | None = None, limit: int = 100
-    ) -> list[dict[str, Any]]:
-        owner_clause = " AND session_id=:session_id" if session_id is not None else ""
-        params: dict[str, Any] = {"limit": limit}
-        if session_id is not None:
-            params["session_id"] = session_id
-        with self._session() as session:
-            rows = (
-                session.execute(
-                    text(
-                        "SELECT * FROM local_script_runs WHERE status NOT IN "
-                        "('launching', 'running', 'stop_requested') AND history_injected_at IS NULL "
-                        + owner_clause
-                        + " ORDER BY terminated_at, run_id LIMIT :limit"
-                    ),
-                    params,
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(row) for row in rows]
-
-    def undelivered_local_script_run_ids(self, run_ids: Sequence[str]) -> set[str]:
-        if not run_ids:
-            return set()
-        with self._session() as session:
-            rows = session.execute(
-                text(
-                    "SELECT run_id FROM local_script_runs WHERE run_id IN :run_ids AND history_injected_at IS NULL"
-                ).bindparams(bindparam("run_ids", expanding=True)),
-                {"run_ids": list(run_ids)},
-            ).all()
-        return {row[0] for row in rows}
-
-    def claim_local_script_delivery(self, run_id: str) -> bool:
-        """Consume one terminal local result after narration or a stopped-delegate hand-off.
-
-        The stopped refusal is the only non-narration caller, and it claims only when the outcome
-        has somewhere to go: it first completes the delegate CAS and parent event, then claims here
-        so restart reconciliation cannot buy a forbidden wake. It does NOT claim when
-        ``ScigentGateway._maybe_deliver_pending_delegate`` withholds the license — a child that is
-        neither parked nor genuinely terminal (``interrupted``, i.e. resumable, is the case that
-        matters) keeps this row NULL and therefore keeps it in
-        :meth:`list_terminal_undelivered_local_script_runs`, so a resumed child can still learn its
-        durable run outcome (SOFT-3576 merge gate 2).
-        """
-        with self._session() as session:
-            result = session.execute(
-                text(
-                    "UPDATE local_script_runs SET history_injected_at=CAST(CURRENT_TIMESTAMP AS VARCHAR) "
-                    "WHERE run_id=:run_id AND history_injected_at IS NULL "
-                    "AND status NOT IN ('launching', 'running', 'stop_requested')"
-                ),
-                {"run_id": run_id},
-            )
-            return result.rowcount == 1
-
-    def has_inflight_local_script_run(self, session_id: str) -> bool:
-        with self._session() as session:
-            row = session.execute(
-                text(
-                    "SELECT 1 FROM local_script_runs WHERE session_id=:sid AND status IN "
-                    "('launching', 'running', 'stop_requested') LIMIT 1"
-                ),
-                {"sid": session_id},
-            ).first()
-        return row is not None
-
-    def has_inflight_background_run(self, session_id: str) -> bool:
-        """Whether the async compute venue (local scripts) still has executing work for a session."""
-        return self.has_inflight_local_script_run(session_id)
-
-    def has_outstanding_background_delivery(self, session_id: str) -> bool:
-        """Whether a local script run is executing or still owes its terminal fold to this session."""
-        with self._session() as session:
-            local = session.execute(
-                text(
-                    "SELECT 1 FROM local_script_runs WHERE session_id=:sid AND "
-                    "(status IN ('launching', 'running', 'stop_requested') OR history_injected_at IS NULL) LIMIT 1"
-                ),
-                {"sid": session_id},
-            ).first()
-        return local is not None
-
-    def latest_terminal_local_script_run(self, session_id: str) -> dict[str, Any] | None:
-        with self._session() as session:
-            row = (
-                session.execute(
-                    text(
-                        "SELECT * FROM local_script_runs WHERE session_id=:sid AND status NOT IN "
-                        "('launching', 'running', 'stop_requested') ORDER BY sort_ns DESC LIMIT 1"
-                    ),
-                    {"sid": session_id},
-                )
-                .mappings()
-                .first()
-            )
-        return dict(row) if row else None
-
-    def list_local_script_runs(self, *, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
-        with self._session() as session:
-            rows = (
-                session.execute(
-                    text(
-                        "SELECT * FROM local_script_runs WHERE session_id=:session_id "
-                        "ORDER BY submitted_at DESC, sort_ns DESC LIMIT :limit"
-                    ),
-                    {"session_id": session_id, "limit": limit},
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(row) for row in rows]
-
     # SOFT-2519: sentinel written into ``tool_audit.result_summary`` to mark a rabbit-hole
     # budget intervention (the "step back and rethink" nudge). Its ``created_at`` is a reset
     # boundary. Distinct from the ``reviewer:*`` verdict summaries so it is never miscounted as a
@@ -8164,8 +7858,7 @@ class StateDB:
         latency optimisation over a durable record instead of the record itself: a gateway
         death between ``CHILD_FINISHED.publish`` and the parent's drain now costs a re-read,
         not the event (SOFT-2536). ``drained_at`` starts NULL, so the row is immediately
-        eligible for :meth:`list_undrained_child_events` — the child rail's analogue of
-        ``history_injected_at IS NULL`` on ``local_script_runs``.
+        eligible for :meth:`list_undrained_child_events`.
 
         ``event_json`` is the caller's already-serialised ``ChildFinishedEvent`` (the state
         layer deliberately does not import the delegation package).

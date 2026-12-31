@@ -178,12 +178,12 @@ THINKING_TEXT = (
 )
 
 FANOUT_TASKS: tuple[tuple[str, str], ...] = (
-    ("Knockout LDHA: lactate flux", "bio_analyst"),
-    ("Knockout PDK1: PDH activity", "bio_analyst"),
+    ("Knockout LDHA: lactate flux", "analyst"),
+    ("Knockout PDK1: PDH activity", "analyst"),
     ("Knockout HIF1A: transcript panel", "librarian"),
-    ("Knockout SLC16A3: export rate", "bio_analyst"),
+    ("Knockout SLC16A3: export rate", "analyst"),
     ("Knockout MPC1: pyruvate import", "stats_reviewer"),
-    ("Knockout PKM2: glycolytic rate", "bio_analyst"),
+    ("Knockout PKM2: glycolytic rate", "analyst"),
 )
 FANOUT_FAILING_INDEX = 4  # "MPC1" fails part-way
 FANOUT_NESTING_INDEX = 2  # "HIF1A" spawns two grandchildren
@@ -1643,7 +1643,7 @@ class FakeCore:
         self._tool(
             session_id,
             resp,
-            "run_python",
+            "Bash",
             '{"path": "analysis/fit_model.py"}',
             "Running fit_model.py",
             "k=1.10 midpoint=4.50 capacity=1.00 sse=0.0042",
@@ -1848,7 +1848,7 @@ class FakeCore:
                 current = self._upsert_child(child, status="running", contract_met=0, contract_total=3)
                 grandchildren: list[ChildSummary] = []
                 for step in range(steps):
-                    tool = ("read_file", "run_python", "search_literature", "plot")[step % 4]
+                    tool = ("read_file", "Bash", "search_literature", "plot")[step % 4]
                     self._append(
                         cid,
                         ToolCall(
@@ -1892,7 +1892,7 @@ class FakeCore:
                                 cid,
                                 child.root_id,
                                 f"{child.title} · replicate {j + 1}",
-                                "bio_analyst",
+                                "analyst",
                                 fanout_id=None,
                                 depth=child.depth + 1,
                             )
@@ -2119,7 +2119,7 @@ class FakeCore:
         nested = seeded[FANOUT_NESTING_INDEX]
         for j in range(2):
             gc = self._new_child(
-                nested.id, sid2, f"{nested.title} · replicate {j + 1}", "bio_analyst", fanout_id=None, depth=2
+                nested.id, sid2, f"{nested.title} · replicate {j + 1}", "analyst", fanout_id=None, depth=2
             )
             self._children[gc.id] = dataclasses.replace(
                 gc,
@@ -2195,8 +2195,8 @@ class FakeCore:
         # top level shows). Three newer steps stay unfolded, like the real fold pass keeps them.
         steps = [
             ("read_file", "read_file analysis/results.csv → 3 conditions × (mean, sd).", 64),
-            ("run_python", "run_python analysis/fit_model.py → k=1.10 midpoint=4.50.", 66),
-            ("run_python", "run_python analysis/fit_model.py --bootstrap 1000 → CI computed.", 68),
+            ("Bash", "Bash python analysis/fit_model.py → k=1.10 midpoint=4.50.", 66),
+            ("Bash", "Bash python analysis/fit_model.py --bootstrap 1000 → CI computed.", 68),
             ("fs_glob", "fs_glob figures/*.png → 1 file.", 70),
         ]
         members = [
@@ -2212,7 +2212,7 @@ class FakeCore:
             )
             for i, (tool, detail, dt) in enumerate(steps)
         ]
-        for i, (tool, dt) in enumerate((("read_file", 72), ("run_python", 74), ("fs_glob", 76))):
+        for i, (tool, dt) in enumerate((("read_file", 72), ("Bash", 74), ("fs_glob", 76))):
             add(
                 "result",
                 f"{tool} succeeded",
@@ -2227,9 +2227,9 @@ class FakeCore:
             sid,
             parent_id=goal,
             members=members,
-            title="4 tool steps: run_python ×2, fs_glob ×1, read_file ×1",
+            title="4 tool steps: Bash ×2, fs_glob ×1, read_file ×1",
             detail=f"Folded under {goal}: {user.text[:80]}\nfs_glob: 1 (0 failed)\nread_file: 1 (0 failed)\n"
-            "run_python: 2 (0 failed)",
+            "Bash: 2 (0 failed)",
         )
         old = add(
             "fact",

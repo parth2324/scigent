@@ -17,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from scigent.bio_tools import mcp_server as ms
-from scigent.bio_tools.dispatch_binding import DispatchContext
+from scigent.tools import mcp_server as ms
+from scigent.tools.dispatch_binding import DispatchContext
 from scigent.kernel.gates import GateDecision, build_can_use_tool
 from scigent.model.providers.claude_code import WorkerSession
 from scigent.permissions.broker import BrokerPorts, GateBinding, PermissionBroker
@@ -48,7 +48,7 @@ def _batch_spec() -> Any:
 
 
 def _tools(specs: list[Any], **kw: Any) -> dict[str, Any]:
-    built = ms.bio_tools_to_sdk_tools([*specs, _batch_spec()], **kw)
+    built = ms.tools_to_sdk_tools([*specs, _batch_spec()], **kw)
     return {t.name: t for t in built}
 
 
@@ -412,12 +412,12 @@ async def test_flush_barrier_is_honoured_for_an_external_tool_in_a_batch(tmp_pat
 
         tools = _tools(
             [
-                _spec("run_script", _recorder(log, "run_script"), fs_effect="external"),
+                _spec("run_job", _recorder(log, "run_job"), fs_effect="external"),
                 _spec("code_read", _recorder(log, "code_read")),
             ],
             dispatch_resolver=resolver,
         )
-        out = await tools["batch"].handler({"steps": [{"tool": "code_read"}, {"tool": "run_script"}]})
+        out = await tools["batch"].handler({"steps": [{"tool": "code_read"}, {"tool": "run_job"}]})
         rows = _body(out)["results"]
         assert rows[0]["status"] == "ok"
         assert rows[1]["status"] == "error" and "flush_failed" in rows[1]["result"]
@@ -757,7 +757,7 @@ def test_kernel_batch_honours_the_flush_barrier(tmp_path: Path) -> None:
         log: list[str] = []
         agent = _kernel_agent(
             [
-                _kspec("run_script", _recorder(log, "run_script"), fs_effect="external"),
+                _kspec("run_job", _recorder(log, "run_job"), fs_effect="external"),
                 _kspec("code_read", _recorder(log, "code_read")),
             ],
             None,
@@ -765,7 +765,7 @@ def test_kernel_batch_honours_the_flush_barrier(tmp_path: Path) -> None:
 
         def run() -> dict:
             set_active_dir(ad)
-            return _kbatch(agent, {"steps": [{"tool": "code_read"}, {"tool": "run_script"}]})[1]
+            return _kbatch(agent, {"steps": [{"tool": "code_read"}, {"tool": "run_job"}]})[1]
 
         rows = contextvars.copy_context().run(run)["results"]
         assert rows[0]["status"] == "ok"

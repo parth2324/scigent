@@ -35,7 +35,7 @@ def _folded_goal(db: StateDB, count: int = 23) -> tuple[Any, list[Any], Any]:
         db.add_ledger_node(
             "s1",
             _req(
-                "run_python succeeded",
+                "Bash succeeded",
                 kind="result",
                 parent_id=goal.node_id,
                 source_kind="tool",
@@ -68,7 +68,7 @@ def test_truncated_view_keeps_the_fold_group_of_every_kept_member(db: StateDB) -
 def test_superseding_a_member_is_allowed_and_it_stays_folded(db: StateDB) -> None:
     _goal, results, group = _folded_goal(db)
     member = results[0]
-    replacement = db.supersede_ledger_node("s1", member.node_id, _req("run_python failed", kind="result"))
+    replacement = db.supersede_ledger_node("s1", member.node_id, _req("Bash failed", kind="result"))
     old = db.get_ledger_node("s1", member.node_id)
     assert old is not None and old.status == "superseded" and old.folded_into == group.node_id
     assert replacement.folded_into is None  # the replacement is a new node, not auto-folded
@@ -90,7 +90,7 @@ def test_sources_have_no_artifact_family_and_exclude_only_the_ledger_tool(db: St
     assert StateDB._LEDGER_SOURCE_EXCLUDED_TOOLS == ("ledger",)
     add_message(db, "s1", role="user", turn_id=1, text="find the driver")
     add_tool_audit(db, "s1", tool_name="ledger", turn_id=1)
-    run = add_tool_audit(db, "s1", tool_name="run_python", turn_id=1)
+    run = add_tool_audit(db, "s1", tool_name="Bash", turn_id=1)
     sources = db.load_session_ledger_sources("s1")
     families = {row["source_kind"] for row in sources}
     assert "artifact" not in families

@@ -617,12 +617,10 @@ def _reach_targets(tool_name: str, args: dict[str, Any]) -> list[str]:
         targets.append(os.path.dirname(pattern[: m.start()]) if (m := _GLOB_CHARS.search(pattern)) else pattern)
     return targets
 
-# Layer 0a (SOFT-3290): the two tools that carry a filesystem-reaching STRING the FUSE scope guard
-# judges, and the arg key each one carries it in. ``Bash`` is the load-bearing door; ``run_python``
-# is best-effort (an AST/text scan cannot see a path assembled at runtime). The code-dev ``bash`` tool
-# (scigent_tools MCP, a pooled shell; plan 3.3) is a shell door like ``Bash`` and is judged the same way.
-_FUSE_SCOPED_TOOLS = {"Bash": "command", "bash": "command", "run_python": "code"}
-_FUSE_SHELL_TOOLS = frozenset({"Bash", "bash"})
+# Layer 0a (SOFT-3290): the shell tools that carry a filesystem-reaching STRING the FUSE scope guard
+# judges, and the arg key each one carries it in. The code-dev ``bash`` tool (scigent_tools MCP, a
+# pooled shell; plan 3.3) is a shell door like ``Bash`` and is judged the same way.
+_FUSE_SCOPED_TOOLS = {"Bash": "command", "bash": "command"}
 
 
 # Layer 0s (TL-1): ``secret_read_denial`` (imported above, re-exported for callers) judges a
@@ -1305,17 +1303,16 @@ class ToolGate:
         # Layer 0a — FUSE scope guard (SOFT-3290). ``/dbfs`` is a FUSE mount over object storage; a
         # ``/``-rooted or mount-enumerating walk can wedge it into unkillable D-state for EVERY lane
         # on the host, recoverable only by an operator remount. SOFT-2991 scoped the agent's own
-        # file tools (Glob/Grep/Read) inside their implementations; Bash command strings and
-        # ``run_python`` bodies never pass through those, and live audit rows show specialists
-        # walking the mount through both doors under ``layer0:allow``.
+        # file tools (Glob/Grep/Read) inside their implementations; Bash command strings never pass
+        # through those, and live audit rows show specialists walking the mount through that door
+        # under ``layer0:allow``.
         #
         # POSITION AND CONDITIONALITY ARE BOTH LOAD-BEARING:
         #  * BEFORE Layer 0, so the hazard is judged before the write/command sandbox and cannot be
         #    reached by a shape that sandbox happens to have no opinion on.
         #  * UNCONDITIONAL on ``write_policy``, unlike Layer 0 itself. This is a cluster-safety
         #    interlock, not a per-session sandbox: a gate constructed without a write policy must
-        #    not silently run with the mount unguarded, and ``run_python`` is not a write-policy
-        #    tool at all, so keying it on that policy would leave the door it came through open.
+        #    not silently run with the mount unguarded.
         #
         # The guard decides by STRING ANALYSIS ONLY and fails OPEN on internal analyzer errors — see
         # :mod:`scigent.kernel.fuse_scope` for why probing the mount to decide is the one thing it must
@@ -1326,11 +1323,7 @@ class ToolGate:
         if _fuse_name in _FUSE_SCOPED_TOOLS:
             _raw_text = args.get(_FUSE_SCOPED_TOOLS[_fuse_name], "")
             _raw_text = _raw_text if isinstance(_raw_text, str) else ""
-            _fuse = (
-                fuse_scope.evaluate_bash_scope(_raw_text)
-                if _fuse_name in _FUSE_SHELL_TOOLS
-                else fuse_scope.evaluate_python_scope(_raw_text)
-            )
+            _fuse = fuse_scope.evaluate_bash_scope(_raw_text)
             if not _fuse.allow:
                 if _audit:
                     _audit(

@@ -5,14 +5,11 @@ description: >-
   Default Scigent persona — orchestrator scope, scientific tone, all gates on.
 version: 1.5.0
 model: claude-opus-5
-capability_profile: orchestrator     # SOFT-3574/3579: bounded glue exec + host-owned LITE batch collection
-# SOFT-1530: the host is an ORCHESTRATOR — scoped to orchestration + meta + sandbox + cheap
+capability_profile: orchestrator
+# SOFT-1530: the host is an ORCHESTRATOR — scoped to orchestration + meta + cheap
 # data-peek tools (~4.3K tok), NOT all 186 (~48K). Heavy bench work is delegated to specialists;
 # any other tool stays reachable on demand via find_tools/request_tool (tool_reachable: ["*"]).
-# SOFT-3574 restores run_python only for short synchronous glue/recovery over exact files or captured
-# values already in hand. SOFT-3579 grants run_script for one authored, killable, admitted
-# batch-collection file through typed adapters. Claim-bearing specialist analysis still routes to a
-# delegated specialist; sandbox companions get_variables/clear_state remain outside tool_scope.
+# Claim-bearing specialist analysis routes to a delegated specialist.
 tool_scope:
   - delegate_task
   - delegate_parallel          # h4: fan out several independent sub-tasks at once (host-only)
@@ -22,12 +19,10 @@ tool_scope:
   - resume_delegation          # SOFT-2139: continue an INTERRUPTED delegate from its partial work
   - stop_delegation            # SOFT-3071: ask a delegate to stop (cooperative — reports stopping vs stopped)
   - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)
-  - list_background_activity   # SOFT-3307: one-call index of delegates + local scripts
+  - list_background_activity   # SOFT-3307: one-call index of running delegates
   - set_active_dir             # host-only: point the session at a folder the user referenced
   - memory
   - load_skill
-  - run_python              # SOFT-3574: short synchronous glue/recovery over files already in hand
-  - run_script              # SOFT-3579: one authored file for the narrow host-owned LITE batch-collection route
   - skill_manage
   - skill_promote
   - update_memory
@@ -42,8 +37,8 @@ tool_scope:
 # SOFT-2346: SOFT reach, and a RECORDED decision (SOFT-1964/2110) rather than an inherited
 # default. The host is a thin orchestrator: shedding a tool from tool_scope above lowers how
 # often it is advertised while find_tools/request_tool still reach it on demand. The mitigation
-# for that openness is SOFT-2344 (gate escalation like advertisement), NOT a hard bound here --
-# which would break livetest/suites/sandbox.yaml. Every other persona hard-mirrors its scope.
+# for that openness is SOFT-2344 (gate escalation like advertisement), NOT a hard bound here.
+# Every other persona hard-mirrors its scope.
 tool_reachable: ["*"]
 skill_scope: ["*"]
 skill_embed: []

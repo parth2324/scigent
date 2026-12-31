@@ -1,7 +1,7 @@
 """Layer 0r: every path-bearing builtin is judged by the session's reach (``permissions/access.py``).
 
 A delegated child is denied outside its reach; a root keeps reading there and its writes ask the user.
-The same reach feeds the worker's PreToolUse hook and the ``run_python`` sandbox. No model, no CLI."""
+The same reach feeds the worker's PreToolUse hook. No model, no CLI."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
-from scigent.bio_tools.code.sandbox import _make_safe_open
 from scigent.kernel.command_policy import path_arguments
 from scigent.kernel.fs_policy import WritePolicy
 from scigent.kernel.gates import ToolGate, build_can_use_tool
@@ -204,17 +203,3 @@ def test_bash_path_arguments_are_best_effort() -> None:
     args = path_arguments('grep -r foo "/data/a b.txt" ./rel ../up --out=/x/y 2>/dev/null https://h/p plain')
     assert args == ("/data/a b.txt", "./rel", "../up", "/x/y")
 
-
-def test_run_python_sandbox_opens_follow_the_reach(world) -> None:
-    writable: list[str] = []
-    safe_open = _make_safe_open([world["artifacts"]], [], lambda: (writable, (str(world["ext"]),)))
-    (world["ext"] / "in.txt").write_text("data", encoding="utf-8")
-    with safe_open(world["ext"] / "in.txt") as fh:
-        assert fh.read() == "data"
-    target = world["active"] / "out.txt"
-    with pytest.raises(PermissionError):
-        safe_open(target, "w")
-    writable.append(str(world["active"]))
-    with safe_open(target, "w") as fh:
-        fh.write("x")
-    assert target.read_text(encoding="utf-8") == "x"

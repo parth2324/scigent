@@ -144,7 +144,7 @@ def credential_env_present(effective_name: str) -> bool:
 # on the impl means an alias inherits the property by construction; keying on the name cannot.
 _FORCED_VOLATILE_IMPLS: frozenset[str] = frozenset(
     {
-        "scigent.bio_tools.skills_runtime:load_skill",
+        "scigent.tools.skills_runtime:load_skill",
         # The session ledger (scigent/state/SESSION_LEDGER.md): per-session reads and writes, and the
         # cache key carries no session, so a warm hit on an alias would serve one session's ledger to
         # another — or report a write that never ran, since a HIT skips the implementation entirely.

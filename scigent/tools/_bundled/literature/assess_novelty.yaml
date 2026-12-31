@@ -1,5 +1,5 @@
 name: assess_novelty
-qualified_name: scigent.novelty.assess_novelty
+qualified_name: scigent.tools.novelty.assess_novelty
 category: literature
 tags: [novelty, prior-art, hypothesis, literature, triangulation, mechanistic, translational]
 semantic_description: >
@@ -39,4 +39,4 @@ compute_class: local
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.novelty:assess_novelty"
+impl: "scigent.tools.novelty:assess_novelty"

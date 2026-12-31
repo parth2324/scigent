@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from scigent.bio_tools import dispatch_binding as db
-from scigent.bio_tools import mcp_server as ms
-from scigent.bio_tools.dispatch_binding import DispatchContext, current_tool_use_id
+from scigent.tools import dispatch_binding as db
+from scigent.tools import mcp_server as ms
+from scigent.tools.dispatch_binding import DispatchContext, current_tool_use_id
 from scigent.delegation import fanout_gate as fg
 from scigent.kernel.session_context import get_active_session_id
 
@@ -104,8 +104,8 @@ def _payload(result: dict[str, Any]) -> dict[str, Any]:
 def test_flags_off_signatures_are_additive_keyword_defaults() -> None:
     for fn in (
         ms._make_sdk_tool,
-        ms.bio_tools_to_sdk_tools,
-        ms.build_bio_mcp_server,
+        ms.tools_to_sdk_tools,
+        ms.build_mcp_server,
         ms.make_meta_tools,
         ms._make_expand_tool,
         ms._make_request_tool,

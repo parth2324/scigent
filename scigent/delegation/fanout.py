@@ -910,7 +910,7 @@ class FanoutSession:
         internal tool a child definition names (``expand_tool_result``; the ``find_tools`` /
         ``request_tool`` meta pair), all resolved per call through the S1 binding (an unbound call or
         a child whose ``DispatchContext`` lacks the handle is refused)."""
-        from scigent.bio_tools.mcp_server import SERVER_NAME, _make_expand_tool, build_bio_mcp_server, make_meta_tools
+        from scigent.tools.mcp_server import SERVER_NAME, _make_expand_tool, build_mcp_server, make_meta_tools
         from scigent.tool_cache import TOOL_NAME as EXPAND_TOOL_NAME
 
         specs: dict[str, Any] = {}
@@ -928,7 +928,7 @@ class FanoutSession:
         if not specs and not extra:
             return {}
         return {
-            SERVER_NAME: build_bio_mcp_server(
+            SERVER_NAME: build_mcp_server(
                 list(specs.values()), extra_tools=extra or None, dispatch_resolver=self._resolve_dispatch
             )
         }

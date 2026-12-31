@@ -31,10 +31,10 @@ from scigent.code_dev.buffer.types import (
     Unbufferable,
     region_id,
 )
-from scigent.code_dev.graph import tools_edit
+from scigent.tools.code_dev import tools_edit
 from scigent.code_dev.graph.model import content_gen
 from scigent.code_dev.graph.service import GraphService
-from scigent.code_dev.graph.tools_edit import (
+from scigent.tools.code_dev.tools_edit import (
     CODE_REFACTOR,
     INVALID_ARGUMENT,
     code_delete_async,
@@ -59,7 +59,7 @@ from scigent.code_dev.interfaces import (
     FlushTicket,
     Owner,
 )
-from scigent.code_dev.workspace.cd_tool import CODE_DEV_UNAVAILABLE
+from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE
 from scigent.code_dev.workspace.step_policy import StepBudget
 
 SA, SB = "sess_a", "sess_b"
@@ -679,12 +679,12 @@ def test_manifest_loads_volatile_capped(name: str) -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(tools_edit.__file__).resolve().parents[2] / "tools" / "_bundled" / "code_dev" / f"{name}.yaml"
+    path = Path(tools_edit.__file__).resolve().parents[1] / "_bundled" / "code_dev" / f"{name}.yaml"
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     m = ToolManifest.from_yaml_file(path)
     assert m.name == name
-    assert m.impl == f"scigent.code_dev.graph.tools_edit:{_MANIFESTS[name]}"
+    assert m.impl == f"scigent.tools.code_dev.tools_edit:{_MANIFESTS[name]}"
     assert m.volatile is True and m.compute_class == "local"
     assert m.max_result_size_chars is not None and m.max_result_size_chars <= 24_000
     family_for(m.category)

@@ -1,5 +1,5 @@
 name: check_delegations
-qualified_name: scigent.delegation.spawn.check_delegations
+qualified_name: scigent.tools.delegation.check_delegations
 category: meta
 tags: [delegation, meta, observability]
 semantic_description: >
@@ -27,4 +27,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:check_delegations"
+impl: "scigent.tools.delegation:check_delegations"

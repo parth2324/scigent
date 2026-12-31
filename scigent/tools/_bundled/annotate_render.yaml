@@ -1,5 +1,5 @@
 name: annotate_render
-qualified_name: scigent.bio_tools.documents.view_page.annotate_render
+qualified_name: scigent.tools.documents.view_page.annotate_render
 category: documents
 tags: [documents, vision, pdf, annotation]
 # Scout-only. Called after view_as_image to persist a textual description or skip marker.
@@ -55,4 +55,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.documents.view_page:annotate_render"
+impl: "scigent.tools.documents.view_page:annotate_render"

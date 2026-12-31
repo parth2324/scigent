@@ -1,5 +1,5 @@
 name: paperclip_ask_image
-qualified_name: scigent.bio_tools.paperclip.paperclip_ask_image
+qualified_name: scigent.tools.paperclip.paperclip_ask_image
 category: literature
 tags: [literature, figure, image, extract, describe, paperclip, visualization]
 semantic_description: >
@@ -30,4 +30,4 @@ scope_gate_credentials: true
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.bio_tools.paperclip:paperclip_ask_image"
+impl: "scigent.tools.paperclip:paperclip_ask_image"

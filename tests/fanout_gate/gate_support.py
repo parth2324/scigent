@@ -13,7 +13,7 @@ from typing import Any
 
 from fanout_bridge.bridge_support import FakeStore
 
-from scigent.bio_tools.dispatch_binding import DispatchContext
+from scigent.tools.dispatch_binding import DispatchContext
 from scigent.delegation.fanout_bridge import FanoutBridge
 from scigent.delegation.fanout_gate import ChildGateEntry, DispatchSpec, FanoutGate
 from scigent.kernel.gates import ToolGate

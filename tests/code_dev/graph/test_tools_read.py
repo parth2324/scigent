@@ -17,13 +17,13 @@ import pytest
 
 from scigent.code_dev import x4_adapters
 from scigent.code_dev.authority import AccessView, Scope
-from scigent.code_dev.graph import tools_read
+from scigent.tools.code_dev import tools_read
 from scigent.code_dev.graph.ids import IdError
 from scigent.code_dev.graph.render import Caps
 from scigent.code_dev.graph.service import GraphService
-from scigent.code_dev.graph.tools_read import INVALID_ARGUMENT, GraphReader
+from scigent.tools.code_dev.tools_read import INVALID_ARGUMENT, GraphReader
 from scigent.code_dev.interfaces import ACCESS_CONTRACT_REQUIRED, GRAPH_READ_TOOLS, INVALID_PATH
-from scigent.code_dev.workspace.cd_tool import CODE_DEV_UNAVAILABLE
+from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE
 
 GOLDEN = Path(__file__).parent / "golden" / "tools_read.txt"
 SID = "sess_graph1"
@@ -330,7 +330,7 @@ class FakeBackend:
         return self.src
 
 
-def OPEN(*a):  # the registered callables take one args dict (bio_tool convention)
+def OPEN(*a):  # the registered callables take one args dict (wrap_tool convention)
     return tools_read.code_open(dict(zip(("id", "view", "max_lines", "page"), a, strict=False)))
 
 
@@ -405,11 +405,11 @@ def test_manifest_loads_volatile_capped(name: str) -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(tools_read.__file__).resolve().parents[2] / "tools" / "_bundled" / "code_dev" / f"{name}.yaml"
+    path = Path(tools_read.__file__).resolve().parents[1] / "_bundled" / "code_dev" / f"{name}.yaml"
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     m = ToolManifest.from_yaml_file(path)
-    assert m.name == name and m.impl == f"scigent.code_dev.graph.tools_read:{name}"
+    assert m.name == name and m.impl == f"scigent.tools.code_dev.tools_read:{name}"
     assert m.volatile is True and m.compute_class == "local"
     assert m.max_result_size_chars is not None and m.max_result_size_chars <= 24_000
     assert yaml.safe_load(raw)["fs_effect"] == "none"

@@ -1,6 +1,6 @@
 """A per-turn skill-load sink published on a ContextVar (SOFT-1917 / LT2-2).
 
-``load_skill`` (``scigent/bio_tools/skills_runtime.py``) runs in three different execution contexts — the api
+``load_skill`` (``scigent/tools/skills_runtime.py``) runs in three different execution contexts — the api
 dispatch thread pool, and the claude_code in-process MCP server's ``asyncio.to_thread`` hop (both the
 native tool handler and the ``request_tool`` execute-on-behalf path). It cannot see the kernel's
 ``_trace_buffer`` directly, so it reports its outcome to a sink the kernel publishes here.

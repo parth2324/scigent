@@ -314,7 +314,7 @@ def _sanitize_openai_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
     OpenAI's strict-mode tool surface (and Moonshot's tool surface) rejects
     properties that carry ``enum`` without a ``type``. ``_annotation_to_schema``
-    in ``scigent.bio_tools.wrap`` emits this shape for mixed-type literals
+    in ``scigent.tools.wrap`` emits this shape for mixed-type literals
     (e.g. ``Literal["a", 1]``). This helper defaults a typeless ``enum`` schema
     to ``"type": "string"``.
     """

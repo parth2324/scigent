@@ -21,8 +21,8 @@ from fanout_gate.gate_support import CHILD_MARK, FakeBriefBook
 from support.mock_messages_api import MockMessagesAPI, MockRequest, Reply, agent_calls, text, tool_result_text, tool_use
 from support.sdk_env import sdk_options
 
-from scigent.bio_tools.dispatch_binding import DispatchContext
-from scigent.bio_tools.mcp_server import build_bio_mcp_server
+from scigent.tools.dispatch_binding import DispatchContext
+from scigent.tools.mcp_server import build_mcp_server
 from scigent.delegation.fanout_bridge import FanoutBridge
 from scigent.delegation.fanout_gate import (
     DENY_COORDINATOR,
@@ -92,7 +92,7 @@ async def test_child_calls_of_every_class_are_gated_and_attributed(
         probe_runs.append(run)
         return {"ok": True, **run}
 
-    server = build_bio_mcp_server(
+    server = build_mcp_server(
         [
             SimpleNamespace(
                 name="probe",

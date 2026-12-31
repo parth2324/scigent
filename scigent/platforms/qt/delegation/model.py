@@ -104,8 +104,6 @@ def child_detail(child: ChildSummary) -> str:
     parts: list[str] = []
     if child.persona:
         parts.append(child.persona)
-    if child.kind == "local_script":
-        parts.append("script")
     if child.current_tool and child.status in ACTIVE_STATUSES:
         parts.append(child.current_tool)
     if child.iterations_used:

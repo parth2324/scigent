@@ -24,7 +24,8 @@ NEUTRAL_REVISION = "c4a9e1f7b2d3"  # provider_neutral_model_checks (X1); chains 
 ACTIVE_DIR_REVISION = "a3f7c2e9d4b1"  # session_active_dir (code-dev I3); chains after NEUTRAL_REVISION
 UNITS_REVISION = "b7d2e4f6a8c1"  # ledger_v2_units (LEDGER_V2_PLAN.md 3.7); chains after ACTIVE_DIR_REVISION
 STANDING_REVISION = "e5c1a9d3f7b2"  # project_memory_standing (L5 standing); chains after UNITS_REVISION
-HEAD_REVISION = "f2b8d4a6c0e3"  # drop_session_write_root (session reach); chains after STANDING_REVISION
+WRITE_ROOT_REVISION = "f2b8d4a6c0e3"  # drop_session_write_root (session reach); chains after STANDING_REVISION
+HEAD_REVISION = "6a1c3e5b7d90"  # drop_local_script_runs; chains after WRITE_ROOT_REVISION
 
 
 def _script() -> ScriptDirectory:
@@ -41,7 +42,8 @@ def _migration_text(revision: str = REVISION) -> str:
 def test_single_head_and_head_file() -> None:
     script = _script()
     assert script.get_heads() == [HEAD_REVISION]
-    assert script.get_revision(HEAD_REVISION).down_revision == STANDING_REVISION
+    assert script.get_revision(HEAD_REVISION).down_revision == WRITE_ROOT_REVISION
+    assert script.get_revision(WRITE_ROOT_REVISION).down_revision == STANDING_REVISION
     assert script.get_revision(STANDING_REVISION).down_revision == UNITS_REVISION
     assert script.get_revision(UNITS_REVISION).down_revision == ACTIVE_DIR_REVISION
     assert script.get_revision(ACTIVE_DIR_REVISION).down_revision == NEUTRAL_REVISION

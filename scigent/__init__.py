@@ -5,7 +5,7 @@ L0 layering (mirrors agent-arch-main/scigent-arch/level0.md):
 - **World**: ``scigent.gateway`` (multi-tenant runner) + ``scigent.platforms`` (CLI/Web/etc.)
 - **Mind**: ``scigent.kernel`` (ScigentAgent loop) + ``scigent.model`` (router + providers)
 - **Context**: ``scigent.skills`` + ``scigent.tools`` + ``scigent.agents`` + ``scigent.review`` (the selection layer + shared reviewer transport)
-- **Body / Capability**: ``scigent.bio_tools`` + ``scigent.external_mcp``
+- **Body / Capability**: ``scigent.tools`` + ``scigent.external_mcp``
 - **Body / Lifecycle**: ``scigent.state`` + ``scigent.memory`` + ``scigent.reasoning`` + ``scigent.profile`` + ``scigent.credentials``
 
 The Kernel does not own state. Sessions, memory, costs, credentials all live in

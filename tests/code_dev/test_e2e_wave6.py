@@ -84,7 +84,7 @@ class World:
 
 def call(sid: str, tool: str, /, **args: Any) -> Any:
     """One tool call through the worker seam, as the scigent_tools MCP server makes it."""
-    from scigent.bio_tools import mcp_server as ms
+    from scigent.tools import mcp_server as ms
     from scigent.tools.registry import get_tools_registry
 
     spec = get_tools_registry().resolve(tool)
@@ -224,12 +224,12 @@ def _shell_available() -> bool:
 
 
 def test_real_runtime_is_composed_and_wired(world: World) -> None:
-    from scigent.code_dev import file_tools
-    from scigent.code_dev.devd import bash_tool
+    from scigent.tools.code_dev import file_tools
+    from scigent.tools.code_dev import bash_tool
     from scigent.code_dev.devd import ledger as devd_ledger
     from scigent.code_dev.devd.registry import DaemonRegistry
-    from scigent.code_dev.graph import tools_edit, tools_read
-    from scigent.code_dev.workspace import cd_tool
+    from scigent.tools.code_dev import tools_edit, tools_read
+    from scigent.tools.code_dev import cd_tool
 
     rt = get_runtime()
     assert isinstance(rt.daemon_registry, DaemonRegistry)

@@ -7,7 +7,7 @@ exactly one ``ChildFinishedEvent`` on the process-global :data:`CHILD_FINISHED` 
 queues it under the parent session, spawns a delivery worker that wakes the parent so the fold fires
 without waiting for the user to type, and folds it into the parent's next turn.
 
-This rail is DELIBERATELY separate from the host-tool (local-script) finish rail so neither delivery
+This rail is DELIBERATELY separate from the host-tool finish rail so neither delivery
 path is perturbed by the other. Since SOFT-2536 the rail IS
 durable: the gateway's subscriber writes each event to the ``child_finished_events`` outbox before
 enqueueing it in RAM, and carries the row id back on :attr:`ChildFinishedEvent.event_id`. So the
@@ -106,7 +106,7 @@ def persistable_child_event_json(event: ChildFinishedEvent) -> str:
     * ``scigent.session_host.idle_notify.on_child`` — the idle push, which slices to 160 too AND is a
       RAM-only ``CHILD_FINISHED`` subscriber that never see a rehydrated event (the rehydrate
       deliberately does not re-publish);
-    * ``scigent.delegation.spawn.get_delegation_result`` — reads the child's ``load_transcript``, never the
+    * ``scigent.tools.delegation.get_delegation_result`` — reads the child's ``load_transcript``, never the
       event or the row.
 
     Nothing reads ``event_json`` other than the rehydrate. So no consumer anywhere expects the full value

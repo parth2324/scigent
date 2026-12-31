@@ -85,12 +85,8 @@ jobs:
           if ((Get-FileHash $ico -Algorithm SHA256).Hash -ne $want) { throw "scigent.ico differs from branding/icons/scigent.ico" }
           if ((Get-FileHash packaging/build/windows/Scigent/icons/scigent.ico -Algorithm SHA256).Hash -ne $want) { throw "bundle icons/scigent.ico differs" }
 
-      # Non-blocking until the app imports on Windows: scigent/bio_tools/code/script_supervisor.py
-      # binds os.killpg as a default argument (POSIX-only) and scigent/gateway/runner.py imports it
-      # during gateway init. See packaging/OPEN_QUESTIONS.md "Required app changes".
       # Headless boot-and-exit: initdb -> postgres -> alembic -> scigent.session_host.smoke -> stop.
       - name: Smoke test (headless)
-        continue-on-error: true
         run: |
           & packaging/build/windows/Scigent/python/python.exe -s -E packaging/build/windows/Scigent/launcher/launch.py --smoke-test --data-dir "$env:RUNNER_TEMP\scigent-smoke"
           exit $LASTEXITCODE

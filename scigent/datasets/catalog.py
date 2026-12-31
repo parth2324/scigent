@@ -8,7 +8,7 @@ the storage layer's job (see SOFT-2061).
 
 Mirrors the *structure* of :mod:`scigent.tools.registry` (a bundled loader + pydantic model + a
 module singleton with a test-reset hatch) but **not** its scoping (no user/project/quarantine
-lanes). This is a leaf module: it imports only stdlib + pydantic, never ``scigent.bio_tools``.
+lanes). This is a leaf module: it imports only stdlib + pydantic, never ``scigent.tools``.
 """
 
 from __future__ import annotations

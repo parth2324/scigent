@@ -79,7 +79,7 @@ def consult_skill_for(data_class: object) -> str | None:
     **Scoped (SOFT-2286, B5).** A hint is emitted iff the named skill is loadable by THIS
     session. The filter lives here, in the shared resolver, rather than at each of the six
     emit seams (``kernel/agent.py`` ×2, ``providers/claude_code.py`` ×2,
-    ``bio_tools/mcp_server.py`` ×2) — filtering at the seams is the drift this function
+    ``tools/mcp_server.py`` ×2) — filtering at the seams is the drift this function
     exists to prevent, and a seventh seam inherits the check by construction.
 
     Why it must be scoped: the resolved name is interpolated into the **trusted** region of
@@ -630,7 +630,7 @@ def _caller_partition() -> tuple[str, str]:
 
     ``get_profile()`` — the ambient per-dispatch binding the kernel publishes in ``_invoke_tool``
     (``set_active_profile``), falling back to the process default outside any dispatch. This is the
-    same seam ``bio_tools/memory.py`` and ``bio_tools/search_findings.py`` read for exactly this
+    same seam ``tools/memory.py`` and ``tools/search_findings.py`` read for exactly this
     reason (SOFT-2993): in a gateway the process default is nobody's profile, so anything partitioned
     that reads it instead of the binding silently serves project 1.
     """

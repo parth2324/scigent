@@ -134,7 +134,7 @@ class _Q11:
 
     def delegate_spec(self) -> Spec:
         def delegate_task(args: dict[str, Any]) -> str:
-            return json.dumps(self.h.spawn.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
+            return json.dumps(self.h.tools.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
 
         return Spec(
             name="delegate_task",
@@ -345,7 +345,7 @@ def test_flags_off_host_has_no_agents_and_delegates_on_the_legacy_rail(
     monkeypatch.setattr(fanout, "_SUPERVISOR", None)
 
     def delegate_task(args: dict[str, Any]) -> str:
-        return json.dumps(h.spawn.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
+        return json.dumps(h.tools.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
 
     spec = Spec(
         name="delegate_task",

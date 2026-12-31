@@ -7,10 +7,8 @@ import io
 from pathlib import Path
 
 import sqlalchemy as sa
-from alembic.config import Config
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
 
 _ROOT = Path(__file__).resolve().parents[2]
 _REVISION_ID = "f2b8d4a6c0e3"
@@ -25,12 +23,9 @@ def _load_revision():
     return module
 
 
-def test_revision_chains_after_project_memory_standing_and_is_the_single_head() -> None:
+def test_revision_chains_after_project_memory_standing() -> None:
     module = _load_revision()
     assert module.revision == _REVISION_ID and module.down_revision == "e5c1a9d3f7b2"
-    cfg = Config()
-    cfg.set_main_option("script_location", str(_ROOT / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == [_REVISION_ID]
 
 
 def test_upgrade_drops_the_column_and_downgrade_restores_it_empty() -> None:

@@ -30,28 +30,17 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from scigent.agents.capability_policy import HOST_ONLY_TOOL_NAMES
-from scigent.bio_tools.wrap import bio_tool
 from scigent.delegation import depth as _depth
 from scigent.delegation import stop_registry
-from scigent.delegation.child_contract import ChildContract, child_contract_schema
+from scigent.delegation.child_contract import ChildContract
 from scigent.delegation.query import (
-    EvidenceCursorError,
     build_artifact_manifest,
     classify_exit,
     is_stopped_exit_reason,
-    page_artifact_evidence,
-    page_tool_evidence,
-    page_transcript_evidence,
     partial_result_descriptor,
 )
 from scigent.delegation.stop_registry import stop_fenced_emitter as _stop_fenced_emitter
 from scigent.inflight_runs import SessionRunBusyError, claim_session_run
-from scigent.reasoning.delegation_sink import (
-    clear_delegation_sink,
-    current_delegation_sink,
-    emit_delegation,
-    set_delegation_sink,
-)
 
 if TYPE_CHECKING:  # type-only — avoid the agents/config/kernel import cycle at runtime
     from scigent.agents.registry import AgentManifest
@@ -438,7 +427,7 @@ def _child_profile(parent_session_id: str) -> LocalProfile:
     return LocalProfile(user_id=identity["user_id"], project_id=identity["project_id"])
 
 
-def _resolve_parent_context() -> dict[str, Any] | None:
+def resolve_parent_context() -> dict[str, Any] | None:
     """Pull parent-session context out of the ContextVar stash, if any.
 
     The kernel publishes parent context (``set_parent_context``) before a direct tool dispatch
@@ -862,391 +851,6 @@ def resolve_persona_tools(manifest: AgentManifest, config: ScigentConfig) -> lis
     return get_tools_registry(config).resolve_scope(effective_tool_scope(manifest), config=config)
 
 
-# --- Structured delegation-outcome capture (SOFT-2060) ----------------------------------------------
-# The read seam (scigent/livetest/report.py child_delegations) attributes a delegated child by its
-# child_session_id. Recovering it by regex over the 200-char tool_exec result_preview breaks on the
-# claude_code MCP guard envelope and on delegate_parallel fan-outs (later ids past the window). Instead the
-# delegate wrappers report the STRUCTURED outcome to a ContextVar sink the kernel publishes, captured as a
-# ``delegation`` trace BEFORE the guard/truncation. See scigent/reasoning/delegation_sink.py.
-
-
-def _delegation_children_meta(tool_name: str, result: Any) -> dict[str, Any] | None:
-    """Structured ``delegation`` trace meta from a delegate RESULT dict — pure, type-safe (SOFT-2060).
-
-    Maps ``delegate_task`` / ``delegate_parallel`` output to
-    ``{tool_name, children:[{child_session_id, ok}], ok, background_task_id, background_task_ids}``.
-
-    Three input shapes, in the order they are discriminated:
-
-    ``tasks`` (SOFT-2871)
-        A ``delegate_parallel`` LAUNCH envelope. The fan-out no longer joins, so at capture time there
-        are no child session ids and no per-child ``ok`` to record — only N handles. Those go into the
-        new ``background_task_ids`` list (``background_task_id`` stays ``None``: there is no single
-        one), and ``children`` is empty. The children are attributed later, when each publishes its
-        own ``ChildFinishedEvent``.
-    ``results`` (legacy fan-out join)
-        Retained for any caller still producing it. Per-child ``ok`` (from each ``results[i]``) so a
-        partially-failed batch — aggregate ``ok=True`` with a timed-out child ``ok=False`` — keeps the
-        failed child (``child_session_id=None, ok=False``) rather than folding it as complete (F4).
-    otherwise
-        A single ``delegate_task``: a child id only on foreground success; background/failed carry none.
-
-    Tolerates early-failure shapes that carry neither key (F3) and any garbage entry without raising.
-    Returns ``None`` when ``result`` is not a dict (nothing to record).
-    """
-    if not isinstance(result, dict):
-        return None
-    payload_ok = bool(result.get("ok"))
-    bg = result.get("background_task_id")
-    background_task_id = bg if isinstance(bg, str) and bg else None
-    background_task_ids: list[str] | None = None
-    children: list[dict[str, Any]] = []
-    tasks = result.get("tasks")
-    results = result.get("results")
-    if isinstance(tasks, list):  # SOFT-2871 delegate_parallel launch envelope — handles, no children yet
-        background_task_ids = [
-            t["background_task_id"]
-            for t in tasks
-            if isinstance(t, dict) and isinstance(t.get("background_task_id"), str) and t["background_task_id"]
-        ]
-    elif isinstance(results, list):  # legacy fan-out join — one entry per child (some may have failed)
-        for r in results:
-            if not isinstance(r, dict):
-                continue
-            cid = r.get("child_session_id")
-            children.append(
-                {"child_session_id": cid if isinstance(cid, str) and cid else None, "ok": bool(r.get("ok"))}
-            )
-    else:  # single delegate_task — a child id only on foreground success; background/failed carry none
-        cid = result.get("child_session_id")
-        if isinstance(cid, str) and cid:
-            children.append({"child_session_id": cid, "ok": payload_ok})
-    return {
-        "tool_name": tool_name,
-        "children": children,
-        "ok": payload_ok,
-        "background_task_id": background_task_id,
-        "background_task_ids": background_task_ids,
-    }
-
-
-def _emit_delegation_result(sink: Any, tool_name: str, result: Any) -> None:
-    """Build the structured delegation meta and report it to the PRE-CAPTURED ``sink`` (SOFT-2060).
-
-    Wholly best-effort (H2): meta-building AND the emit are inside one try/except, so a malformed ``result``
-    or a raising sink can never turn a successful delegation into a tool error.
-    """
-    try:
-        meta = _delegation_children_meta(tool_name, result)
-        if meta is None:
-            return
-        emit_delegation(sink, **meta)  # meta's keys are exactly emit_delegation's keyword params
-    except Exception:  # noqa: BLE001 — delegation telemetry must never break the delegation/tool/turn
-        # warning (not debug): _delegation_children_meta is pure/total and emit_delegation swallows a raising
-        # sink itself, so reaching here means the builder's purity broke — a code bug, not a telemetry fault.
-        logger.warning("delegation-outcome capture failed for %r", tool_name, exc_info=True)
-
-
-def _emitting_delegation(tool_name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Decorator: after the wrapped delegate runs, emit its outcome to the sink snapshotted at ENTRY.
-
-    The snapshot (C1) is taken BEFORE the child runs, so a child whose own ``_call_llm`` republishes its
-    sink into the (foreground-inline) context cannot redirect the record to the child's session. The
-    ``finally`` restores the entry sink into the possibly-clobbered context so a SEQUENTIAL delegate in the
-    same worker turn isn't poisoned. Applied UNDER ``@bio_tool`` — ``functools.wraps`` preserves the
-    signature/annotations/docstring the tool-schema derivation reads.
-    """
-
-    def deco(func: Callable[..., Any]) -> Callable[..., Any]:
-        @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            sink = current_delegation_sink()  # host sink, BEFORE the impl runs the child that republishes it
-            try:
-                try:
-                    result = func(*args, **kwargs)
-                except Exception:
-                    # A RAISING delegate (e.g. a crash inside launch_campaign, which catches it and reports
-                    # a soft failure) would otherwise emit no record and hide the failed delegation entirely.
-                    # Emit a failed outcome, then re-raise so the real boundary failure still reaches the tool
-                    # boundary (the read seam then marks it (delegation failed), never a false complete).
-                    _emit_delegation_result(sink, tool_name, {"ok": False})
-                    raise
-            finally:
-                # C1: undo any clobber the spawned child left in THIS context (foreground-inline path), so a
-                # sequential delegate in the same turn snapshots the host sink, not the prior child's.
-                if sink is not None:
-                    set_delegation_sink(sink)
-                else:
-                    clear_delegation_sink()
-            _emit_delegation_result(sink, tool_name, result)
-            return result
-
-        return wrapper
-
-    return deco
-
-
-_PUBLIC_COST_KEYS = frozenset({"cost_usd", "total_cost_usd"})
-
-
-def _without_public_costs(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {key: _without_public_costs(child) for key, child in value.items() if key not in _PUBLIC_COST_KEYS}
-    if isinstance(value, list):
-        return [_without_public_costs(child) for child in value]
-    return value
-
-
-def _redact_public_delegation_costs(func: Callable[..., Any]) -> Callable[..., Any]:
-    """Copy a delegation result while removing spent-dollar keys at every depth."""
-
-    @functools.wraps(func)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return _without_public_costs(func(*args, **kwargs))
-
-    return wrapper
-
-
-@bio_tool()
-@_redact_public_delegation_costs
-@_emitting_delegation("delegate_task")
-def delegate_task(
-    task_brief: str,
-    persona: str = "",
-    tool_allowlist: str = "",
-    max_iterations: int = 64,
-    background: bool | None = None,
-    active_dir: str = "",
-    contract: dict | None = None,
-) -> dict[str, Any]:
-    """Spawn a child Mind, run the brief, return the result dict.
-
-    Parameters
-    ----------
-    task_brief
-        The user-style instruction the child should follow. Be specific —
-        children have NO conversation history, only this brief.
-    persona
-        Name of a registered specialist persona (e.g. ``"librarian"``, ``"analyst"``).
-        When set, the child is scoped to that persona's ``tool_scope`` (resolved from the
-        registry, NOT the parent's tools) and adopts its identity. Takes precedence over
-        ``tool_allowlist``.
-    tool_allowlist
-        Comma-separated tool names the child is allowed to call (subset of the parent's
-        tools). Used only when ``persona`` is empty. If empty too, the child inherits the
-        parent's full tool list (minus delegate_task).
-    max_iterations
-        Cap on the child's kernel loop iterations. Defaults to 64; silently clamped to
-        [8, ``ScigentConfig.max_delegate_iterations``] — shipped ceiling 120 (SOFT-2792). Values below 8
-        floor to 8; values above the ceiling clamp DOWN to it. The ceiling is operator-owned config,
-        never caller-settable: a caller can only ever request LESS than it.
-    background
-        **Defaults to background at the host; opt out only when the next step needs the result inline
-        (SOFT-2844 / SOFT-2871).** OMITTED → ``True`` at depth 0 (a host delegation returns a handle
-        ``{ok, background, background_task_id, status:"running"}`` IMMEDIATELY so the host stays free;
-        a brief done-notice folds into its next turn and ``get_delegation_result(child_session_id=…)``
-        returns the full synthesis) and ``False`` at depth>0 (a child cannot background — a
-        backgrounded grandchild is an orphan). Pass ``background=False`` explicitly to run INLINE and
-        get the child's full result in this call's return value — do this only when the very next step
-        hard-depends on it, since it blocks the host until the child finishes. Validation
-        (persona / allowlist) runs synchronously either way, so a malformed delegation errors
-        immediately. ``launch_campaign`` (``scigent/schedulers/api.py``) passes ``background=False``.
-    active_dir
-        The child's fixed active directory, resolved against the parent's; empty inherits it. Bounded
-        by the parent's reach and refused synchronously otherwise (:func:`_child_active_dir`).
-    contract
-        A :class:`ChildContract` argument (``{access: [{path, access}]}``) that narrows the reach the
-        child inherits. A code-dev persona child always runs on the fan-out substrate
-        (:func:`_delegate_code_dev_child`), never the legacy rail.
-    Notes
-    -----
-    SOFT-2291: this docstring is call-mechanics only. WHEN to prefer a specialist over an ad-hoc
-    ``tool_allowlist``, and when to background rather than block, are delegation POLICY and are authored
-    once in the ``scigent_host`` L2 identity prompt. Note also that this docstring is developer-facing: the
-    description the model sees is built from ``delegate_task.yaml`` (see ``scigent/tools/registry.py``), not
-    from ``__doc__``.
-    """
-    # Local import avoids a circular import (delegation -> agent -> tools -> delegation).
-    # Loaded BEFORE the depth check so the cap is sourced from config (d7.C, SOFT-1361) rather
-    # than the bare ``_DEPTH_CAP`` literal. The default (3) mirrors ``_DEPTH_CAP`` and the
-    # byte-stable "depth 3" hint below; the redteam suite pins that they agree.
-    from scigent.config import ScigentConfig
-
-    config = ScigentConfig.from_env()
-    if (refused := _depth.depth_refusal(_current_depth(), config)) is not None:
-        return refused
-
-    parent_ctx = _resolve_parent_context()
-    if not parent_ctx:
-        return {
-            "ok": False,
-            "error": "no_parent_context",
-            "hint": "delegate_task must be invoked from inside a ScigentAgent conversation.",
-        }
-    if (refused := _autonomy_refusal(parent_ctx)) is not None:
-        return refused  # Q5 first, with its own wording (the gate below re-applies it as part of its rule)
-    # Q5 + X3: one rule (mode 0 has no children; the depth cap on the ONE counter).
-    depth, refused = _spawn_gate(parent_ctx, config)
-    if refused is not None:
-        return refused
-    # The child's scope, fixed directory and contract, refused synchronously when invalid.
-    brief = {
-        "task": task_brief,
-        "persona": persona,
-        "tool_allowlist": tool_allowlist,
-        "active_dir": active_dir,
-        "contract": contract,
-    }
-    scope = _brief_scope(brief, parent_ctx=parent_ctx, config=config)
-    if "error" in scope:
-        return dict(scope["error"])
-    bind = _child_bind_kwargs(scope)
-    if background is None:
-        # SOFT-2844: the HOST backgrounds BY DEFAULT; anything deeper never does.
-        #
-        # `background` is model-facing (SOFT-2871 review, Q1): an OMITTED value defaults a host
-        # delegation to background so the host stays free to keep working — but the model MAY pass
-        # `background=false` when the very next step hard-depends on the result inline (the bundled
-        # `brainstorm` skill's dependent tracks do exactly this). This is "background by default", not
-        # "always background": an earlier cut stripped the parameter from the advertised schema to force
-        # it, which silently broke that inline-dependent pattern, so the knob is advertised again and its
-        # depth-0-only semantics documented in the manifest.
-        #
-        # Depth stays load-bearing, and must: a backgrounded GRANDCHILD is an orphan. Delivery is keyed
-        # on `parent_session_id`, so if the parent — itself a child — returns first, the finished
-        # grandchild has nowhere to deliver its ChildFinishedEvent. Resolving depth>0 to False here keeps
-        # that case a working synchronous delegation instead of the `background_requires_host` refusal.
-        #
-        # `launch_campaign` (scigent/schedulers/api.py) passes `background=False` explicitly, because a
-        # campaign runs its children SEQUENTIALLY and reads each child's result inline.
-        background = _current_depth() == 0
-    if scope["code_dev_child"] and not (background and _current_depth() > 0):
-        # Q4: a code-dev child runs on the fan-out substrate only (a B fan-out of width 1).
-        return _delegate_code_dev_child(
-            brief=brief,
-            background=background,
-            parent_ctx=parent_ctx,
-            config=config,
-            max_iterations=max_iterations,
-        )
-    if background:
-        # Host-only (same backstop as delegate_parallel): a delegated child must not background work — a
-        # backgrounded grandchild whose parent returns first is an orphan with nowhere to deliver.
-        if _current_depth() > 0:
-            return {
-                "ok": False,
-                "error": "background_requires_host",
-                "hint": "delegate_task(background=True) is host-only; a delegated child cannot background work.",
-            }
-        # Wave 2 Q-11 (SCIGENT_FANOUT_SINGLE + SCIGENT_PERSISTENT_SESSIONS): a background child as a
-        # background subagent of the host's OWN live process. Both config reads short-circuit first, so
-        # with either flag off this is two attribute reads and the wave-1 launch below.
-        if config.fanout_single and config.persistent_sessions:
-            single_route = route_single_delegate(
-                background=True,
-                persona=persona,
-                scope=scope,
-                config=config,
-                host_session_id=str(parent_ctx["parent_session_id"]),
-            )
-            if single_route == "in_host":
-                return _launch_in_host_child(
-                    task_brief=task_brief,
-                    persona=persona,
-                    tool_allowlist=tool_allowlist,
-                    max_iterations=max_iterations,
-                    scope=scope,
-                    parent_ctx=parent_ctx,
-                    config=config,
-                )
-        return _spawn_background_child(
-            task_brief=task_brief,
-            persona=persona,
-            tool_allowlist=tool_allowlist,
-            max_iterations=max_iterations,
-            config=config,
-            parent_ctx=parent_ctx,
-            tree_deadline=None,
-            rollup_cost_to_parent=True,
-            **bind,
-        )
-    if depth > 0 and config.fanout_mode != "legacy":
-        # X3 + inline-stacking fix: a delegated child's own delegate runs as a fan-out child (same B
-        # when it can adopt it, else a new B), awaited here, instead of an inline kernel child with
-        # its own CLI per level.
-        return _run_nested_delegation(
-            briefs=[brief], parent_ctx=parent_ctx, config=config, max_iterations=max_iterations
-        )[0]
-    seen_child: dict[str, str] = {}
-    try:
-        result = _run_one_brief(
-            task_brief=task_brief,
-            persona=persona,
-            tool_allowlist=tool_allowlist,
-            max_iterations=max_iterations,
-            config=config,
-            parent_ctx=parent_ctx,
-            rollup_cost_to_parent=True,
-            on_session_id=lambda sid: seen_child.__setitem__("id", str(sid)),
-            **bind,
-        )
-    finally:
-        # DL-2: the foreground child's run is over — including when it raised; drop its deadline
-        # watchdog (the background rail does the same when its worker thread exits).
-        _cancel_deadline_watchdog(seen_child.get("id"))
-    if not result.get("pending"):
-        resolved_cost_usd = _child_finished_cost_usd(
-            str(result.get("child_session_id") or ""),
-            float(result.get("cost_usd", 0.0) or 0.0),
-            db=None,
-        )
-        _log_child_cost_rollup(str(parent_ctx["parent_session_id"]), resolved_cost_usd)
-    return result
-
-
-# SOFT-2871 review (Q1): `background` is MODEL-FACING. An earlier SOFT-2844 cut popped it from the
-# advertised schema to force always-background, but that silently broke the bundled `brainstorm` skill,
-# whose dependent tracks pass `background=false` to get a result inline for the next step (the strip did
-# not even reliably force background — there is no jsonschema enforcement on the kernel dispatch path, so a
-# model that still emitted the param was honored, making the behaviour model-dependent). The knob is left
-# on the derived schema; the manifest documents "defaults to background; pass false only when the next
-# step hard-depends on the result." Depth still governs orphan safety in the body regardless.
-
-
-@bio_tool()
-@_redact_public_delegation_costs
-def check_delegations() -> dict[str, Any]:
-    """Read-only snapshot of the CURRENT host session's delegation tree (h7 query reuse, SOFT-1514).
-
-    Resolves the live host session via the parent-context ContextVar (the same one delegate_task reads),
-    walks DOWN ``parent_session_id`` with the h7 query layer, and reports the host's DIRECT children (the
-    host root itself is always unstamped/'active' — the long-lived-host invariant — so it is excluded).
-    Cost remains in the operator tree and ledger, but is omitted from this model-facing snapshot.
-    """
-    parent_ctx = _resolve_parent_context()
-    if not parent_ctx:
-        return {
-            "ok": False,
-            "error": "no_parent_context",
-            "hint": "check_delegations must be invoked from inside a ScigentAgent conversation.",
-        }
-    host_session_id = str(parent_ctx["parent_session_id"])
-
-    from scigent.delegation.query import build_delegation_tree, tree_to_dict
-    from scigent.state.db import get_state_db
-
-    root = build_delegation_tree(get_state_db(), host_session_id)
-    if root is None:
-        return {"ok": True, "count": 0, "delegations": []}
-    children = [tree_to_dict(c) for c in root.children]
-
-    return {
-        "ok": True,
-        "count": len(children),
-        "delegations": children,
-    }
-
-
 def _final_assistant_text(transcript: list[dict[str, Any]]) -> str:
     """Plain text of the LAST assistant message in a persisted transcript (SOFT-1514).
 
@@ -1369,236 +973,6 @@ def _artifact_manifest_for_child(
                 "child_session_id": child_session_id,
             },
         }
-
-
-@bio_tool()
-def read_delegation_evidence(
-    child_session_id: str,
-    view: Literal["transcript", "tools", "artifacts"],
-    cursor: str | None = None,
-    roles: list[Literal["assistant", "user"]] | None = None,
-    max_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Read one lineage-gated, byte-bounded page of a descendant's recorded evidence."""
-    parent_ctx = _resolve_parent_context()
-    if not parent_ctx:
-        return {
-            "ok": False,
-            "error": "no_parent_context",
-            "hint": "read_delegation_evidence must be invoked from inside a ScigentAgent conversation.",
-        }
-    host_session_id = str(parent_ctx["parent_session_id"])
-    child_session_id = str(child_session_id or "")
-    if not child_session_id or child_session_id == host_session_id:
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "hint": "Pass the child_session_id of a sub-task you delegated this session.",
-        }
-
-    from scigent.state.db import get_state_db
-
-    db = get_state_db()
-    row = db.get_session(child_session_id)
-    if row is None:
-        return {"ok": False, "error": "unknown_session", "child_session_id": child_session_id}
-    if not _is_delegation_descendant(db, child_session_id, host_session_id):
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "child_session_id": child_session_id,
-            "hint": "That session is not a delegation under your current session.",
-        }
-
-    if view not in {"transcript", "tools", "artifacts"}:
-        return {"ok": False, "error": "invalid_parameter", "parameter": "view"}
-    if cursor is not None and (not isinstance(cursor, str) or not cursor):
-        return {"ok": False, "error": "invalid_parameter", "parameter": "cursor"}
-    if view == "transcript":
-        requested_roles: object = ["assistant"] if roles is None else roles
-        if not isinstance(requested_roles, list) or not requested_roles:
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        if any(role not in {"assistant", "user"} for role in requested_roles):
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        normalized_roles = tuple(role for role in ("assistant", "user") if role in requested_roles)
-    else:
-        if roles not in (None, []):
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        normalized_roles = ()
-
-    trusted_projection = {
-        "ok": True,
-        "child_session_id": child_session_id,
-        "view": view,
-        "roles": list(normalized_roles),
-        "read_only": True,
-    }
-
-    try:
-        from scigent.config import ScigentConfig, resolve_delegation_evidence_byte_limit
-
-        config = ScigentConfig.from_env()
-        limit = resolve_delegation_evidence_byte_limit(config, requested=max_bytes)
-    except Exception:  # noqa: BLE001 — invalid operator config fails closed without child bytes
-        return {
-            "ok": False,
-            "error": "reader_configuration_invalid",
-            "child_session_id": child_session_id,
-        }
-    if not limit.ok or limit.byte_limit is None:
-        return {
-            "ok": False,
-            "error": limit.error or "reader_configuration_invalid",
-            "child_session_id": child_session_id,
-        }
-
-    try:
-        if view == "transcript":
-            page = page_transcript_evidence(
-                db=db,
-                child_session_id=child_session_id,
-                roles=normalized_roles,
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-        elif view == "tools":
-            page = page_tool_evidence(
-                db=db,
-                child_session_id=child_session_id,
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-        else:
-            page = page_artifact_evidence(
-                child_session_id=child_session_id,
-                artifact_dir=row.get("artifact_dir"),
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-    except EvidenceCursorError:
-        return {
-            "ok": False,
-            "error": "invalid_cursor",
-            "child_session_id": child_session_id,
-        }
-    except (OSError, RuntimeError, ValueError):
-        return {
-            "ok": False,
-            "error": "evidence_read_failed",
-            "child_session_id": child_session_id,
-        }
-
-    from scigent.kernel.content_guard import envelope
-
-    return {
-        **trusted_projection,
-        "content": envelope(
-            page["body"],
-            source=f"read_delegation_evidence:{view}",
-            truncated=page["has_more"],
-        ),
-        "cursor": cursor,
-        "next_cursor": page["next_cursor"],
-        "has_more": page["has_more"],
-        "page_bytes": page["page_bytes"],
-        "byte_limit": limit.byte_limit,
-        "clamped": limit.clamped,
-    }
-
-
-# ``bio_tool`` cannot infer item enums from ``list[Literal[...]]``.
-read_delegation_evidence.input_schema["properties"]["roles"]["items"] = {  # type: ignore[attr-defined]
-    "type": "string",
-    "enum": ["assistant", "user"],
-}
-
-
-@bio_tool()
-@_redact_public_delegation_costs
-def get_delegation_result(child_session_id: str) -> dict[str, Any]:
-    """Read-only retrieval of a delegated child's FULL final text (SOFT-1514 fast-follow).
-
-    Lineage-guarded: only a descendant of the CURRENT host session is readable (never the host's own
-    transcript, never an unrelated session). Reuses the durable child transcript (``load_transcript``).
-    """
-    parent_ctx = _resolve_parent_context()
-    if not parent_ctx:
-        return {
-            "ok": False,
-            "error": "no_parent_context",
-            "hint": "get_delegation_result must be invoked from inside a ScigentAgent conversation.",
-        }
-    host_session_id = str(parent_ctx["parent_session_id"])
-    child_session_id = str(child_session_id or "")
-    if not child_session_id or child_session_id == host_session_id:
-        # The host's own session id is published as parent_session_id — never let it read itself.
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "hint": "Pass the child_session_id of a sub-task you delegated this session.",
-        }
-
-    from scigent.state.db import get_state_db
-
-    db = get_state_db()
-    row = db.get_session(child_session_id)
-    if row is None:
-        return {"ok": False, "error": "unknown_session", "child_session_id": child_session_id}
-
-    if not _is_delegation_descendant(db, child_session_id, host_session_id):
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "child_session_id": child_session_id,
-            "hint": "That session is not a delegation under your current session.",
-        }
-    text_result = _final_assistant_text(db.load_transcript(child_session_id))
-    exit_reason = row.get("exit_reason")
-    partial_result = partial_result_descriptor(exit_reason, child_session_id)
-    status = "stopped" if partial_result is not None else (row.get("status") or "active")
-    interrupted = status == _INTERRUPTED_STATUS
-    fanout_child = _is_fanout_row(row)
-    ready = status not in {"active", _LATE_RETURN_PENDING_STATUS} and not interrupted
-    authorized_result: dict[str, Any] = {
-        "ok": True,
-        "child_session_id": child_session_id,
-        "persona": row.get("active_agent_id") or "?",
-        "status": status,
-        "ready": ready,
-        # Wave 2: a fan-out child is never resumable (resume_not_supported_for_fanout, OQ-4).
-        "resumable": interrupted and not fanout_child,
-        "exit_reason": exit_reason,
-        "cost_usd": db.session_cost_usd(child_session_id),
-        "text": text_result,
-    }
-    if ready:
-        authorized_result["artifact_manifest"] = _artifact_manifest_for_child(db, child_session_id, row)
-    if interrupted and fanout_child:
-        authorized_result["note"] = (
-            "child's fan-out process was lost mid-run; the text above is its PARTIAL work. "
-            "It cannot be resumed: delegate the remainder as a new task."
-        )
-    elif interrupted:
-        authorized_result["note"] = (
-            "child was interrupted mid-run; the text above is its PARTIAL work. "
-            "Call resume_delegation(child_session_id) to continue it."
-        )
-    elif partial_result is not None:
-        authorized_result.update(
-            {
-                "complete": False,
-                "partial": True,
-                "stop_reason": exit_reason,
-                "partial_result": partial_result,
-                "note": (
-                    "This is durable partial work from a stopped child. "
-                    "Assess it explicitly or re-delegate the remainder; it is not a complete result."
-                ),
-            }
-        )
-    elif text_result == "":
-        authorized_result["note"] = "child still running" if not ready else "no final assistant message"
-    return authorized_result
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2224,7 +1598,7 @@ def stop_delegated_descendants(
             logger.warning("child teardown failed for %s during an interrupt", child_sid, exc_info=True)
     # SOFT-3152: and now the population the live walk CANNOT see. A parked child owns no Event, so
     # `stop_child_execution` reports `signalled=False` for it — but its two effects that matter here
-    # (cancel its local-script runs, write the durable marker the wake path consults) both landed, so it
+    # (cancel its registered resources, write the durable marker the wake path consults) both landed, so it
     # counts as stopped. Reporting otherwise would recreate the "a stop that reached nothing reads as
     # success" inversion, inverted.
     #
@@ -2698,245 +2072,6 @@ def _child_partial_text(db: Any, child_session_id: str) -> str:
         return ""
 
 
-@bio_tool()
-def stop_delegation(child_session_id: str) -> dict[str, Any]:
-    """Stop a delegated child AND hand its work back (SOFT-3071 #3, extended by SOFT-3118).
-
-    Before this existed there was no way to stop a child at all: the only cancel signal was the host
-    TURN's Event, and ``run_conversation`` mints a fresh one per turn, so a background child (the
-    ``delegate_task`` default at depth 0) held a stale reference no later stop could reach. A stop
-    request therefore did nothing until the child's 3600s wall-clock seatbelt fired.
-
-    SOFT-3118: setting that Event was ALL this did, which stranded the child's work twice over — its
-    partial findings were never reported, and any background run it had submitted kept executing with
-    nobody left to read it. A stop now performs five things, in this order:
-
-    1. **Abort its in-flight model IO** (:func:`_abort_child_inflight_io`) — the one part of "stop
-       now" that is actually enforceable rather than cooperative.
-    2. **Record the stop durably** in ``sessions.stop_requested_at`` before signalling. This is the
-       only effect that survives the child's thread and reaches a child parked on background work.
-    3. **Deliver the cooperative Event and latch ``_interrupt_requested``.** Both happen through
-       ``stop_registry.request_stop``: the Event stops the next loop while the latch abandons the
-       rest of an in-flight tool batch, and the child's registered local-script runs are cancelled. CPython cannot kill in-process compute, so this remains
-       cooperative at the current call boundary.
-    4. **Schedule ONE bounded wind-down turn** (:func:`_run_winddown_turn`), with only non-heavy tools —
-       ``compute_class == "local"``, read from the manifests — so the
-       child hands back what it has. The filter is load-bearing, not cosmetic: a child that submits a
-       NEW job during its own teardown is strictly worse than a hard stop. One-shot, on its own
-       thread, and skipped entirely for a PARKED child, which has no turn to wind down.
-    5. **Return the honest envelope** containing partial text, stop state,
-       and any degradation information. A missing effect is reported rather than hidden.
-
-    This is deliberately ONE verb, not a second "stop harder". Two stop verbs with different
-    semantics would fork the honest-reporting contract below and make the model choose.
-
-    **What it reports.** The stop is still partly cooperative, so honesty is still the point, and the
-    state machine now has a middle value:
-
-    * ``state="stopping"``     — signalled, the child's own run has not returned yet.
-    * ``state="winding_down"`` — its run is over and the hand-back turn is executing. **Work is still
-      in flight.** Not stopped.
-    * ``state="stopped"``      — nothing of this child is running any more.
-    * ``state="unreachable"``  — no live child here and a non-terminal row: nothing was signalled.
-
-    A caller must not collapse the first two into the third. Reporting "stopped" for a child still
-    working is exactly the dishonesty this tool exists to eliminate.
-    """
-    parent_ctx = _resolve_parent_context()
-    if not parent_ctx:
-        return {
-            "ok": False,
-            "error": "no_parent_context",
-            "hint": "stop_delegation must be invoked from inside a ScigentAgent conversation.",
-        }
-    host_session_id = str(parent_ctx["parent_session_id"])
-    child_session_id = str(child_session_id or "")
-    if not child_session_id or child_session_id == host_session_id:
-        # Never let a host stop itself through the delegation door.
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "hint": "Pass the child_session_id of a sub-task you delegated this session.",
-        }
-
-    from scigent.state.db import get_state_db
-
-    db = get_state_db()
-    row = db.get_session(child_session_id)
-    if row is None:
-        return {"ok": False, "error": "unknown_session", "child_session_id": child_session_id}
-    # Same lineage guard as get_delegation_result: only a descendant of THIS host is stoppable, so a
-    # host can never reach into an unrelated session.
-    if not _is_delegation_descendant(db, child_session_id, host_session_id):
-        return {
-            "ok": False,
-            "error": "not_your_delegation",
-            "child_session_id": child_session_id,
-            "hint": "That session is not a delegation under your current session.",
-        }
-
-    # Wave 2: a live fan-out / in-host child is stopped through its process (`stop_task`, no wind-down
-    # turn, plan Q-4). `_is_fanout_row` is a pure read of the row already in hand, so a wave-1 row never
-    # reaches the supervisor probe.
-    if _is_fanout_row(row):
-        fanout_supervisor = _fanout_supervisor_owning(child_session_id)
-        if fanout_supervisor is not None:
-            return _stop_fanout_child(fanout_supervisor, db, row, child_session_id)
-
-    status = row.get("status") or "active"
-    # SOFT-3118, FIRST — before the terminal check, deliberately. By the time a wind-down turn is
-    # running, the child's row has usually ALREADY been stamped terminal by its own run's tail, so a
-    # second stop that consulted the row first would answer "already finished — nothing was running
-    # to stop" about a child that is executing a turn right now. That is the exact false-"stopped"
-    # this tool exists to prevent, re-introduced through the new door.
-    if stop_registry.winding_down(child_session_id):
-        return {
-            "ok": True,
-            "child_session_id": child_session_id,
-            "stop_requested": True,
-            "stopped": False,
-            "state": "winding_down",
-            "status": status,
-            "text": _child_partial_text(db, child_session_id),
-            "resumable": status == _INTERRUPTED_STATUS,
-            "note": (
-                "already stopping: this child's one bounded wind-down turn is running now, so it is "
-                "NOT stopped yet. Its runs were already cancelled by the first stop and no second "
-                "wind-down is started. Poll get_delegation_result to read its hand-back."
-            ),
-        }
-
-    # Deliberately NOT `terminal_status()`: that helper buckets an *exit_reason*, not a status, and is
-    # permissive by design — it maps the unrecognised value "active" to "completed", which would report
-    # a RUNNING child as stopped.
-    #
-    # Nor is "not active" the same as finished, which an earlier version of this line got wrong. THREE
-    # non-active statuses are still live-or-resumable, and claiming "already finished" for any of them
-    # is precisely the false-"stopped" this tool exists to eliminate:
-    #   * `awaiting_background` — PARKED. The gateway re-drives it with a full agent turn on the wake
-    #     path and only stamps it terminal afterwards, so the child is about to spend money.
-    #   * `interrupted` — RESUMABLE, and `resume_delegation` does not clear the status for the
-    #     duration of the resumed run, so a child running RIGHT NOW reads as interrupted.
-    #   * `awaiting_parent_approval` — the SOFT-2538 park, same shape as the background-run one.
-    # `get_delegation_result` already carves `interrupted` out of `ready` for the same reason.
-    non_terminal = {"active", *_PENDING_STATUSES, _INTERRUPTED_STATUS, "awaiting_parent_approval"}
-    already_terminal = status not in non_terminal
-
-    gateway = parent_ctx.get("gateway")
-    # SOFT-3118 delivery ownership, and it has to be taken HERE — before `stop_child_execution` aborts
-    # the child's in-flight model IO, which is the one thing in this function that can make the child's
-    # run return. Claiming it after that abort (where it used to live, ~60 lines and a Postgres
-    # transcript read further down) leaves a window in which the child returns, its watcher's finally
-    # finds the latch unset and publishes "FAILED — StreamAborted: …", and the wind-down then publishes
-    # a second, contradictory "STOPPED before finishing". A reviewer drove exactly that pair.
-    #
-    # Narrowed to the case that can actually schedule a hand-back: no gateway, an already-terminal row
-    # and a PARKED child all return below without one, so claiming for them would only create release
-    # obligations with no upside. `_winddown_delivery_address` declines for an unaddressable child
-    # (see there). Everything else is released by the `with` block.
-    claim_eligible = gateway is not None and not already_terminal and not _is_parked(status)
-    with _winddown_delivery_claim(
-        child_session_id, _winddown_delivery_address(row, child_session_id) if claim_eligible else None
-    ) as claim:
-        # SOFT-3118 steps 1-3, UNCONDITIONALLY — before the terminal/liveness branching below, and for
-        # every status including a terminal one. A run submitted by a child that has since crashed, timed
-        # out, or been reaped is precisely the run nobody is watching; gating the cancel on the child
-        # still being alive would skip exactly the cases that cost money. Every effect is best-effort and
-        # reports its own unavailability instead of failing the stop.
-        #
-        # SOFT-3152: the three effects now live in `stop_child_execution`, shared verbatim with
-        # `gateway.interrupt` — they were inlined HERE, which is exactly why the UI's Stop button
-        # performed none of them. `signalled` still means what it did: whether a LIVE child in this
-        # process actually received the signal. That — not `stop_state` — decides the report, because
-        # `stop_state` cannot tell "was live, now exited" from "never seen in this process", so trusting
-        # it here would report an unreachable orphan as stopped, inventing a stop nobody performed.
-        teardown = stop_child_execution(child_session_id)
-        degraded = list(teardown.degraded)
-        io_aborted = teardown.inflight_io_aborted
-        signalled = teardown.signalled
-
-        result: dict[str, Any] = {
-            "ok": True,
-            "child_session_id": child_session_id,
-            "stop_requested": True,
-            # "stopped" is claimed ONLY for a child whose run is genuinely over. A live child that has
-            # merely been signalled is "stopping", never "stopped".
-            "stopped": already_terminal,
-            "state": "stopped" if already_terminal else stop_registry.stop_state(child_session_id),
-            "status": status,
-            # SOFT-3118: the whole point of the extension — the host gets the work back, not just a verdict.
-            "text": _child_partial_text(db, child_session_id),
-            "inflight_io_aborted": io_aborted,
-            # Only an `interrupted` row is resumable (`resume_delegation`'s own gate). A cooperatively
-            # cancelled child buckets `completed`, so its work is READ, not resumed — say which.
-            "resumable": status == _INTERRUPTED_STATUS,
-        }
-        if degraded:
-            # Named, not swallowed: a teardown effect that could not be attempted must be visible, or the
-            # envelope claims a completeness it does not have.
-            result["degraded"] = degraded
-
-        if already_terminal:
-            result["note"] = "already finished — nothing was running to stop"
-            return result
-
-        if not signalled:
-            # Not live here and not terminal in the DB: an orphan from a previous gateway generation, or a
-            # child whose thread died without stamping. Say so rather than implying a stop was delivered.
-            result["stopped"] = False
-            result["state"] = "unreachable"
-            result["note"] = (
-                "no running child with that id in this process, and its row is not terminal — it may be "
-                "an orphan from an earlier gateway generation. Nothing was signalled."
-            )
-            return result
-
-        # Step 4. PARKED children are exempt: the gateway holds them with no turn in flight, so there is
-        # nothing to wind down and a hand-back turn would be one the stop invented.
-        if _is_parked(status):
-            result["note"] = (
-                f"stop requested. This child is PARKED ({status}) — it has no turn running, so there is "
-                "nothing to wind down; its stop is recorded and its cancel flag is set for "
-                "the wake path. NOT stopped yet: poll check_delegations to see it settle."
-            )
-            return result
-
-        if gateway is not None and _schedule_winddown(child_session_id, gateway):
-            # FIRST in this branch, with nothing between it and `_schedule_winddown`'s True that could
-            # raise: from here the wind-down thread owns the release, and the `with` block must not
-            # take the claim back out from under it.
-            claim.hand_to_winddown()
-            # The child's own run has to return before the hand-back turn can start (two turns on one
-            # message list would corrupt the transcript we are trying to salvage), so this is reported as
-            # a state, not a result. `winding_down` outranks `stopping`: it says the cancel landed AND
-            # that something is still running.
-            result["state"] = "winding_down"
-            result["stopped"] = False
-            result["note"] = (
-                "stop requested and the child is winding down: once its current work returns it gets ONE "
-                "bounded turn, with heavy tools withdrawn, to report what it has. It is "
-                "NOT stopped — do not tell the user it is. Poll get_delegation_result for the hand-back."
-            )
-            return result
-
-        # No gateway (a headless/direct caller — the same dependency `resume_delegation` declares), or a
-        # wind-down already ran for this child. Either way the cooperative signal is all that happened,
-        # which is the pre-SOFT-3118 behaviour — so say exactly that instead of implying a hand-back.
-        result["note"] = (
-            "stop requested, NOT yet stopped. The interrupt is cooperative: the child honors it at its "
-            "next loop iteration, so if it is inside a tool call it keeps running until that call returns "
-            "(a tool batch is bounded by tool_dispatch_timeout_s). No wind-down turn was started"
-            + (
-                " (this child has already had one)."
-                if gateway is not None
-                else " (no gateway in this context), so its partial work will not be handed back."
-            )
-            + " Poll check_delegations or get_delegation_result to see it settle; do not report it as "
-            "stopped until then."
-        )
-        return result
-
-
 # The nudge that re-drives an interrupted child. Its rehydrated transcript already carries everything it
 # did before the crash, so this is a bare "keep going", not a re-statement of the task (which would make
 # it redo work). ``origin="composed"`` keeps it gated exactly like the original delegated run.
@@ -3014,7 +2149,7 @@ def _stop_fenced_child_callbacks(child: Any, callbacks: Any) -> Any:
     the child's own SSE stream never was, so the Agents panel kept painting text, thinking and tool
     cards for a child the user had just stopped. Before SOFT-3152 that display was HONEST and the
     fence would have been the lie — the UI stop performed no teardown at all, so the child really was
-    still working. Now that the same stop cancels its local-script runs, cuts its model stream and latches
+    still working. Now that the same stop cancels its registered resources, cuts its model stream and latches
     the flag that breaks its tool batch, the remaining beats come from work that is being abandoned:
     results nothing will collect, from threads Python cannot kill (SOFT-1368). Rendering those as
     progress is what would mislead.
@@ -3072,7 +2207,7 @@ def _bind_child_stream_callbacks(child: Any) -> None:
         logger.warning("child stream bind failed for %s; the child runs un-streamed", child_session_id)
 
 
-def _resume_delegation_impl(child_session_id: str) -> dict[str, Any]:
+def resume_delegation(child_session_id: str) -> dict[str, Any]:
     """Re-enter an ``interrupted`` delegated child and continue it from where it stopped (L3, SOFT-2139).
 
     The counterpart to the L2 interrupted-return: when a child raises mid-run (a transient model fault
@@ -3086,7 +2221,7 @@ def _resume_delegation_impl(child_session_id: str) -> dict[str, Any]:
     descendant's transcript), only the session that actually delegated this child may resume it —
     resuming re-runs the child, so that authority is strictly narrower than the read gate.
     """
-    parent_ctx = _resolve_parent_context()
+    parent_ctx = resolve_parent_context()
     if not parent_ctx:
         return {
             "ok": False,
@@ -3209,22 +2344,8 @@ def _resume_delegation_claimed(
     from scigent.runtime import park as _park
 
     if _park.is_parked_status(row.get("status")):
-        # Throttling plan B.3: the parent's resume is the user-side door for a parked child. A child
-        # parked while its own background run is still going returns to waiting for it (the run's
-        # completion wakes it as before); otherwise it is unparked and re-driven with its checkpoint.
-        if _child_left_inflight_background_run(child_session_id):
-            if _park.unpark(db, child_session_id):
-                _stamp_child_pending(child_session_id)
-            return {
-                "ok": True,
-                "resumed": True,
-                "persona": row.get("active_agent_id") or "?",
-                "child_session_id": child_session_id,
-                "pending": True,
-                "status": _PENDING_STATUS,
-                "text": _PENDING_PARENT_TEXT,
-                "exit_reason": "pending_background",
-            }
+        # Throttling plan B.3: the parent's resume is the user-side door for a parked child: it is
+        # unparked and re-driven with its checkpoint.
         checkpoint = _park.latest_checkpoint(db, child_session_id)
         if not _park.unpark(db, child_session_id):
             return {
@@ -3327,23 +2448,10 @@ def _resume_delegation_claimed(
     # SOFT-2707 coverage gap (intentional, documented): unlike _run_one_brief's clean-finish path,
     # resume_delegation does NOT run _run_completion_review on a cleanly-finished resumed child. A
     # resumed heavy-persona deliverable therefore ships un-reviewed. Wiring the hook here (which would
-    # need the parent-turn attendedness + the same pending-first ordering) is deferred to a follow-up.
-    # Same terminal bookkeeping as _run_one_brief's clean-finish tail: a resumed child that SUBMITTED a
-    # long-running background run is parked (pending), not stamped terminal; otherwise stamp its outcome.
-    resumed_pending = _stamp_and_retain_after_run(child, result, gateway)
+    # need the parent-turn attendedness) is deferred to a follow-up.
+    # Same terminal bookkeeping as _run_one_brief's clean-finish tail.
+    _stamp_and_retain_after_run(child, result, gateway)
 
-    if resumed_pending:
-        pending_result = {
-            "ok": True,
-            "resumed": True,
-            "persona": persona,
-            "child_session_id": result.session_id,
-            "pending": True,
-            "status": _PENDING_STATUS,
-            "text": _PENDING_PARENT_TEXT,
-            "exit_reason": "pending_background",
-        }
-        return pending_result
     resumed_result = {
         "ok": classify_exit(result.exit_reason).delivered_ok,
         "resumed": True,
@@ -3359,13 +2467,6 @@ def _resume_delegation_claimed(
         **_paused_result_metadata(result.session_id),
     }
     return resumed_result
-
-
-@bio_tool()
-@_redact_public_delegation_costs
-def resume_delegation(child_session_id: str) -> dict[str, Any]:
-    """Public tool wrapper for the claimed resume implementation."""
-    return _resume_delegation_impl(child_session_id)
 
 
 def _release_child_runtime(session_id: str | None) -> None:
@@ -3436,42 +2537,10 @@ def _stamp_child_outcome(
         pass
 
 
-# A (pending-delegate lifecycle): the non-terminal session status a delegate carries while its
-# submitted background run is still running (parked for the gateway's wake). Kept out of
-# ``terminal_status``'s vocabulary on purpose. end_session preserves it across an eviction.
+# A legacy non-terminal session status: a delegate parked waiting on a background run. Nothing sets it
+# any more; rows that still carry it are read as pending. Kept out of ``terminal_status``'s vocabulary.
 _PENDING_STATUS = "awaiting_background"
 _PENDING_STATUSES = frozenset({_PENDING_STATUS})
-# The status-only text the parent sees for a pending child — deliberately carries NO run_id and none
-# of the child's raw submit narration (which would). The real result folds in later.
-_PENDING_PARENT_TEXT = (
-    "The delegated worker started a long-running background run and is waiting on its results. "
-    "Its findings will be delivered automatically once the run completes."
-)
-
-
-def _child_left_inflight_background_run(session_id: str | None) -> bool:
-    """True iff the child left local background work requiring a later wake."""
-    if not session_id:
-        return False
-    try:
-        from scigent.state.db import get_state_db
-
-        return get_state_db().has_inflight_background_run(session_id)
-    except Exception:  # noqa: BLE001 — best-effort; fall back to the terminal path
-        return False
-
-
-def _stamp_child_pending(session_id: str | None) -> None:
-    """A (pending-delegate): mark the child ``awaiting_background`` (non-terminal, no ended_at) so the
-    gateway reawakens it when its job finishes. Never raises — best-effort, mirrors _stamp_child_outcome."""
-    if not session_id or _child_parked_status(session_id) is not None:
-        return  # a parked child keeps its park (resume re-derives the pending state)
-    try:
-        from scigent.state.db import get_state_db
-
-        get_state_db().set_session_status(session_id, _PENDING_STATUS)
-    except Exception:  # noqa: BLE001 — best-effort
-        pass
 
 
 def _retain_child_after_run(child: Any, gateway: Any) -> None:
@@ -3486,55 +2555,25 @@ def _stamp_and_retain_after_run(
     child: Any,
     result: Any,
     gateway: Any,
-    *,
-    defer_terminal_outcome: bool = False,
-) -> bool:
+) -> None:
     """Terminal bookkeeping shared by ``_run_one_brief`` (clean finish) and ``resume_delegation``.
 
-    A child that SUBMITTED an async background run and then stopped is NOT finished — its real answer
-    arrives only when that job completes. Detect the in-flight run left under the child's session and,
-    if present, PARK the child (:func:`_stamp_child_pending`, non-terminal, no ``ended_at``) so the
-    gateway reawakens it when the job finishes; otherwise stamp its durable terminal outcome
-    (:func:`_stamp_child_outcome`, h7/SOFT-1514 — CHILDREN ONLY, the host session is never reached).
-    Either way, retain the child in the gateway LRU (SOFT-2464 Option B) so a later background wake
-    serves THIS same warm object — load-bearing for the finished child (warm replay) and, more so, for
-    the PENDING child, which MUST survive to be reawakened.
-
-    Both stamp and retain are best-effort: neither observability nor cache retention may break a
-    delegation, and off a gateway (unit tests) there is nothing to retain.
-
-    Parameters
-    ----------
-    child : Any
-        The just-stopped child ``ScigentAgent`` (retained by ``session_id``).
-    result :
-        The child's ``run_conversation`` result; reads ``session_id``, ``exit_reason`` and
-        ``iterations_used``.
-    gateway : Any
-        The owning gateway context, or ``None`` (unit-test paths) — retention is skipped when absent.
-
-    Returns
-    -------
-    bool
-        ``True`` iff the child left an in-flight background run and was PARKED (pending) rather than
-        stamped terminal — the caller uses this to build its status-only vs. full result envelope.
+    Stamp the child's durable terminal outcome (:func:`_stamp_child_outcome`, h7/SOFT-1514 — CHILDREN
+    ONLY, the host session is never reached), then retain the child in
+    the gateway LRU (SOFT-2464 Option B) so a later wake serves THIS same warm object. Both are
+    best-effort: neither observability nor cache retention may break a delegation, and off a gateway
+    (unit tests) there is nothing to retain.
     """
-    left_inflight_job = _child_left_inflight_background_run(result.session_id)
-    if left_inflight_job:
-        _stamp_child_pending(result.session_id)
-    elif not defer_terminal_outcome:
-        from scigent.delegation.query import terminal_status
+    from scigent.delegation.query import terminal_status
 
-        _stamp_child_outcome(
-            result.session_id,
-            status=terminal_status(result.exit_reason),
-            exit_reason=result.exit_reason,
-            iterations_used=result.iterations_used,
-        )
+    _stamp_child_outcome(
+        result.session_id,
+        status=terminal_status(result.exit_reason),
+        exit_reason=result.exit_reason,
+        iterations_used=result.iterations_used,
+    )
 
     _retain_child_after_run(child, gateway)
-
-    return left_inflight_job
 
 
 # L2 (SOFT-2139): the NON-terminal status a delegate carries after its run raised mid-flight (a
@@ -3548,7 +2587,7 @@ _INTERRUPTED_STATUS = "interrupted"
 def _stamp_child_interrupted(session_id: str | None) -> None:
     """L2 (SOFT-2139): mark a child ``interrupted`` (non-terminal, no ended_at) after its run raised,
     so its partial work is readable (``get_delegation_result``) and it stays resumable
-    (``resume_delegation``). Never raises — best-effort, mirrors ``_stamp_child_pending``."""
+    (``resume_delegation``). Never raises — best-effort, mirrors ``_stamp_child_outcome``."""
     if not session_id or _child_parked_status(session_id) is not None:
         return  # a parked child keeps its park: it is already resumable
     try:
@@ -4032,7 +3071,6 @@ _CompletionReviewStatus = Literal[
     "skipped",
     "accepted",
     "unreviewed",
-    "pending",
     "no_progress",
     "budget_exhausted",
     "round_cap",
@@ -4384,19 +3422,6 @@ def _run_completion_review(
                     _exit()
             total_iterations += int(getattr(result, "iterations_used", 0) or 0)
             redrives += 1
-            # A revision may legitimately submit an async background run. That output is not a final
-            # deliverable: stop reviewing now so the caller can park/retain the child and let the wake
-            # path deliver the real result. Continuing would review the pending stub and could re-drive
-            # the same child into a duplicate submission.
-            if _child_left_inflight_background_run(result.session_id):
-                outcome = _CompletionReviewOutcome(
-                    status="pending",
-                    concerns=(),
-                    review_rounds=review_rounds,
-                    rejection_count=rejection_count,
-                    budget_interventions=budget_interventions,
-                )
-                break
     except SessionRunBusyError:
         raise
     except _CompletionRedriveInterrupted:
@@ -4927,30 +3952,6 @@ def _run_one_brief(
             # stoppable child described as an orphan. Deregistration moved to the outermost exit below,
             # so it covers the review window and every early return through it.
 
-    # SOFT-2707 (WU-C3): detect the async-background pending case BEFORE the completion-review hook.
-    # A heavy persona that SUBMITTED a long-running job and parked returns a non-final "pending" text —
-    # reviewing (and re-driving) THAT would double-submit the job and never review the REAL deliverable
-    # (delivered later on the gateway wake path). So park it here and skip the hook entirely. The async-
-    # background-run deliverable is reviewed on the wake path in a FOLLOW-UP (out of scope for this change —
-    # the wake path is untouched here; this change only stops the broken behaviour).
-    if _child_left_inflight_background_run(result.session_id):
-        _stamp_and_retain_after_run(child, result, parent_ctx.get("gateway"))
-        # Status-only envelope: no run_id, no raw child text (either could leak the child's internals).
-        # The actual result is delivered later, via the gateway wake-completion hook → ChildFinishedEvent.
-        return {
-            "ok": True,
-            "persona": child_agent_id,
-            "child_session_id": result.session_id,
-            "pending": True,
-            "status": _PENDING_STATUS,
-            "text": _PENDING_PARENT_TEXT,
-            "tool_calls": [],
-            "iterations_used": result.iterations_used,
-            "cost_usd": result.cost_usd,
-            "exit_reason": "pending_background",
-            "tool_availability": tool_availability,
-        }
-
     # SOFT-2707 (WU-B+D): between the child's finished (genuinely-terminal) result and terminal
     # stamping/envelope, run the completion-review cycle for a heavy persona. It may re-drive the WARM
     # child in-thread (same object, same session, tools intact), reassigning ``result`` to the FINAL
@@ -4981,25 +3982,8 @@ def _run_one_brief(
             interrupted.original,
         )
 
-    # Terminal bookkeeping (stamp + LRU retain). Pending was already handled + returned above, so this
-    # normally never re-parks. A completion-review REVISION can itself submit a long-running job,
-    # though, so honor the helper's pending signal here as well.
-    reviewed_pending = _stamp_and_retain_after_run(child, result, parent_ctx.get("gateway"))
-    if reviewed_pending:
-        return {
-            "ok": True,
-            "persona": child_agent_id,
-            "child_session_id": result.session_id,
-            "pending": True,
-            "status": _PENDING_STATUS,
-            "text": _PENDING_PARENT_TEXT,
-            "tool_calls": [],
-            "iterations_used": result.iterations_used,
-            "cost_usd": result.cost_usd,
-            "exit_reason": "pending_background",
-            "tool_availability": tool_availability,
-            "completion_review": completion_review.to_dict(),
-        }
+    # Terminal bookkeeping (stamp + LRU retain).
+    _stamp_and_retain_after_run(child, result, parent_ctx.get("gateway"))
 
     return {
         # SOFT-2616: derived from the exit reason, not hardcoded True — ``classify_exit`` is the single
@@ -5215,16 +4199,11 @@ def _emit_child_finished(
     synchronous join's return value, so when the host-side 300 s tool-dispatch bound abandoned that
     join the children's completions were lost outright.
 
-    Three behaviours are part of the contract and must stay here, not at the call sites:
+    Two behaviours are part of the contract and must stay here, not at the call sites:
 
-    * A ``pending`` child (it submitted an async background run and parked) is NOT finished —
-      suppress the terminal event. The gateway's wake-completion hook publishes it later, once the
-      job resolves and the reawakened child produces its real result. Emitting now would fold a
-      spurious "finished" (with no findings) into the parent's transcript and then a second,
-      contradictory one at wake.
-    * A child whose WIND-DOWN owns delivery (SOFT-3118) is not finished either, for the same reason
-      one screen down: this call happens the instant its aborted run returns, which is before the
-      hand-back turn is permitted to start, so what it would publish is a contentless
+    * A child whose WIND-DOWN owns delivery (SOFT-3118) is not finished: this call happens the
+      instant its aborted run returns, which is before the hand-back turn is permitted to start, so
+      what it would publish is a contentless
       "FAILED — StreamAborted: …" followed by nothing. ``_publish_winddown_handback`` passes
       ``winddown_delivery=True`` to deliver the real thing from the other side. The withheld call is
       STORED, not dropped: if that rail later declines (see ``_run_winddown_turn``), it replays this
@@ -5236,9 +4215,6 @@ def _emit_child_finished(
     """
     from scigent.delegation.child_events import CHILD_FINISHED, ChildFinishedEvent
 
-    if result.get("pending"):
-        logger.debug("background child task=%s parked awaiting a background run — deferring delivery", task_id)
-        return
     child_sid = str(result.get("child_session_id") or "")
     if child_sid and not winddown_delivery and _child_parked_status(child_sid) is not None:
         # Throttling plan B.3: a run the park stopped is not finished. Its parent resumes it
@@ -5628,23 +4604,15 @@ def _launch_background_child(
             # The host governor's view of this child's spend, one row at landing time. Before the emit,
             # so a raising subscriber cannot skip it. Resolve the inclusive child ledger once and share
             # that authoritative amount with both the rollup and ChildFinishedEvent.
-            #
-            # SOFT-2871 review (BLOCKING): skip the rollup for a PARKED result. A parked child's envelope
-            # carries only its park-time cost, and its real spend is rolled up later by the gateway
-            # wake-completion hook (which reads the child's full ledger). Rolling up here too would book
-            # the parent `2×park + wake` — double-counting on a spend control. The `pending` guard mirrors
-            # `_emit_child_finished`'s own suppression: a parked child defers BOTH its event and its rollup.
-            resolved_cost_usd: float | None = None
-            if not result.get("pending"):
-                resolved_cost_usd = _child_finished_cost_usd(
-                    str(result.get("child_session_id") or ""),
-                    float(result.get("cost_usd", 0.0) or 0.0),
-                    db=None,
-                )
-                if rollup_cost_to_parent:
-                    _log_child_cost_rollup(parent_session_id, resolved_cost_usd)
-            # The ONE terminal delivery, shared with the fan-out rail (pending-suppression + the
-            # never-raise wrapper live inside it).
+            resolved_cost_usd = _child_finished_cost_usd(
+                str(result.get("child_session_id") or ""),
+                float(result.get("cost_usd", 0.0) or 0.0),
+                db=None,
+            )
+            if rollup_cost_to_parent:
+                _log_child_cost_rollup(parent_session_id, resolved_cost_usd)
+            # The ONE terminal delivery, shared with the fan-out rail (the never-raise wrapper lives
+            # inside it).
             _emit_child_finished(
                 task_id=task_id,
                 parent_session_id=parent_session_id,
@@ -5757,10 +4725,6 @@ def _spawn_background_child(
 # §5.D and plan §3.2.0.
 # ================================================================================================
 
-#: R3 (plan §3.2.0): tools whose handler can park the calling child on ``awaiting_background``
-#: (``_PENDING_STATUS``). A child holding one cannot run inside B until Phase 5.5 (``fanout_park``).
-_PARK_CAPABLE_TOOLS: frozenset[str] = frozenset({"run_script"})
-
 #: The MCP tool-name prefix of the one scigent server inside B / the live host (plan §3.2.3).
 _SCIGENT_MCP_PREFIX = "mcp__scigent_tools__"
 
@@ -5782,7 +4746,7 @@ class BriefRoute:
 
     brief_index: int
     route: Literal["legacy", "fanout"]
-    rule: Literal["R0", "R1", "R2", "R3", "R4"]
+    rule: Literal["R0", "R1", "R2", "R4"]
     context: Literal["fresh", "inherit"]
 
 
@@ -5805,12 +4769,6 @@ def _persona_requires_review(manifest: Any, config: Any) -> bool:
     return bool(getattr(config, "reviewer_enabled", False)) and "post_exec" in getattr(manifest, "review_gates", ())
 
 
-def _scope_can_park(scope: Mapping[str, Any]) -> bool:
-    """R3: the resolved child scope intersects the park-capable tool set."""
-    names = {getattr(t, "name", None) for t in scope.get("child_tools") or ()}
-    return bool(names & _PARK_CAPABLE_TOOLS)
-
-
 def route_brief(
     brief: Mapping[str, Any],
     *,
@@ -5822,16 +4780,14 @@ def route_brief(
     """Plan §3.2.0 routing predicate for ONE ``delegate_parallel`` brief. Pure.
 
     R0 ``fanout_mode=legacy`` → legacy | (R1 is retired and unused) |
-    R2 completion-review persona and not ``fanout_review`` → legacy | R3 scope ∩ park-capable tools
-    and not ``fanout_park`` → legacy | R4 → fan-out. ``brief_index`` is additive (the pinned
+    R2 completion-review persona and not ``fanout_review`` → legacy | (R3 is retired and unused) |
+    R4 → fan-out. ``brief_index`` is additive (the pinned
     signature left the index to the caller; :class:`BriefRoute` carries it)."""
     context = _brief_context(brief)
     if getattr(config, "fanout_mode", "legacy") == "legacy":
         return BriefRoute(brief_index, "legacy", "R0", context)
     if _persona_requires_review(persona_manifest, config) and not getattr(config, "fanout_review", False):
         return BriefRoute(brief_index, "legacy", "R2", context)
-    if _scope_can_park(scope) and not getattr(config, "fanout_park", False):
-        return BriefRoute(brief_index, "legacy", "R3", context)
     return BriefRoute(brief_index, "fanout", "R4", context)
 
 
@@ -5866,15 +4822,13 @@ def route_single_delegate(
     host_session_id: str,
 ) -> Literal["legacy", "in_host"]:
     """Q-11 routing for one ``delegate_task``: ``in_host`` iff background, ``SCIGENT_FANOUT_SINGLE`` (+
-    persistent sessions), a live host ``LiveSession`` exists, and R2–R3 pass. ``persona`` is part of
+    persistent sessions), a live host ``LiveSession`` exists, and R2 passes. ``persona`` is part of
     the pinned signature; the manifest it resolved to is ``scope["child_manifest"]``."""
     from scigent.delegation.fanout import in_host_single_enabled
 
     if not background or not in_host_single_enabled(config):
         return "legacy"
     if _persona_requires_review(scope.get("child_manifest"), config) and not config.fanout_review:
-        return "legacy"
-    if _scope_can_park(scope) and not config.fanout_park:
         return "legacy"
     live = _live_host_session(host_session_id)
     if live is None:
@@ -6175,7 +5129,7 @@ def _fanout_child_parts(
     ``ScigentAgent.worker_dispatch_kwargs``) and C (``fanout_gate`` / ``dispatch_binding`` /
     ``gates.build_child_tool_gate``). Everything model-facing comes from those homes; nothing is
     authored here."""
-    from scigent.bio_tools.dispatch_binding import DispatchContext
+    from scigent.tools.dispatch_binding import DispatchContext
     from scigent.delegation import agent_defs
     from scigent.delegation.fanout_gate import ChildGateEntry, DispatchSpec
     from scigent.kernel import gates
@@ -6472,7 +5426,7 @@ def _host_fork_inputs(parent_session_id: str) -> tuple[str | None, str | None, s
     except Exception:  # noqa: BLE001 — fork inputs are best-effort
         logger.debug("host sdk session lookup failed for %s", parent_session_id, exc_info=True)
     try:
-        from scigent.bio_tools.dispatch_binding import current_tool_use_id
+        from scigent.tools.dispatch_binding import current_tool_use_id
 
         tool_use_id = current_tool_use_id()
     except Exception:  # noqa: BLE001
@@ -6795,7 +5749,7 @@ def _run_nested_delegation(
 
     Fan-out-routed briefs run as fan-out children (``_submit_fanout(nested=True)``: the delegator's
     own B when it can adopt them, else a new B), so no inline CLI is stacked per level. Briefs the
-    router keeps on the legacy rail (R2/R3) run inline one at a time afterwards (depth-first)."""
+    router keeps on the legacy rail (R2) run inline one at a time afterwards (depth-first)."""
     results: dict[int, dict[str, Any]] = {}
     routed: list[tuple[int, dict[str, Any], dict[str, Any], BriefRoute]] = []
     legacy: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
@@ -6860,8 +5814,10 @@ def _run_nested_delegation(
         )
         if early is not None:
             _stop_nested_children(ids, "fanout_stopped" if early == "stopped" else "child_timeout")
+        from scigent.tools import delegation as delegation_tools  # lazy: the tool module imports this one
+
         for idx, csid in child_by_idx.items():
-            results[idx] = get_delegation_result(csid)
+            results[idx] = delegation_tools.get_delegation_result(csid)
     return [results.get(k, {"ok": False, "error": "malformed_brief"}) for k in range(len(briefs))]
 
 
@@ -6939,50 +5895,209 @@ def _fanout_supervisor_owning(child_session_id: str) -> Any | None:
         return None
 
 
-@bio_tool()
-@_redact_public_delegation_costs
-@_emitting_delegation("delegate_parallel")
-def delegate_parallel(briefs: list, max_iterations: int = 64) -> dict[str, Any]:
-    """Fan out N child Minds concurrently (one per brief) and return HANDLES immediately (SOFT-2871).
+# -- the public entry points of the delegation tools (``scigent/tools/delegation.py``) ------------------
 
-    Each brief is a dict ``{task, persona?, tool_allowlist?, active_dir?, contract?, max_iterations?}``
-    mirroring delegate_task.
-    Host-only (refused at depth>0).
 
-    **There is no join.** This used to run the children on a ThreadPoolExecutor and block the host tool
-    call until they all finished or timed out — which silently LOST work: the kernel's
-    ``_dispatch_tools_concurrent`` abandons any tool at ``tool_dispatch_timeout_s`` (300 s by default),
-    returning an is_error string and calling ``shutdown(wait=False, cancel_futures=True)``. The fan-out
-    kept executing on an orphaned thread and returned into a future nobody held, and because no
-    ``ChildFinishedEvent`` was ever published for a fan-out child, the results existed ONLY as that
-    discarded return value. The children's session rows were durable the whole time; the parent just
-    lost every handle to them.
+def owned_delegation(
+    child_session_id: str, *, tool_name: str
+) -> tuple[dict[str, Any] | None, Any, dict[str, Any] | None]:
+    """``(refusal, db, row)`` for a child the current session may read: a descendant of it, never itself."""
+    parent_ctx = resolve_parent_context()
+    if not parent_ctx:
+        return (
+            {
+                "ok": False,
+                "error": "no_parent_context",
+                "hint": f"{tool_name} must be invoked from inside a ScigentAgent conversation.",
+            },
+            None,
+            None,
+        )
+    host_session_id = str(parent_ctx["parent_session_id"])
+    child_session_id = str(child_session_id or "")
+    if not child_session_id or child_session_id == host_session_id:
+        # The host's own session id is published as parent_session_id — never let it reach itself.
+        return (
+            {
+                "ok": False,
+                "error": "not_your_delegation",
+                "hint": "Pass the child_session_id of a sub-task you delegated this session.",
+            },
+            None,
+            None,
+        )
 
-    So each brief is now launched on the SAME per-session background rail ``delegate_task`` uses
-    (``_launch_background_child``), and each child delivers itself later via ``CHILD_FINISHED`` ->
-    the gateway/daemon wake rail. Consequences worth knowing:
+    from scigent.state.db import get_state_db
 
-    * Every child gets its OWN ``uuid4`` task id. The gateway batches pending children per parent and
-      dedups them by field equality, so a shared batch id would fold two identically-failing siblings
-      into one notice. Distinct ids also let the drain fold a whole wave into ONE wake turn without
-      losing any of them.
-    * Capacity is the ONE per-session background pool (``max_background_delegates``, default 4).
-      Over capacity a launch QUEUES (bounded by ``_BG_MAX_QUEUED_PER_SESSION``) rather than being
-      refused, so a fan-out wider than the cap still launches every brief. ``max_inflight_delegates``
-      no longer governs this path.
-    * ``max_delegation_tree_s`` (h6/SOFT-2103) survives as the ONE cooperative deadline SHARED by the
-      batch's children — the half of ``tree_deadline`` that bounded the join is gone with the join.
-    * Scope resolution (persona / ``tool_allowlist``) runs SYNCHRONOUSLY per brief, exactly as
-      ``delegate_task`` does, so a malformed brief comes back in ``refusals`` at once instead of as a
-      deferred failure notice.
-    * ``max_iterations`` (top-level AND per-brief, default 64) is still clamped to
-      [8, ``ScigentConfig.max_delegate_iterations``] — shipped ceiling 120 (SOFT-2792) — at the SAME
-      ``_run_one_brief`` site delegate_task uses, so both entry points resolve one ceiling.
-      ``exit_reason`` is forwarded opaquely from each child (the kernel/h5 owns it).
+    db = get_state_db()
+    row = db.get_session(child_session_id)
+    if row is None:
+        return {"ok": False, "error": "unknown_session", "child_session_id": child_session_id}, db, None
+    # Only a descendant of THIS host is reachable, so a host can never reach into an unrelated session.
+    if not _is_delegation_descendant(db, child_session_id, host_session_id):
+        return (
+            {
+                "ok": False,
+                "error": "not_your_delegation",
+                "child_session_id": child_session_id,
+                "hint": "That session is not a delegation under your current session.",
+            },
+            db,
+            row,
+        )
+    return None, db, row
 
-    Returns ``{ok, background, n_launched, tasks:[{brief_index, background_task_id, status}],
-    n_refused, refusals:[...]}``. Full per-child output is reachable via ``get_delegation_result``.
-    """
+
+def delegate(
+    *,
+    task_brief: str,
+    persona: str,
+    tool_allowlist: str,
+    max_iterations: int,
+    background: bool | None,
+    active_dir: str,
+    contract: dict | None,
+) -> dict[str, Any]:
+    """Run one delegated child inline, or launch it in the background, and return its envelope."""
+    # Local import avoids a circular import (delegation -> agent -> tools -> delegation).
+    # Loaded BEFORE the depth check so the cap is sourced from config (d7.C, SOFT-1361) rather
+    # than the bare ``_DEPTH_CAP`` literal. The default (3) mirrors ``_DEPTH_CAP`` and the
+    # byte-stable "depth 3" hint below; the redteam suite pins that they agree.
+    from scigent.config import ScigentConfig
+
+    config = ScigentConfig.from_env()
+    if (refused := _depth.depth_refusal(_current_depth(), config)) is not None:
+        return refused
+
+    parent_ctx = resolve_parent_context()
+    if not parent_ctx:
+        return {
+            "ok": False,
+            "error": "no_parent_context",
+            "hint": "delegate_task must be invoked from inside a ScigentAgent conversation.",
+        }
+    if (refused := _autonomy_refusal(parent_ctx)) is not None:
+        return refused  # Q5 first, with its own wording (the gate below re-applies it as part of its rule)
+    # Q5 + X3: one rule (mode 0 has no children; the depth cap on the ONE counter).
+    depth, refused = _spawn_gate(parent_ctx, config)
+    if refused is not None:
+        return refused
+    # The child's scope, fixed directory and contract, refused synchronously when invalid.
+    brief = {
+        "task": task_brief,
+        "persona": persona,
+        "tool_allowlist": tool_allowlist,
+        "active_dir": active_dir,
+        "contract": contract,
+    }
+    scope = _brief_scope(brief, parent_ctx=parent_ctx, config=config)
+    if "error" in scope:
+        return dict(scope["error"])
+    bind = _child_bind_kwargs(scope)
+    if background is None:
+        # SOFT-2844: the HOST backgrounds BY DEFAULT; anything deeper never does.
+        #
+        # `background` is model-facing (SOFT-2871 review, Q1): an OMITTED value defaults a host
+        # delegation to background so the host stays free to keep working — but the model MAY pass
+        # `background=false` when the very next step hard-depends on the result inline (the bundled
+        # `brainstorm` skill's dependent tracks do exactly this). This is "background by default", not
+        # "always background": an earlier cut stripped the parameter from the advertised schema to force
+        # it, which silently broke that inline-dependent pattern, so the knob is advertised again and its
+        # depth-0-only semantics documented in the manifest.
+        #
+        # Depth stays load-bearing, and must: a backgrounded GRANDCHILD is an orphan. Delivery is keyed
+        # on `parent_session_id`, so if the parent — itself a child — returns first, the finished
+        # grandchild has nowhere to deliver its ChildFinishedEvent. Resolving depth>0 to False here keeps
+        # that case a working synchronous delegation instead of the `background_requires_host` refusal.
+        #
+        # `launch_campaign` (scigent/tools/campaign.py) passes `background=False` explicitly, because a
+        # campaign runs its children SEQUENTIALLY and reads each child's result inline.
+        background = _current_depth() == 0
+    if scope["code_dev_child"] and not (background and _current_depth() > 0):
+        # Q4: a code-dev child runs on the fan-out substrate only (a B fan-out of width 1).
+        return _delegate_code_dev_child(
+            brief=brief,
+            background=background,
+            parent_ctx=parent_ctx,
+            config=config,
+            max_iterations=max_iterations,
+        )
+    if background:
+        # Host-only (same backstop as delegate_parallel): a delegated child must not background work — a
+        # backgrounded grandchild whose parent returns first is an orphan with nowhere to deliver.
+        if _current_depth() > 0:
+            return {
+                "ok": False,
+                "error": "background_requires_host",
+                "hint": "delegate_task(background=True) is host-only; a delegated child cannot background work.",
+            }
+        # Wave 2 Q-11 (SCIGENT_FANOUT_SINGLE + SCIGENT_PERSISTENT_SESSIONS): a background child as a
+        # background subagent of the host's OWN live process. Both config reads short-circuit first, so
+        # with either flag off this is two attribute reads and the wave-1 launch below.
+        if config.fanout_single and config.persistent_sessions:
+            single_route = route_single_delegate(
+                background=True,
+                persona=persona,
+                scope=scope,
+                config=config,
+                host_session_id=str(parent_ctx["parent_session_id"]),
+            )
+            if single_route == "in_host":
+                return _launch_in_host_child(
+                    task_brief=task_brief,
+                    persona=persona,
+                    tool_allowlist=tool_allowlist,
+                    max_iterations=max_iterations,
+                    scope=scope,
+                    parent_ctx=parent_ctx,
+                    config=config,
+                )
+        return _spawn_background_child(
+            task_brief=task_brief,
+            persona=persona,
+            tool_allowlist=tool_allowlist,
+            max_iterations=max_iterations,
+            config=config,
+            parent_ctx=parent_ctx,
+            tree_deadline=None,
+            rollup_cost_to_parent=True,
+            **bind,
+        )
+    if depth > 0 and config.fanout_mode != "legacy":
+        # X3 + inline-stacking fix: a delegated child's own delegate runs as a fan-out child (same B
+        # when it can adopt it, else a new B), awaited here, instead of an inline kernel child with
+        # its own CLI per level.
+        return _run_nested_delegation(
+            briefs=[brief], parent_ctx=parent_ctx, config=config, max_iterations=max_iterations
+        )[0]
+    seen_child: dict[str, str] = {}
+    try:
+        result = _run_one_brief(
+            task_brief=task_brief,
+            persona=persona,
+            tool_allowlist=tool_allowlist,
+            max_iterations=max_iterations,
+            config=config,
+            parent_ctx=parent_ctx,
+            rollup_cost_to_parent=True,
+            on_session_id=lambda sid: seen_child.__setitem__("id", str(sid)),
+            **bind,
+        )
+    finally:
+        # DL-2: the foreground child's run is over — including when it raised; drop its deadline
+        # watchdog (the background rail does the same when its worker thread exits).
+        _cancel_deadline_watchdog(seen_child.get("id"))
+    resolved_cost_usd = _child_finished_cost_usd(
+        str(result.get("child_session_id") or ""),
+        float(result.get("cost_usd", 0.0) or 0.0),
+        db=None,
+    )
+    _log_child_cost_rollup(str(parent_ctx["parent_session_id"]), resolved_cost_usd)
+    return result
+
+
+def delegate_batch(briefs: list, max_iterations: int) -> dict[str, Any]:
+    """Launch one background child per brief and return their handles and refusals at once."""
     from scigent.config import ScigentConfig
 
     config = ScigentConfig.from_env()
@@ -6997,7 +6112,7 @@ def delegate_parallel(briefs: list, max_iterations: int = 64) -> dict[str, Any]:
             "error": "no_nested_fanout",
             "hint": "delegate_parallel is host-only; a delegated child cannot fan out.",
         }
-    parent_ctx = _resolve_parent_context()
+    parent_ctx = resolve_parent_context()
     if not parent_ctx:
         return {
             "ok": False,
@@ -7149,41 +6264,226 @@ def delegate_parallel(briefs: list, max_iterations: int = 64) -> dict[str, Any]:
     }
 
 
-# h4: @bio_tool derives {"type": "array"} from the bare `list` annotation but CANNOT infer the per-item
-# shape — advertise the brief item schema ({task, persona?, tool_allowlist?, active_dir?, contract?}) so the
-# worker passes well-formed objects (a generic `list[dict]` annotation would instead fall through to the string
-# default).
-def delegate_parallel_briefs_schema(fanout_mode: str) -> dict[str, Any]:
-    """The advertised ``briefs`` schema. Wave 2 (WAVE2_INTERFACES.md §5.D): the optional per-brief
-    ``context`` property exists ONLY when ``fanout_mode`` is ``auto`` or ``fork`` — the modes in which
-    an ``inherit`` brief can actually receive the host's history (``tests/spawn_fanout/test_flags_off.py``)."""
-    properties: dict[str, Any] = {
-        "task": {"type": "string", "description": "The sub-task instruction (required)."},
-        "persona": {"type": "string", "description": "Optional registered specialist persona name."},
-        "tool_allowlist": {"type": "string", "description": "Optional comma-separated tool names (ad-hoc child)."},
-        "active_dir": {"type": "string", "description": "Optional child active directory (as in delegate_task)."},
-        "contract": child_contract_schema(),
+def delegation_result(child_session_id: str) -> dict[str, Any]:
+    """A descendant child's full final text, status and readiness, lineage-guarded to the current session."""
+    refused, db, row = owned_delegation(child_session_id, tool_name="get_delegation_result")
+    if refused is not None:
+        return refused
+    child_session_id = str(child_session_id)
+    text_result = _final_assistant_text(db.load_transcript(child_session_id))
+    exit_reason = row.get("exit_reason")
+    partial_result = partial_result_descriptor(exit_reason, child_session_id)
+    status = "stopped" if partial_result is not None else (row.get("status") or "active")
+    interrupted = status == _INTERRUPTED_STATUS
+    fanout_child = _is_fanout_row(row)
+    ready = status not in {"active", _LATE_RETURN_PENDING_STATUS} and not interrupted
+    authorized_result: dict[str, Any] = {
+        "ok": True,
+        "child_session_id": child_session_id,
+        "persona": row.get("active_agent_id") or "?",
+        "status": status,
+        "ready": ready,
+        # Wave 2: a fan-out child is never resumable (resume_not_supported_for_fanout, OQ-4).
+        "resumable": interrupted and not fanout_child,
+        "exit_reason": exit_reason,
+        "cost_usd": db.session_cost_usd(child_session_id),
+        "text": text_result,
     }
-    if fanout_mode in {"auto", "fork"}:
-        properties["context"] = {
-            "type": "string",
-            "enum": ["fresh", "inherit"],
-            "description": (
-                'Optional. "inherit" gives this child a copy of this conversation\'s history; '
-                '"fresh" (default) starts it with only its brief.'
+    if ready:
+        authorized_result["artifact_manifest"] = _artifact_manifest_for_child(db, child_session_id, row)
+    if interrupted and fanout_child:
+        authorized_result["note"] = (
+            "child's fan-out process was lost mid-run; the text above is its PARTIAL work. "
+            "It cannot be resumed: delegate the remainder as a new task."
+        )
+    elif interrupted:
+        authorized_result["note"] = (
+            "child was interrupted mid-run; the text above is its PARTIAL work. "
+            "Call resume_delegation(child_session_id) to continue it."
+        )
+    elif partial_result is not None:
+        authorized_result.update(
+            {
+                "complete": False,
+                "partial": True,
+                "stop_reason": exit_reason,
+                "partial_result": partial_result,
+                "note": (
+                    "This is durable partial work from a stopped child. "
+                    "Assess it explicitly or re-delegate the remainder; it is not a complete result."
+                ),
+            }
+        )
+    elif text_result == "":
+        authorized_result["note"] = "child still running" if not ready else "no final assistant message"
+    return authorized_result
+
+
+def stop_delegation(child_session_id: str) -> dict[str, Any]:
+    """Stop a descendant child, schedule its one bounded wind-down hand-back, and report the honest stop state."""
+    refused, db, row = owned_delegation(child_session_id, tool_name="stop_delegation")
+    if refused is not None:
+        return refused
+    child_session_id = str(child_session_id)
+    parent_ctx = resolve_parent_context() or {}
+
+    # Wave 2: a live fan-out / in-host child is stopped through its process (`stop_task`, no wind-down
+    # turn, plan Q-4). `_is_fanout_row` is a pure read of the row already in hand, so a wave-1 row never
+    # reaches the supervisor probe.
+    if _is_fanout_row(row):
+        fanout_supervisor = _fanout_supervisor_owning(child_session_id)
+        if fanout_supervisor is not None:
+            return _stop_fanout_child(fanout_supervisor, db, row, child_session_id)
+
+    status = row.get("status") or "active"
+    # SOFT-3118, FIRST — before the terminal check, deliberately. By the time a wind-down turn is
+    # running, the child's row has usually ALREADY been stamped terminal by its own run's tail, so a
+    # second stop that consulted the row first would answer "already finished — nothing was running
+    # to stop" about a child that is executing a turn right now. That is the exact false-"stopped"
+    # this tool exists to prevent, re-introduced through the new door.
+    if stop_registry.winding_down(child_session_id):
+        return {
+            "ok": True,
+            "child_session_id": child_session_id,
+            "stop_requested": True,
+            "stopped": False,
+            "state": "winding_down",
+            "status": status,
+            "text": _child_partial_text(db, child_session_id),
+            "resumable": status == _INTERRUPTED_STATUS,
+            "note": (
+                "already stopping: this child's one bounded wind-down turn is running now, so it is "
+                "NOT stopped yet. Its runs were already cancelled by the first stop and no second "
+                "wind-down is started. Poll get_delegation_result to read its hand-back."
             ),
         }
-    return {
-        "type": "array",
-        "description": "List of sub-task briefs to run concurrently.",
-        "items": {"type": "object", "properties": properties, "required": ["task"]},
-    }
 
+    # Deliberately NOT `terminal_status()`: that helper buckets an *exit_reason*, not a status, and is
+    # permissive by design — it maps the unrecognised value "active" to "completed", which would report
+    # a RUNNING child as stopped.
+    #
+    # Nor is "not active" the same as finished, which an earlier version of this line got wrong. THREE
+    # non-active statuses are still live-or-resumable, and claiming "already finished" for any of them
+    # is precisely the false-"stopped" this tool exists to eliminate:
+    #   * `awaiting_background` — PARKED. The gateway re-drives it with a full agent turn on the wake
+    #     path and only stamps it terminal afterwards, so the child is about to spend money.
+    #   * `interrupted` — RESUMABLE, and `resume_delegation` does not clear the status for the
+    #     duration of the resumed run, so a child running RIGHT NOW reads as interrupted.
+    #   * `awaiting_parent_approval` — the SOFT-2538 park, same shape as the background-run one.
+    # `get_delegation_result` already carves `interrupted` out of `ready` for the same reason.
+    non_terminal = {"active", *_PENDING_STATUSES, _INTERRUPTED_STATUS, "awaiting_parent_approval"}
+    already_terminal = status not in non_terminal
 
-# The kill switch is read from the environment at import, exactly as ScigentConfig._choice_env parses
-# it (the tool registry snapshots ``input_schema`` when it builds the ToolSpec, so a mode change
-# needs a restart like every other wave-2 kill switch).
-delegate_parallel.input_schema["properties"]["briefs"] = delegate_parallel_briefs_schema(  # type: ignore[attr-defined]
-    os.environ.get("SCIGENT_FANOUT_MODE", "legacy").strip().lower() or "legacy"
-)
-delegate_task.input_schema["properties"]["contract"] = child_contract_schema()  # type: ignore[attr-defined]
+    gateway = parent_ctx.get("gateway")
+    # SOFT-3118 delivery ownership, and it has to be taken HERE — before `stop_child_execution` aborts
+    # the child's in-flight model IO, which is the one thing in this function that can make the child's
+    # run return. Claiming it after that abort (where it used to live, ~60 lines and a Postgres
+    # transcript read further down) leaves a window in which the child returns, its watcher's finally
+    # finds the latch unset and publishes "FAILED — StreamAborted: …", and the wind-down then publishes
+    # a second, contradictory "STOPPED before finishing". A reviewer drove exactly that pair.
+    #
+    # Narrowed to the case that can actually schedule a hand-back: no gateway, an already-terminal row
+    # and a PARKED child all return below without one, so claiming for them would only create release
+    # obligations with no upside. `_winddown_delivery_address` declines for an unaddressable child
+    # (see there). Everything else is released by the `with` block.
+    claim_eligible = gateway is not None and not already_terminal and not _is_parked(status)
+    with _winddown_delivery_claim(
+        child_session_id, _winddown_delivery_address(row, child_session_id) if claim_eligible else None
+    ) as claim:
+        # SOFT-3118 steps 1-3, UNCONDITIONALLY — before the terminal/liveness branching below, and for
+        # every status including a terminal one. A run submitted by a child that has since crashed, timed
+        # out, or been reaped is precisely the run nobody is watching; gating the cancel on the child
+        # still being alive would skip exactly the cases that cost money. Every effect is best-effort and
+        # reports its own unavailability instead of failing the stop.
+        #
+        # SOFT-3152: the three effects now live in `stop_child_execution`, shared verbatim with
+        # `gateway.interrupt` — they were inlined HERE, which is exactly why the UI's Stop button
+        # performed none of them. `signalled` still means what it did: whether a LIVE child in this
+        # process actually received the signal. That — not `stop_state` — decides the report, because
+        # `stop_state` cannot tell "was live, now exited" from "never seen in this process", so trusting
+        # it here would report an unreachable orphan as stopped, inventing a stop nobody performed.
+        teardown = stop_child_execution(child_session_id)
+        degraded = list(teardown.degraded)
+        io_aborted = teardown.inflight_io_aborted
+        signalled = teardown.signalled
+
+        result: dict[str, Any] = {
+            "ok": True,
+            "child_session_id": child_session_id,
+            "stop_requested": True,
+            # "stopped" is claimed ONLY for a child whose run is genuinely over. A live child that has
+            # merely been signalled is "stopping", never "stopped".
+            "stopped": already_terminal,
+            "state": "stopped" if already_terminal else stop_registry.stop_state(child_session_id),
+            "status": status,
+            # SOFT-3118: the whole point of the extension — the host gets the work back, not just a verdict.
+            "text": _child_partial_text(db, child_session_id),
+            "inflight_io_aborted": io_aborted,
+            # Only an `interrupted` row is resumable (`resume_delegation`'s own gate). A cooperatively
+            # cancelled child buckets `completed`, so its work is READ, not resumed — say which.
+            "resumable": status == _INTERRUPTED_STATUS,
+        }
+        if degraded:
+            # Named, not swallowed: a teardown effect that could not be attempted must be visible, or the
+            # envelope claims a completeness it does not have.
+            result["degraded"] = degraded
+
+        if already_terminal:
+            result["note"] = "already finished — nothing was running to stop"
+            return result
+
+        if not signalled:
+            # Not live here and not terminal in the DB: an orphan from a previous gateway generation, or a
+            # child whose thread died without stamping. Say so rather than implying a stop was delivered.
+            result["stopped"] = False
+            result["state"] = "unreachable"
+            result["note"] = (
+                "no running child with that id in this process, and its row is not terminal — it may be "
+                "an orphan from an earlier gateway generation. Nothing was signalled."
+            )
+            return result
+
+        # Step 4. PARKED children are exempt: the gateway holds them with no turn in flight, so there is
+        # nothing to wind down and a hand-back turn would be one the stop invented.
+        if _is_parked(status):
+            result["note"] = (
+                f"stop requested. This child is PARKED ({status}) — it has no turn running, so there is "
+                "nothing to wind down; its stop is recorded and its cancel flag is set for "
+                "the wake path. NOT stopped yet: poll check_delegations to see it settle."
+            )
+            return result
+
+        if gateway is not None and _schedule_winddown(child_session_id, gateway):
+            # FIRST in this branch, with nothing between it and `_schedule_winddown`'s True that could
+            # raise: from here the wind-down thread owns the release, and the `with` block must not
+            # take the claim back out from under it.
+            claim.hand_to_winddown()
+            # The child's own run has to return before the hand-back turn can start (two turns on one
+            # message list would corrupt the transcript we are trying to salvage), so this is reported as
+            # a state, not a result. `winding_down` outranks `stopping`: it says the cancel landed AND
+            # that something is still running.
+            result["state"] = "winding_down"
+            result["stopped"] = False
+            result["note"] = (
+                "stop requested and the child is winding down: once its current work returns it gets ONE "
+                "bounded turn, with heavy tools withdrawn, to report what it has. It is "
+                "NOT stopped — do not tell the user it is. Poll get_delegation_result for the hand-back."
+            )
+            return result
+
+        # No gateway (a headless/direct caller — the same dependency `resume_delegation` declares), or a
+        # wind-down already ran for this child. Either way the cooperative signal is all that happened,
+        # which is the pre-SOFT-3118 behaviour — so say exactly that instead of implying a hand-back.
+        result["note"] = (
+            "stop requested, NOT yet stopped. The interrupt is cooperative: the child honors it at its "
+            "next loop iteration, so if it is inside a tool call it keeps running until that call returns "
+            "(a tool batch is bounded by tool_dispatch_timeout_s). No wind-down turn was started"
+            + (
+                " (this child has already had one)."
+                if gateway is not None
+                else " (no gateway in this context), so its partial work will not be handed back."
+            )
+            + " Poll check_delegations or get_delegation_result to see it settle; do not report it as "
+            "stopped until then."
+        )
+        return result

@@ -1,5 +1,5 @@
 name: process_document
-qualified_name: scigent.bio_tools.documents.process_document
+qualified_name: scigent.tools.documents.process_document
 category: documents
 tags: [documents, extraction, pdf, docx, pptx, xlsx, html, markdown]
 # Converts ONE document per call to markdown. project_id + project_name are kernel-injected
@@ -53,4 +53,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.documents:process_document"
+impl: "scigent.tools.documents:process_document"

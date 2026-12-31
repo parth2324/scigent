@@ -1,6 +1,6 @@
 """The per-session skill-authority ContextVar (SOFT-2286).
 
-:func:`scigent.bio_tools.skills_runtime.load_skill` is a bare ``@bio_tool()`` resolved from a
+:func:`scigent.tools.skills_runtime.load_skill` is a bare ``@wrap_tool()`` resolved from a
 registry manifest (``scigent/tools/_bundled/load_skill.yaml``), so it has no session context of
 its own. Four things reach it, and only an **ambient** binding covers all four:
 

@@ -140,5 +140,5 @@ def units_nodes() -> tuple[Any, ...]:
         v2_node(UP, C2, "update", title="Outline drafted", t=15),
         v2_node(Q1, C2, "question", title="Which cohort first?", t=16),
         v2_node(QS, None, "question", title="Is the severe arm underpowered?", t=17),
-        v2_node(TOOL, C2, "result", title="run_python succeeded", source_kind="tool", t=18),
+        v2_node(TOOL, C2, "result", title="Bash succeeded", source_kind="tool", t=18),
     )

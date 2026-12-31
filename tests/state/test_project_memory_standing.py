@@ -109,7 +109,7 @@ def test_pin_and_unpin_flip_only_the_flag(db: StateDB) -> None:
 
 @pytest.fixture
 def tool(db: StateDB, monkeypatch: pytest.MonkeyPatch):
-    from scigent.bio_tools import memory as memory_mod
+    from scigent.tools import memory as memory_mod
 
     monkeypatch.setattr(memory_mod, "get_state_db", lambda: db)
     monkeypatch.setattr(memory_mod, "get_profile", lambda: SimpleNamespace(user_id_int=1, project_id_int=1))

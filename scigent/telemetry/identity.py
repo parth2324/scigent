@@ -198,7 +198,7 @@ def _collect_raw_secrets(config: ScigentConfig) -> list[tuple[str, str]]:
     # NO shape pattern in redact.py, so the shape catalog can never catch it.
     _add_env("CLAUDE_CODE_OAUTH_TOKEN", "identity_oauth_token")
 
-    # bio_tools live credentials, env-only (not modelled on config). The IBM RXN retrosynthesis
+    # tools live credentials, env-only (not modelled on config). The IBM RXN retrosynthesis
     # key is sent as an Authorization header.
     # SOFT-3143 removed the retired literature-metadata provider along with its two env aliases,
     # which were the only reason this block ever mapped two env names onto one finding_id.

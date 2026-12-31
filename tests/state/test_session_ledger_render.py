@@ -190,7 +190,7 @@ def test_many_goals_keep_recent_decisions_over_old_asks() -> None:
         nodes.append(decision)
         decisions.append(decision)
         nodes.extend(
-            _node(f"run_python succeeded {i}.{k}", kind="result", parent=goal, source_kind="tool") for k in range(5)
+            _node(f"Bash succeeded {i}.{k}", kind="result", parent=goal, source_kind="tool") for k in range(5)
         )
     out = render_ledger(_view(*nodes), char_budget=MAX_LEDGER_RENDER_CHARS)
     assert len(out) <= MAX_LEDGER_RENDER_CHARS
@@ -219,9 +219,9 @@ def _folded_ledger() -> tuple[LedgerNode, list[LedgerNode], LedgerNode, list[Led
 
     The group is inserted AFTER its members (as the store does), so its own seq is the largest."""
     goal = _node("Find the driver", kind="goal")
-    old = [_node(f"run_python succeeded #{i}", kind="result", parent=goal) for i in range(8)]
+    old = [_node(f"Bash succeeded #{i}", kind="result", parent=goal) for i in range(8)]
     recent = [_node(f"read_file succeeded #{i}", kind="result", parent=goal) for i in range(3)]
-    group = _node("8 tool steps: run_python ×8", kind="group", parent=goal, source_kind="fold")
+    group = _node("8 tool steps: Bash ×8", kind="group", parent=goal, source_kind="fold")
     members = [n.model_copy(update={"folded_into": group.node_id}) for n in old]
     return goal, members, group, recent
 
@@ -231,7 +231,7 @@ def test_top_level_shows_a_group_line_and_hides_its_members() -> None:
     child = _node("follow-up on a folded step", kind="note", parent=members[0])
     out = render_ledger(_view(goal, *members, *recent, group, child), char_budget=4000)
     lines = out.splitlines()
-    assert f"  - [group {group.node_id}] 8 tool steps: run_python ×8 (+9 folded)" in lines
+    assert f"  - [group {group.node_id}] 8 tool steps: Bash ×8 (+9 folded)" in lines
     assert all(m.node_id not in out for m in members) and child.node_id not in out
     assert all(r.node_id in out for r in recent)
     # The group sorts at its first member's seq: before the newer unfolded leaves.
@@ -264,8 +264,8 @@ def test_ref_to_a_member_and_nested_groups_stay_collapsed() -> None:
 
 def test_legacy_tool_step_fold_and_its_members_are_hidden() -> None:
     goal = _node("Find the driver", kind="goal")
-    tools = [_node(f"run_python succeeded #{i}", kind="result", parent=goal, source_kind="tool") for i in range(4)]
-    leaf = _node("4 tool steps: run_python ×4", kind="group", parent=goal, source_kind="fold")
+    tools = [_node(f"Bash succeeded #{i}", kind="result", parent=goal, source_kind="tool") for i in range(4)]
+    leaf = _node("4 tool steps: Bash ×4", kind="group", parent=goal, source_kind="fold")
     leaf = leaf.model_copy(update={"source_ref": f"fold:leaf:{goal.node_id}"})
     members = [t.model_copy(update={"folded_into": leaf.node_id}) for t in tools]
     out = render_ledger(_view(goal, *members, leaf), char_budget=4000)

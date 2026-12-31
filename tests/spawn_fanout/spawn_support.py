@@ -130,9 +130,6 @@ class FakeDB:
     def load_transcript(self, session_id: str) -> list[dict[str, Any]]:
         return list(self.messages.get(session_id, []))
 
-    def has_inflight_background_run(self, session_id: str) -> bool:
-        return False
-
 
 class FakeChild:
     """Stands in for a constructed (never run) ``ScigentAgent``."""
@@ -154,8 +151,10 @@ class Harness:
 
     def __init__(self, monkeypatch: Any, *, host: str = "host") -> None:
         from scigent.delegation import spawn
+        from scigent.tools import delegation as delegation_tools
 
         self.spawn = spawn
+        self.tools = delegation_tools
         self.db = FakeDB()
         self.host = host
         self.legacy_launches: list[dict[str, Any]] = []
@@ -167,7 +166,7 @@ class Harness:
         monkeypatch.setattr(spawn, "_state_db", lambda: db)
         monkeypatch.setattr(
             spawn,
-            "_resolve_parent_context",
+            "resolve_parent_context",
             lambda: {"parent_session_id": host, "parent_tools": [], "parent_declared_tool_scope": None},
         )
 
@@ -199,6 +198,6 @@ class Harness:
         monkeypatch.setattr(spawn, "_launch_background_child", legacy)
 
     def delegate_parallel(self, briefs: list[Any], **kw: Any) -> dict[str, Any]:
-        result = self.spawn.delegate_parallel(briefs=briefs, **kw)
+        result = self.tools.delegate_parallel(briefs=briefs, **kw)
         assert isinstance(result, dict), result
         return result

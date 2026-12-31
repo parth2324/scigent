@@ -529,10 +529,10 @@ def test_resolve_dispatch_passes_the_bare_tool_name(wp_manager: Any) -> None:
 
 def test_every_scigent_tool_a_definition_names_is_served_by_bs_server(monkeypatch: pytest.MonkeyPatch) -> None:
     """Agent-def parity: B's one ``scigent_tools`` server serves every ``mcp__scigent_tools__*`` name its
-    children's definitions list — the bio tools AND the internal expand / meta tools."""
+    children's definitions list — the tools AND the internal expand / meta tools."""
     import types as _t
 
-    from scigent.bio_tools import mcp_server
+    from scigent.tools import mcp_server
 
     captured: dict[str, Any] = {}
 
@@ -541,7 +541,7 @@ def test_every_scigent_tool_a_definition_names_is_served_by_bs_server(monkeypatc
         captured["resolver"] = dispatch_resolver
         return "server"
 
-    monkeypatch.setattr(mcp_server, "build_bio_mcp_server", build)
+    monkeypatch.setattr(mcp_server, "build_mcp_server", build)
     prefix = f"mcp__{mcp_server.SERVER_NAME}__"
     names = ("pubmed", "expand_tool_result", "find_tools", "request_tool")
     child = _t.SimpleNamespace(

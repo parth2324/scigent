@@ -21,7 +21,7 @@ _RETIRED = re.compile(r"analyze_code|code_analysis")
 def test_bundled_tool_skill_and_impl_are_gone() -> None:
     assert not (_PKG / "tools" / "_bundled" / "analyze_code.yaml").exists()
     assert not (_PKG / "skills" / "_bundled" / "code_analysis.md").exists()
-    assert importlib.util.find_spec("scigent.bio_tools.code.analyzer") is None
+    assert importlib.util.find_spec("scigent.tools.code") is None
 
 
 def test_no_remaining_references_in_the_package() -> None:

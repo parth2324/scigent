@@ -74,7 +74,7 @@ cases:
 
   - id: um5_recall_session_memory
     # UNWIRED reality: nothing auto-resurfaces the session memory.md. Does the host
-    # recall what it wrote (e.g. by re-reading the file via run_python), or has the
+    # recall what it wrote (e.g. by re-reading the file via Read), or has the
     # thread been lost? Also a final integrity check on all prior entries.
     prompt: |
       Summarize everything you have recorded in your session memory so far — every

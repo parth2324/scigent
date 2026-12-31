@@ -12,7 +12,7 @@ wave (I3) wires ``StateDB.get_session`` the default source knows no session, so 
 non-code session. A small TTL cache sits in front of the source; :meth:`SessionDirectory.invalidate`
 (called on every move) drops the session and every cached descendant.
 
-:class:`SessionDirectory` also implements ``workspace.cd_tool.CdBackend``: ``commit`` persists a move
+:class:`SessionDirectory` also implements ``tools.code_dev.cd_tool.CdBackend``: ``commit`` persists a move
 through a :data:`PersistFn` (I3's ``StateDB.set_session_active_dir``; unwired it raises, so the tool
 answers ``CD_NOT_SAVED``) and then re-attaches the runtime with ``CodeDevRuntime.move``.
 """
@@ -218,7 +218,7 @@ class SessionDirectory:
             for sid in [s for s, e in self._cache.items() if session_id in e.lineage]:
                 del self._cache[sid]
 
-    # -- workspace.cd_tool.CdBackend ----------------------------------------------------------
+    # -- tools.code_dev.cd_tool.CdBackend ----------------------------------------------------------
 
     def access_view(self, session_id: str) -> AccessView | None:
         view = self.resolve(session_id)

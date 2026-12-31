@@ -44,11 +44,11 @@ MCP_PREFIX: Final = "mcp__scigent_tools__"
 
 _READ: Final = frozenset({"Read", "Glob", "Grep", "LS", "NotebookRead", "TodoWrite", "BashOutput", "ToolSearch"})
 _WRITE: Final = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
-_SHELL: Final = frozenset({"Bash", "PowerShell", "KillShell", "KillBash", "run_python", "run_script"})
+_SHELL: Final = frozenset({"Bash", "PowerShell", "KillShell", "KillBash"})
 _NETWORK: Final = frozenset({"WebFetch", "WebSearch", "web_search"})
 _SPAWN: Final = frozenset({"Agent", "Task", "delegate_task", "delegate_parallel", "resume_delegation"})
 _QUESTION: Final = frozenset({"AskUserQuestion"})
-#: ``code_refactor`` lives with its implementation (``code_dev.graph.tools_edit.CODE_REFACTOR``; a test
+#: ``code_refactor`` lives with its implementation (``tools.code_dev.tools_edit.CODE_REFACTOR``; a test
 #: pins the two equal) rather than in the interfaces pin.
 _CODE_REFACTOR: Final = "code_refactor"
 _CODE_READ: Final = _code_dev.READ_TOOLS | _code_dev.WORKSPACE_TOOLS

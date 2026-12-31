@@ -1,5 +1,5 @@
 name: paperclip_lookup
-qualified_name: scigent.bio_tools.paperclip.paperclip_lookup
+qualified_name: scigent.tools.paperclip.paperclip_lookup
 category: literature
 tags: [literature, lookup, doi, pmid, pmc, identifier, paperclip]
 semantic_description: >
@@ -30,4 +30,4 @@ scope_gate_credentials: true
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.bio_tools.paperclip:paperclip_lookup"
+impl: "scigent.tools.paperclip:paperclip_lookup"

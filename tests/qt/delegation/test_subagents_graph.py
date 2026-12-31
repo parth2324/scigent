@@ -590,7 +590,7 @@ def test_sixteen_children_at_ten_hz_stay_smooth_in_graph_mode(qtbot, hub, fake_c
                         f"p{i:02d}",
                         "sess_test",
                         progress=(t + 1) / ticks,
-                        current_tool="run_python",
+                        current_tool="Bash",
                         iterations_used=t + 1,
                     ),
                 )

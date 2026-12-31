@@ -8,8 +8,7 @@ set (``SCIGENT_FANOUT_POLICY``):
   the same reserve as ``custom`` but runs every delegation tree sequentially, depth-first, with one
   active child at a time across every level.
 * **Measured costs.** :class:`CostTracker` keeps an EWMA of private memory per process kind (host
-  CLI, fan-out process, in-process child = the increment one child adds to its process, local
-  script), seeded with the constants from ``claude_process_internals.md`` §5. Admission charges a
+  CLI, fan-out process, in-process child = the increment one child adds to its process), seeded with the constants from ``claude_process_internals.md`` §5. Admission charges a
   request its kind's EWMA × :data:`ADMISSION_SAFETY`.
 * **Budget.** ``budget = ours + avail − reserve``; the CLI semaphore gets the part of it not used by
   our non-CLI processes: ``cli_budget = ours_cli + avail − reserve`` (clamped to one host process).
@@ -71,13 +70,11 @@ EWMA_ALPHA = 0.2
 KIND_HOST = "host"
 KIND_FANOUT = "fanout"
 KIND_CHILD = "in_process_child"
-KIND_LOCAL_SCRIPT = "local_script"
 #: Starting values (MB private): ~300 per CLI process, ~13 per in-process subagent.
 SEED_COSTS_MB: Mapping[str, float] = {
     KIND_HOST: 300.0,
     KIND_FANOUT: 300.0,
     KIND_CHILD: 13.0,
-    KIND_LOCAL_SCRIPT: 100.0,
 }
 #: Sanity bounds for one measured observation (MB); outside → ignored as noise.
 _MIN_OBS_MB = 1.0

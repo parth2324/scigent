@@ -1,4 +1,4 @@
-"""FUSE scope guard (SOFT-3290) — keep Bash and ``run_python`` off the ``/dbfs`` FUSE mount.
+"""FUSE scope guard (SOFT-3290) — keep shell commands off the ``/dbfs`` FUSE mount.
 
 ``/dbfs`` is a FUSE mount over cloud object storage. A ``/``-rooted or ``/dbfs``-enumerating
 filesystem walk can wedge such a mount into unkillable **D-state for every process on the host**:
@@ -10,8 +10,8 @@ one was waved through as ``layer0:allow`` before this guard existed.
 ``/Volumes`` is deliberately NOT protected: on macOS it is where ordinary disks are mounted, and
 refusing to look there would block legitimate local work.
 
-SOFT-2991 scoped the agent's file-read tools (``Glob``/``Grep``/``Read``). Bash command strings and
-``run_python`` bodies never pass through a file-read tool, so this module closes the same door for them. It is consumed at
+SOFT-2991 scoped the agent's file-read tools (``Glob``/``Grep``/``Read``). Bash command strings never
+pass through a file-read tool, so this module closes the same door for them. It is consumed at
 Layer 0a of :class:`scigent.kernel.gates.ToolGate`.
 
 INVARIANT — DO NOT "IMPROVE" THIS AWAY
@@ -71,9 +71,9 @@ not in more cleverness here):
   refusal names ``cat``/``grep``/``wc`` as the substitutes.
 * **Walkers this module does not name**, in any library or binary.
 
-The ``run_python`` half is **best-effort by design** (SOFT-3290: "the Bash gate is the load-bearing
-one") — it recognises the common enumeration APIs (positional or keyword path, f-string or plain),
-the shell-out functions, and ``python -c`` bodies handed to Bash.
+The Python half judges ``python -c`` bodies handed to Bash and is **best-effort by design** — it
+recognises the common enumeration APIs (positional or keyword path, f-string or plain) and the
+shell-out functions.
 """
 
 from __future__ import annotations
@@ -93,8 +93,8 @@ FUSE_SCOPE_REFUSAL = (
     "Error: FILESYSTEM SCOPE REFUSED — {hit}. /dbfs is a FUSE mount over cloud object storage: "
     "enumerating it, or walking a tree that can reach it, can wedge the mount into "
     "unkillable D-state for every process on this host (recovery is an operator remount; a timeout "
-    "does NOT rescue it, because D-state ignores every signal). Do not retry this shape from Bash, "
-    "run_python, or a search tool. Instead: scope filesystem searches to the checkout, /tmp, "
+    "does NOT rescue it, because D-state ignores every signal). Do not retry this shape from Bash "
+    "or a search tool. Instead: scope filesystem searches to the checkout, /tmp, "
     "or your session artifact_dir; read ONE named file under a mount "
     "directly (cat / open / pandas of a specific path is allowed, as is listing one named "
     "subdirectory such as /dbfs/<dir>/<subdir>/, including find/tree with an explicit "
@@ -1100,7 +1100,7 @@ def _analyze_segment(segment: list[_ShellToken], depth: int) -> str | None:
                 break
         return None
 
-    # `python -c '<code>'` is a run_python body wearing a shell costume.
+    # `python -c '<code>'` is a Python body wearing a shell costume.
     if cmd in _PYTHON and not command_quoted:
         for j, (token, was_quoted, _active) in enumerate(rest):
             if not was_quoted and token == "-c" and j + 1 < len(rest):
@@ -1369,7 +1369,7 @@ def _analyze_python(code: str, depth: int = 0) -> str | None:
 
 #: Fallback for a body that does not parse. Deliberately blunt: an enumeration API name immediately
 #: applied to a quoted literal path. A body that fails ``ast.parse`` still executes nothing, but the
-#: sandbox is persistent and the model routinely retries a fixed-up version of the same line.
+#: model routinely retries a fixed-up version of the same line.
 _TEXT_ENUMERATION = re.compile(
     r"\b(?P<name>walk|fwalk|rglob|listdir|scandir|iterdir|glob|iglob|copytree|rmtree)\s*\(\s*"
     r"(?P<quote>['\"])(?P<path>[^'\"]*)(?P=quote)"
@@ -1396,7 +1396,7 @@ def _analyze_python_text(code: str, depth: int = 0) -> str | None:
 
 
 # --------------------------------------------------------------------------------------
-# Public API — the two gate entry points
+# Public API — the gate entry point
 # --------------------------------------------------------------------------------------
 
 
@@ -1411,17 +1411,6 @@ def evaluate_bash_scope(command: str) -> Decision:
         return ALLOW
     try:
         hit = _analyze_shell(command, 0)
-    except Exception:  # noqa: BLE001 — fail open, house style
-        return ALLOW
-    return deny(FUSE_SCOPE_REFUSAL.format(hit=hit)) if hit else ALLOW
-
-
-def evaluate_python_scope(code: str) -> Decision:
-    """Judge a ``run_python`` body. Best-effort AST + text analysis; fails OPEN like its sibling."""
-    if not isinstance(code, str) or not code.strip():
-        return ALLOW
-    try:
-        hit = _analyze_python(code)
     except Exception:  # noqa: BLE001 — fail open, house style
         return ALLOW
     return deny(FUSE_SCOPE_REFUSAL.format(hit=hit)) if hit else ALLOW

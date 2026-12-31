@@ -29,7 +29,7 @@ from fanout.fanout_support import (
 from fanout.test_fanout_e2e_cli import Harness, _claude_children
 from support.mock_messages_api import MockRequest, Reply, text, tool_result_text, tool_use
 
-from scigent.bio_tools.dispatch_binding import DispatchContext
+from scigent.tools.dispatch_binding import DispatchContext
 from scigent.delegation.fanout import FanoutChildSpec
 from scigent.delegation.fanout_gate import DENY_COORDINATOR, ChildGateEntry, DispatchSpec
 from scigent.kernel.gates import ToolGate

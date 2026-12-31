@@ -1,5 +1,5 @@
 name: discover_document
-qualified_name: scigent.bio_tools.documents.discover_document
+qualified_name: scigent.tools.documents.discover_document
 category: documents
 tags: [documents, discovery, outline, pdf, docx, pptx, xlsx, html, markdown]
 # The structure probe in front of process_document. It is CHEAP only where the format has a real
@@ -78,4 +78,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.documents:discover_document"
+impl: "scigent.tools.documents:discover_document"

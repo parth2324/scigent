@@ -103,7 +103,7 @@ _ROLES = {"user": "user", "assistant": "assistant"}
 #: precisely what the path pass exists to remove.
 #:
 #: The charset is deliberately NARROWER than "looks like an identifier". It admits exactly
-#: what SCIGENT's own tool names use — registry names (``run_python``), the bio-tools ``ct__``
+#: what SCIGENT's own tool names use — registry names (``web_fetch``), the tools ``ct__``
 #: namespace, and the SDK's ``mcp__<server>__<tool>`` composition — and no more. ``.`` and
 #: ``:`` are excluded because they are the punctuation of a SERVER-QUALIFIED name
 #: (``acme_oncology.internal:merger_dd``): MCP server names are user-configured free text, so

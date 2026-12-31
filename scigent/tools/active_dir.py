@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from scigent.bio_tools.wrap import bio_tool
+from scigent.tools.wrap import wrap_tool
 
 
 def user_intent_supports(evidence: str, path: str, *, session_id: str) -> bool:
@@ -12,11 +12,11 @@ def user_intent_supports(evidence: str, path: str, *, session_id: str) -> bool:
     return True
 
 
-@bio_tool()
+@wrap_tool()
 def set_active_dir(path: str, evidence: str) -> dict[str, Any]:
     """Set the calling root session's active directory to an existing folder the user's message points at."""
     from scigent.code_dev import integration as cdi
-    from scigent.code_dev.workspace.cd_tool import CHILD_DIR_FIXED_HINT
+    from scigent.tools.code_dev.cd_tool import CHILD_DIR_FIXED_HINT
     from scigent.kernel.session_context import get_active_session_id
     from scigent.state.db import get_state_db
 

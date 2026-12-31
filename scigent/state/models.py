@@ -37,8 +37,6 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from scigent.state.local_script import MEMORY_BACKEND_CHECK_SQL
-from scigent.state.local_script import STATUS_CHECK_SQL as LOCAL_SCRIPT_STATUS_CHECK_SQL
 
 # The ``session_ledger_nodes`` CHECK bodies, DERIVED from the ledger vocabularies (one source).
 # ``scigent.state.session_ledger`` imports nothing from ``scigent.state``, so this cannot cycle.
@@ -159,9 +157,8 @@ class Session_(Base):
         ``StateDB.set_session_outcome`` with the matching ``exit_reason`` + ``iterations_used``, and
         already delivered to its parent. A later close never downgrades or restamps these.
     ``awaiting_background``
-        NON-terminal park for local-script background work: the child is waiting for the gateway
-        to wake it — and the wake runs a full billable turn while the row still reads parked. The
-        gate ``ScigentGateway._maybe_deliver_pending_delegate`` keys on.
+        NON-terminal park (legacy rows only; spawn no longer enters it): the child was waiting for
+        the gateway to wake it after a background run.
     ``awaiting_late_return``
         NON-terminal delivery state: (legacy rows only; spawn no longer enters it) a background child's worker is still alive after
         the delegate join bound. Its execution token, cancel registration, and capacity remain owned
@@ -778,52 +775,6 @@ class CampaignIteration(Base):
     completed_at: Mapped[str | None] = mapped_column(nullable=True)
 
 
-class LocalScriptRun(Base):
-    """Durable authority for one driver-local authored-script lifecycle."""
-
-    __tablename__ = "local_script_runs"
-    __table_args__ = (
-        Index("idx_local_script_runs_session", "session_id", "submitted_at"),
-        Index("idx_local_script_runs_delivery", "history_injected_at", "submitted_at"),
-        CheckConstraint(LOCAL_SCRIPT_STATUS_CHECK_SQL, name="ck_local_script_runs_status"),
-        CheckConstraint(MEMORY_BACKEND_CHECK_SQL, name="ck_local_script_runs_memory_backend"),
-        CheckConstraint(
-            "effective_timeout_s >= 1 AND effective_max_rss_mb >= 1",
-            name="ck_local_script_runs_positive_limits",
-        ),
-    )
-
-    run_id: Mapped[str] = mapped_column(primary_key=True)
-    session_id: Mapped[str] = mapped_column(nullable=False)
-    source_display_path: Mapped[str] = mapped_column(nullable=False)
-    pid: Mapped[int | None] = mapped_column(nullable=True)
-    pgid: Mapped[int | None] = mapped_column(nullable=True)
-    boot_id: Mapped[str | None] = mapped_column(nullable=True)
-    leader_start_ticks: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    cgroup_path: Mapped[str | None] = mapped_column(nullable=True)
-    effective_timeout_s: Mapped[int] = mapped_column(nullable=False)
-    effective_max_rss_mb: Mapped[int] = mapped_column(nullable=False)
-    memory_backend: Mapped[str] = mapped_column(nullable=False)
-    run_dir: Mapped[str] = mapped_column(nullable=False)
-    output_dir: Mapped[str] = mapped_column(nullable=False)
-    stdout_path: Mapped[str] = mapped_column(nullable=False)
-    stderr_path: Mapped[str] = mapped_column(nullable=False)
-    staged_source_path: Mapped[str] = mapped_column(nullable=False)
-    status: Mapped[str] = mapped_column(nullable=False, server_default=text("'launching'"))
-    submitted_at: Mapped[str] = mapped_column(nullable=False, server_default=text("CURRENT_TIMESTAMP"))
-    started_at: Mapped[str | None] = mapped_column(nullable=True)
-    stop_requested_at: Mapped[str | None] = mapped_column(nullable=True)
-    terminated_at: Mapped[str | None] = mapped_column(nullable=True)
-    exit_code: Mapped[int | None] = mapped_column(nullable=True)
-    terminating_signal: Mapped[int | None] = mapped_column(nullable=True)
-    error: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
-    stdout_tail: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
-    stderr_tail: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
-    artifact_manifest: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
-    history_injected_at: Mapped[str | None] = mapped_column(nullable=True)
-    sort_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
-
-
 class ToolResultCache(Base):
     """Metadata for a cached tool-result call (SOFT-1718, epic k).
 
@@ -933,7 +884,7 @@ class ChildFinishedEventRow(Base):
     ``CHILD_FINISHED.publish`` and the parent's drain LOST the event outright — the child's
     work was done, paid for, and never delivered. This table makes the event durable:
 
-    * ``drained_at`` (the analogue of ``local_script_runs.history_injected_at``) is the
+    * ``drained_at`` is the
       single eligibility predicate (``drained_at IS NULL`` = still owed to the parent) and the
       single CAS target (``StateDB.stamp_child_drained``). Only the drainer writes it.
     * the writer inserts BEFORE the in-memory enqueue, so the RAM queue is a latency
@@ -1029,7 +980,6 @@ __all__ = [
     "CampaignIteration",
     "ChildFinishedEventRow",
     "CostLedger",
-    "LocalScriptRun",
     "Message",
     "Project",
     "UserFindings",

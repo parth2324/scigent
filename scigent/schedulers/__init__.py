@@ -1,8 +1,8 @@
 """Schedulers — autonomous campaign execution.
 
-MVP slice (Plan 06 task 6.9 simplified): a sequential ``launch_campaign`` that
-explores a hypothesis through N iterations, spawning a focused child Mind per
-iteration with a varying brief. Each child inherits the parent's tool scope
+MVP slice (Plan 06 task 6.9 simplified): a sequential ``launch_campaign`` tool
+(``scigent.tools.campaign``) that explores a hypothesis through N iterations,
+spawning a focused child Mind per iteration with a varying brief. Each child inherits the parent's tool scope
 (minus delegate_task / launch_campaign). Findings flow up via the parent's
 findings store.
 
@@ -15,7 +15,6 @@ use case from inside a conversation.
 from scigent.schedulers.api import (
     Campaign,
     cancel_campaign,
-    launch_campaign,
     list_campaigns,
     status_campaign,
 )
@@ -23,7 +22,6 @@ from scigent.schedulers.api import (
 __all__ = [
     "Campaign",
     "cancel_campaign",
-    "launch_campaign",
     "list_campaigns",
     "status_campaign",
 ]

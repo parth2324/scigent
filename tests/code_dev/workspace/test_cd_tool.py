@@ -19,9 +19,9 @@ from scigent.code_dev.interfaces import (
     ActiveDir,
     dir_key,
 )
-from scigent.code_dev.workspace import cd_tool
+from scigent.tools.code_dev import cd_tool
 from scigent.code_dev.workspace.active_dir import make_active_dir
-from scigent.code_dev.workspace.cd_tool import (
+from scigent.tools.code_dev.cd_tool import (
     CD_NOT_SAVED,
     CHILD_DIR_FIXED,
     CODE_DEV_UNAVAILABLE,
@@ -303,12 +303,12 @@ def test_manifest_loads_and_points_at_the_tool() -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(cd_tool.__file__).resolve().parents[2] / "tools" / "_bundled" / "code_dev" / "change_directory.yaml"
+    path = Path(cd_tool.__file__).resolve().parents[1] / "_bundled" / "code_dev" / "change_directory.yaml"
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     m = ToolManifest.from_yaml_file(path)
     assert m.name == CHANGE_DIRECTORY
-    assert m.impl == "scigent.code_dev.workspace.cd_tool:change_directory"
+    assert m.impl == "scigent.tools.code_dev.cd_tool:change_directory"
     assert m.volatile is True and m.compute_class == "local"
     family_for(m.category)  # category is in the closed taxonomy
     module, _, attr = m.impl.partition(":")

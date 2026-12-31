@@ -18,6 +18,7 @@ MODULES = [
     "scigent.delegation.child_sessions",
     "scigent.state.workspace_fs",
     "scigent.delegation.spawn",
+    "scigent.tools.delegation",
     "scigent.model.providers.claude_code",
     "claude_agent_sdk",
 ]

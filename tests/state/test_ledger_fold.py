@@ -74,7 +74,7 @@ class Ledger:
         self.nodes.append(node)
         return node
 
-    def tool(self, parent: LedgerNode, name: str = "run_python", ok: bool = True) -> LedgerNode:
+    def tool(self, parent: LedgerNode, name: str = "Bash", ok: bool = True) -> LedgerNode:
         return self.add(f"{name} {'succeeded' if ok else 'failed'}", kind="result", parent=parent, source_kind="tool")
 
     def get(self, node_id: str) -> LedgerNode:
@@ -137,7 +137,7 @@ def _one_goal_with_tools(count: int, *, status: str = "active") -> tuple[Ledger,
     led = Ledger()
     goal = led.add("Find the driver", kind="goal", status=status, source_kind="user")
     for i in range(count):
-        led.tool(goal, name="run_python" if i % 3 else "read_file")
+        led.tool(goal, name="Bash" if i % 3 else "read_file")
     return led, goal
 
 
@@ -250,18 +250,18 @@ def test_leaf_fold_keeps_the_newest_leaves_and_folds_the_rest_in_seq_order() -> 
 def test_leaf_titles_are_deterministic_counts_by_tool() -> None:
     led = Ledger()
     goal = led.add("Find the driver of the batch effect", kind="goal", source_kind="user")
-    names = ["run_python"] * 8 + ["read_file"] * 5 + ["query_db"] * 4 + ["plot"] * 2 + ["fetch"] * 4
+    names = ["Bash"] * 8 + ["read_file"] * 5 + ["query_db"] * 4 + ["plot"] * 2 + ["fetch"] * 4
     for i, name in enumerate(names):
-        led.tool(goal, name=name, ok=not (name == "run_python" and i < 2))
+        led.tool(goal, name=name, ok=not (name == "Bash" and i < 2))
     led.add("delegate_task returned 1 child with failure", kind="result", parent=goal, source_kind="delegation")
     led.add("read_table stored read s1 returned 3 rows", kind="fact", parent=goal, source_kind="tool")
     led.tool(goal)  # three newest stay unfolded: delegation, stored read, this one
     (group,) = plan_ledger_folds(led.nodes).groups
-    assert group.title == "23 tool steps: run_python ×8, read_file ×5, fetch ×4, +2 more (2 failed)"
+    assert group.title == "23 tool steps: Bash ×8, read_file ×5, fetch ×4, +2 more (2 failed)"
     lines = group.detail.splitlines()
     assert lines[0] == f"Folded under {goal.node_id}: Find the driver of the batch effect"
     assert lines[1:6] == [
-        "run_python: 8 (2 failed)",
+        "Bash: 8 (2 failed)",
         "read_file: 5 (0 failed)",
         "fetch: 4 (0 failed)",
         "query_db: 4 (0 failed)",
@@ -334,7 +334,7 @@ def _big_session(seed: int) -> Ledger:
         if rng.random() < 0.2:
             led.add(f"open q {turn}", kind="question", parent=goal)
         for _ in range(rng.randint(0, 12)):
-            led.tool(goal, name=rng.choice(["run_python", "read_file", "query_db"]), ok=rng.random() > 0.2)
+            led.tool(goal, name=rng.choice(["Bash", "read_file", "query_db"]), ok=rng.random() > 0.2)
         if rng.random() < 0.3:
             led.add(f"decided {turn}", kind="decision", parent=goal)
     return led

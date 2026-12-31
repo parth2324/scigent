@@ -101,7 +101,7 @@ class ReviewEscalatedEvent(BaseModel):
 
     session_id: str  # the ORIGINATING session (the wake ran here); routed up-lineage by subscribers
     severity: Literal["blocking"]  # the SOFT-2471 axis; the only severity that escalates today
-    summary: str  # human-readable one-liner naming the outcome(s), e.g. "reviewer blocked run_script — revisions exhausted"
+    summary: str  # human-readable one-liner naming the outcome(s), e.g. "reviewer blocked delegate_task — revisions exhausted"
     # The terminal-blocking outcome tags (kernel's ``EscalationOutcome`` Literal). Kept as ``str`` at
     # this boundary deliberately: importing the Literal would pull the heavy ``kernel.gates`` into this
     # widely-imported low-level events module. The runner only ever publishes kernel-typed values.

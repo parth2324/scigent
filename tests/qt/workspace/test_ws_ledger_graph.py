@@ -117,7 +117,7 @@ def sample_nodes() -> tuple[Any, ...]:
         node(g2, None, "goal", title="Draft the summary for the PI"),
         *(
             # source "turn": legacy tool-sourced nodes are hidden from the graph (Ledger.graph_visible)
-            node(nid(10 + i), g2, "result", title=f"run_python succeeded ({i})", source_kind="turn", turn=4 + i)
+            node(nid(10 + i), g2, "result", title=f"Bash succeeded ({i})", source_kind="turn", turn=4 + i)
             for i in range(6)
         ),
     )
@@ -752,8 +752,8 @@ def folded_nodes() -> tuple[Any, ...]:
         group,
         g2,
         "group",
-        title="4 tool steps: run_python ×4",
-        detail=f"Folded under {g2}: Draft the summary for the PI\nrun_python: 4 (0 failed)",
+        title="4 tool steps: Bash ×4",
+        detail=f"Folded under {g2}: Draft the summary for the PI\nBash: 4 (0 failed)",
         source_kind="fold",
         source_ref=f"fold:era:{nid(10)}",
     )
@@ -784,13 +784,13 @@ def test_group_node_shows_title_and_count_badge(qtbot, hub: EventHub, stub_core:
     qtbot.waitUntil(lambda: nid(90) in p.view.items_by_id, timeout=3000)
     item = p.view.items_by_id[nid(90)]
     assert item.is_group and item.folded == 5 and item.badge == "(+5)" == lg.group_badge(5)
-    assert item.node.title == "4 tool steps: run_python ×4"
+    assert item.node.title == "4 tool steps: Bash ×4"
     assert item.boundingRect().width() > BOX_W + 4.0  # the stacked card behind it
     assert not any(nid(10 + i) in p.view.items_by_id for i in range(4))
     text = p.summary.text()
     assert "5 folded into 1 group" in text and "1 superseded hidden" in text
     assert p.show_hover(nid(90))
-    assert "FOLDED STEPS (+5)" in p.card.header.text() and "run_python: 4" in p.card.detail.text()
+    assert "FOLDED STEPS (+5)" in p.card.header.text() and "Bash: 4" in p.card.detail.text()
     assert "folded steps in order" in p.card.footer.text()
     shot(p, "ledger_graph_folded_group")
     wait_for_workspace_pools(5000)

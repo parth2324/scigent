@@ -54,8 +54,8 @@ ENV_FILE_NAME = ".env"
 # An env file is not a trusted authority. Both merge paths below take whatever is on disk:
 # ``_autoload_nearest_env`` uses the first ``.env`` walking CWD -> root, and
 # ``apply_env_file_to_environ`` reads ``<scigent_home>/.env`` and ASSIGNS over a blank shell
-# value. Meanwhile ``run_python`` bypasses ``WritePolicy`` entirely
-# (``scigent/bio_tools/code/sandbox.py``), so an agent can write either file. A *capability*
+# value. Meanwhile a worker's shell or script can write outside ``WritePolicy``, so an agent can
+# write either file. A *capability*
 # flag merged from there would let a persona grant itself authority for the next process.
 #
 # The same holds for *redirection* keys (CF-2, SYSTEMS_REVIEW 2.12): a planted file must not pick
@@ -709,7 +709,7 @@ def _check_registries() -> list[CheckResult]:
         out.append(CheckResult(name="agents_registry", ok=False, detail=str(exc)))
 
     # Tool inventory health (a1, SOFT-1580) — REPORT-ONLY + manifest-only (never resolves an impl, so
-    # doctor stays fast and never imports the bio stack). The taxonomy-closed / totality / count-drift
+    # doctor stays fast and never imports the tool stack). The taxonomy-closed / totality / count-drift
     # invariants are HARD-gated by the test suite; here we only surface them, so doctor never flips red.
     try:
         from collections import Counter

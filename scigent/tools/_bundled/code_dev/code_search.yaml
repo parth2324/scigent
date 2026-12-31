@@ -1,5 +1,5 @@
 name: code_search
-qualified_name: scigent.code_dev.file_tools.code_search
+qualified_name: scigent.tools.code_dev.file_tools.code_search
 category: meta
 tags: [code_dev, files, search]
 semantic_description: >
@@ -34,4 +34,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.file_tools:code_search"
+impl: "scigent.tools.code_dev.file_tools:code_search"

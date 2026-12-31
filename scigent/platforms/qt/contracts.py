@@ -37,7 +37,7 @@ NoticeLevel: TypeAlias = Literal["info", "warning", "error"]
 # Mirrors the ChildSessionSummary.current_task_status vocabulary plus the fan-out "launching"
 # state (delegation plan §3.3) and "running"/"idle" from live_status.
 ChildStatus: TypeAlias = Literal["launching", "running", "idle", "completed", "failed", "stopped", "interrupted"]
-ChildKind: TypeAlias = Literal["delegate", "local_script"]
+ChildKind: TypeAlias = Literal["delegate"]
 FileKind: TypeAlias = Literal["dir", "text", "code", "markdown", "image", "svg", "pdf", "html", "binary"]
 CoreState: TypeAlias = Literal["starting", "ready", "degraded", "stopping", "stopped", "error"]
 WorkspaceAspect: TypeAlias = Literal["files", "artifacts", "ledger"]

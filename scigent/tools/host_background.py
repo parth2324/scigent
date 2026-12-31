@@ -45,7 +45,7 @@ class HostToolFinishedEvent(BaseModel):
     tool_name: str
     ok: bool
     result: dict[str, Any]
-    delivery_kind: Literal["background_host_tool", "late_tool_completion", "local_script"] = "background_host_tool"
+    delivery_kind: Literal["background_host_tool", "late_tool_completion"] = "background_host_tool"
     delivery_attempt: int = 0
 
 

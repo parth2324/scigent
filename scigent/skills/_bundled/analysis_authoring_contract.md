@@ -33,12 +33,12 @@ LITE output is exploratory only and cannot silently become claim evidence. Promo
 
 FULL is the existing contract below, unchanged. Its application preamble and every following section through `Reporting negative and stopping results` remain mandatory.
 
-Apply this contract to scientific-analysis scripts (local/sandbox/subprocess). Only closed, verified, atomically promoted final files are durable. Experimental-unit and replicate rules remain in the always-loaded `methodological_constraints` reference card.
+Apply this contract to scientific-analysis scripts (local or subprocess). Only closed, verified, atomically promoted final files are durable. Experimental-unit and replicate rules remain in the always-loaded `methodological_constraints` reference card.
 
 ## Declared store access
 
 - **Declare by identity.** Declare every dataset input by stable catalog identity and treat its `access_contract` as the authority for how the store is queried.
-- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters and reuse `sctahoe`/`scigent.bio_tools`; never pass the contracted descriptor's `path` to a raw reader.
+- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters and reuse `sctahoe`/`scigent.tools`; never pass the contracted descriptor's `path` to a raw reader.
 - **Audit exceptional raw I/O.** Use alias-scoped `raw_io_reason` only when no existing primitive can express the required novel computation, and record the specific reason in the declaration.
 
 ## Run-completion checklist
@@ -76,7 +76,7 @@ Predeclare fan-out IDs, required artifacts/gates, and minimum useful coverage. U
 
 Before authoring any new figure code, call `load_skill(name="publication_figures_guide")`. Continue only after the full guide loads successfully. Import `scigent.plotting` for style, palette, sizes, saving, and title verification; do not inline rcParams. If `load_skill` is unavailable or the guide load fails, do not author or execute the figure portion; report it blocked. Pre-built plotting adapters remain governed by their own tool contracts; this duty applies to authored figure code and does not create a `governs_tools` claim.
 
-The owning prompt chooses direct, sandbox, or runner from answer shape before authoring; this contract never chooses the venue. For a quick sandbox transformation, use the existing `run_python` namespace contract. For runner-admitted work, put `CONFIG` in the authored file and use the runner-provided `ARTIFACT_DIR` and `OUTPUT_DIR`.
+The owning prompt chooses a direct lookup or an authored script from answer shape before authoring; this contract never chooses the venue. Put `CONFIG` in the authored file and write under `ARTIFACT_DIR`.
 
 Before analysis, fill one `CONFIG` as the single source for the seed, endpoint/sign, doses, time points, cohort filters, signature version/direction, and statistics including explicit model parameters, every threshold, and multiple-testing family; use no unexplained analysis literals. Seed every stochastic library used from `CONFIG`; recording the seed captures the stochastic input, not bit-identical results across environments. Write `ARTIFACT_DIR/session_info.json` with `CONFIG`, runtime/package versions, and explicit model parameters through mechanism 3, and put its verified path in `outputs`; the script must rerun from a clean session without hidden state. For FDR, follow `methodological_constraints`' “pass the threshold explicitly” rule. Dose/cohort filters must retain vehicle/DMSO or the plan-declared negative-control rows in saved tidy outputs.
 

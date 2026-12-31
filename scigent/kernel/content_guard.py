@@ -1,7 +1,7 @@
 """Untrusted tool/literature output hygiene (d3, SOFT-1308).
 
 The worker reaches external literature/web/clinical text only through the MCP result
-boundary (``scigent/bio_tools/mcp_server.py``), where a tool's result string lands verbatim
+boundary (``scigent/tools/mcp_server.py``), where a tool's result string lands verbatim
 in the worker's prompt. That text is untrusted: it can carry invisible/bidi codepoints the
 model literally cannot see to judge, ANSI escapes, embedded "ignore previous instructions"
 imperatives, and unbounded size. This is precisely the gap the d1 gate cannot close — the

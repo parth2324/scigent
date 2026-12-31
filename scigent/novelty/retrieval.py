@@ -320,7 +320,7 @@ def _accepts_kwargs(func: Callable[..., Any]) -> bool:
     """Does ``func`` accept ``**kwargs``? (cheap heuristic, mirrors the kernel).
 
     See ``scigent.kernel.agent.callable_takes_kwargs`` — the kernel invokes tools as
-    ``func(**args)`` when this is True, else ``func(args)``. The ``@bio_tool``
+    ``func(**args)`` when this is True, else ``func(args)``. The ``@wrap_tool``
     wrapper declares ``**kw``, so this is True for all registry tools; the inner
     tool function's own signature is what enforces the per-tool arg contract.
     """

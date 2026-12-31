@@ -1,5 +1,5 @@
 name: delegate_task
-qualified_name: scigent.delegation.spawn.delegate_task
+qualified_name: scigent.tools.delegation.delegate_task
 category: meta
 tags: [delegation, meta, sub_experiment]
 volatile: true  # spawns a child Mind — a side-effectful, non-deterministic action; must never be deduped from the tool-result cache (epic k / SOFT-1721)
@@ -61,4 +61,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:delegate_task"
+impl: "scigent.tools.delegation:delegate_task"

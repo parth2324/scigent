@@ -131,12 +131,12 @@ def parent_ctx() -> Iterable[None]:
 
 
 def _spawn_calls() -> dict[str, Any]:
-    from scigent.delegation import spawn
+    from scigent.tools import delegation as delegation_tools
 
     return {
-        "delegate_task": lambda: spawn.delegate_task(task_brief="do it", background=False),
-        "delegate_parallel": lambda: spawn.delegate_parallel(briefs=[{"task": "a"}]),
-        "resume_delegation": lambda: spawn.resume_delegation(child_session_id="some-child"),
+        "delegate_task": lambda: delegation_tools.delegate_task(task_brief="do it", background=False),
+        "delegate_parallel": lambda: delegation_tools.delegate_parallel(briefs=[{"task": "a"}]),
+        "resume_delegation": lambda: delegation_tools.resume_delegation(child_session_id="some-child"),
     }
 
 
@@ -166,10 +166,10 @@ def test_spawn_refusal_helper_allows_other_modes(mode_store: autonomy.ModeStore,
 def test_spawn_entry_points_check_the_mode_right_after_the_parent_context() -> None:
     from scigent.delegation import spawn
 
-    for fn in (spawn.delegate_task, spawn.delegate_parallel, spawn._resume_delegation_impl):
+    for fn in (spawn.delegate, spawn.delegate_batch, spawn.resume_delegation):
         src = inspect.getsource(inspect.unwrap(fn))
         assert src.count("_autonomy_refusal(parent_ctx)") == 1, fn.__name__
-        assert src.index("_resolve_parent_context()") < src.index("_autonomy_refusal(parent_ctx)")
+        assert src.index("resolve_parent_context()") < src.index("_autonomy_refusal(parent_ctx)")
 
 
 # -- fan-out / in-host Agent dispatch: the child brief carries the inherited unit --------------------------

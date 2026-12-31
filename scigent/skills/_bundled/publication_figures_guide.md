@@ -2,18 +2,9 @@
 name: publication_figures_guide
 slash: figures
 description: Publication-quality figure standards (Nature/Cell/Science) — public plotting setup, journal column sizes, colorblind-safe palettes, per-plot recipes (volcano, heatmap, GSEA dot, dose-response, UMAP, reversal, phenotype), multi-panel composition, deterministic static posters, the params contract for an interactive `viewer` rendition (embedding, table, plotly, 3dmol), saving, and common-mistake fixes.
-# required_tools: the EXECUTION-SUBSTRATE case. Read in full: not one name in this body
-# resolves to a registry manifest — every recipe is library-level scigent.plotting/matplotlib/seaborn/scanpy
-# (public setup, size presets, palettes, per-plot recipes, subplot_mosaic, save + close).
-# So the honest declaration is neither [] nor a plotting tool: the procedure IS code that must run
-# somewhere, and that somewhere is the sandbox. This qualifies under the substrate rule because the
-# fences are executable code (defs, assignments, loops, savefig), not call-notation for a registry
-# tool — the discriminator applied uniformly across this batch. `[]` would have made the guide
-# maximally scopeable, including to personas that cannot run Python at all.
-# NOT drift: the registry ships plot_volcano / plot_heatmap / plot_umap / plot_dose_response and this
-# guide deliberately reimplements all four in raw matplotlib for journal-grade control — it never
-# calls them, so they are correctly absent.
-required_tools: [run_python]
+# required_tools: none. Every recipe here is library-level scigent.plotting/matplotlib/seaborn/scanpy
+# code run by the persona's own script; it never calls a registry plotting tool.
+required_tools: []
 domain: infra
 tags: [figures, visualization, matplotlib, seaborn, publication, plotting]
 ---
@@ -390,7 +381,7 @@ An optional run-level `figure_manifest.tsv` is an index only and MUST NOT replac
 | Field | Required content |
 |---|---|
 | `figure_id` | Stable ID shared by the directory and filenames. |
-| `generating_script` | String containing the sandbox/repo path or stable script ID that generated the figure; it is provenance, not a bundle role or copied output. |
+| `generating_script` | String containing the repo path or stable script ID that generated the figure; it is provenance, not a bundle role or copied output. |
 | `claim_question` | Claim or question the figure addresses. |
 | `source_release` | Data source and release/version. For a `tahoe_analyst` Tahoe-100M pathway figure, record `query_vision_scores(..., dataset="tahoe100m", relation="differential")` plus release/path identity as the sole scoring source; absolute Vision, GMT/gseapy, the verification proxy, and gene-level follow-up never appear as a second scoring source. |
 | `statistical_unit` | Unit of independent evidence. |

@@ -40,8 +40,8 @@ def _layer0_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:
 
 
 def _layer1_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:
-    gate = ToolGate(consequential={"run_python"})
-    return gate, "run_python", {"code": "run a single-cell wilcoxon on every gene"}
+    gate = ToolGate(consequential={"analyze"})
+    return gate, "analyze", {"code": "run a single-cell wilcoxon on every gene"}
 
 
 def _layer2_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:

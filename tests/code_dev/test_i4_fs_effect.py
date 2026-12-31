@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from scigent.bio_tools import mcp_server as ms
-from scigent.bio_tools.dispatch_binding import DispatchContext
+from scigent.tools import mcp_server as ms
+from scigent.tools.dispatch_binding import DispatchContext
 from scigent.code_dev import interfaces as ifc
 from scigent.code_dev import session_dir
 from scigent.code_dev.buffer.types import FlushOutcome
@@ -34,14 +34,10 @@ BUNDLED = Path(__file__).resolve().parents[2] / "scigent" / "tools" / "_bundled"
 
 #: Manifests that touch disk outside the code-dev buffer. Grow it only with a review: every entry makes a
 #: code-dev session wait for its pending buffered edits before the tool runs (plan 06 3.5).
-EXTERNAL_ALLOWLIST = frozenset({"run_script"})
+EXTERNAL_ALLOWLIST: frozenset[str] = frozenset()
 
 #: Impl modules that spawn processes but were reviewed as NOT ``external``, with the reason.
-REVIEWED_NOT_EXTERNAL = {
-    # The sandbox interpreter tools: outside the code_dev tool scope (plan 06 3.5 "run_python is not in
-    # scope"), so the barrier could never engage for them.
-    "scigent.bio_tools.code.sandbox": "sandbox interpreter, outside the code_dev tool scope",
-}
+REVIEWED_NOT_EXTERNAL: dict[str, str] = {}
 
 _PROCESS_MARKERS = ("subprocess", "Popen", "os.system")
 
@@ -65,8 +61,10 @@ def test_fs_effect_defaults_to_none_and_rejects_unknown_values() -> None:
 def test_registry_threads_fs_effect_onto_the_tool_spec() -> None:
     from scigent.tools.registry import get_tools_registry
 
-    spec = get_tools_registry().resolve("run_script")
-    assert spec is not None and spec.fs_effect == "external"
+    base = {"name": "probe", "category": "meta", "semantic_description": "d"}
+    manifest = ToolManifest(**base, impl="scigent.tools.session_memory:update_memory", fs_effect="external")
+    spec = get_tools_registry().to_tool_spec(manifest)
+    assert spec.fs_effect == "external"
     assert "fs_effect" not in spec.to_anthropic_tool()  # kernel-side metadata only
 
 
@@ -163,7 +161,7 @@ def _install(rt: _Runtime) -> None:
 
 
 def _stub(fn: Callable[..., Any], *, fs_effect: str = "external", cache: Any = None, sid: str | None = "S") -> tuple:
-    return ms.execute_and_stub(fn, {}, "run_script", cache, True, session_id=sid, fs_effect=fs_effect)
+    return ms.execute_and_stub(fn, {}, "probe_external", cache, True, session_id=sid, fs_effect=fs_effect)
 
 
 # -- execute_and_stub barrier branch -----------------------------------------------------------------
@@ -200,7 +198,7 @@ def test_failed_flush_refuses_and_nothing_runs(tmp_path: Path, ad: ActiveDir) ->
         text, served, key, _f, _t, ok = ms.execute_and_stub(
             lambda **_kw: ran.append(1),
             {},
-            "run_script",
+            "probe_external",
             cache,
             False,
             session_id="S",
@@ -211,7 +209,7 @@ def test_failed_flush_refuses_and_nothing_runs(tmp_path: Path, ad: ActiveDir) ->
     payload = json.loads(text)
     assert ran == [] and put == [] and invoked == [] and key == "" and ok is False and served == text
     assert payload["ok"] is False and payload["error"].startswith("error: flush_failed")
-    assert "the run_script call was not run" in payload["error"]
+    assert "the probe_external call was not run" in payload["error"]
     assert "allow_stale" not in payload["error"]  # only bash offers the escape hatch
     assert rt.reconciled == []  # nothing ran, nothing to re-stat
 
@@ -287,7 +285,7 @@ def test_runs_from_a_thread_with_a_running_loop(tmp_path: Path, ad: ActiveDir) -
 
 def _spec(fn: Any, fs_effect: str = "external") -> SimpleNamespace:
     return SimpleNamespace(
-        name="run_script",
+        name="probe_external",
         description="probe",
         input_schema={"type": "object", "properties": {}},
         func=fn,

@@ -1,5 +1,5 @@
 name: load_skill
-qualified_name: scigent.bio_tools.skills_runtime.load_skill
+qualified_name: scigent.tools.skills_runtime.load_skill
 category: meta
 tags: [skills, meta, recipes]
 # SOFT-2287: the four example skill names that used to close this description were REMOVED,
@@ -45,4 +45,4 @@ volatile: true
 always_available: true
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.skills_runtime:load_skill"
+impl: "scigent.tools.skills_runtime:load_skill"

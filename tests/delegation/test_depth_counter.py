@@ -13,6 +13,7 @@ import pytest
 
 from scigent.delegation import depth as d
 from scigent.delegation import spawn
+from scigent.tools import delegation as delegation_tools
 
 
 class _DB:
@@ -167,7 +168,7 @@ def test_delegate_task_refuses_at_the_cap_before_anything_else() -> None:
     cap = ScigentConfig.from_env().max_delegation_depth
     token = spawn._depth_var.set(cap)
     try:
-        out = spawn.delegate_task(task_brief="x")
+        out = delegation_tools.delegate_task(task_brief="x")
     finally:
         spawn._depth_var.reset(token)
     assert out["error"] == "recursion_cap_exceeded" and out["depth_cap"] == cap
@@ -177,7 +178,7 @@ def test_nested_parallel_needs_the_fanout_substrate(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("SCIGENT_FANOUT_MODE", "legacy")
     token = spawn._depth_var.set(1)
     try:
-        out = spawn.delegate_parallel(briefs=[{"task": "x"}])
+        out = delegation_tools.delegate_parallel(briefs=[{"task": "x"}])
     finally:
         spawn._depth_var.reset(token)
     assert out["error"] == "no_nested_fanout"
@@ -213,7 +214,7 @@ def _nested_rig(monkeypatch: pytest.MonkeyPatch, *, finish: bool) -> tuple[_DB, 
         )
 
     monkeypatch.setattr(spawn, "_submit_fanout", submit)
-    monkeypatch.setattr(spawn, "get_delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
+    monkeypatch.setattr(delegation_tools, "get_delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
     monkeypatch.setattr(spawn, "_stop_nested_children", lambda ids, reason: seen["stopped"].append((tuple(ids), reason)))
     return db, seen
 

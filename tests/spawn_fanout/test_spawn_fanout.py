@@ -78,7 +78,7 @@ def _fake_parts(**kw: Any) -> tuple[Any, Any, Any, frozenset[str]]:
 @pytest.fixture
 def fresh_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SCIGENT_FANOUT_MODE", "fresh")
-    for name in ("SCIGENT_FANOUT_MEMO", "SCIGENT_FANOUT_REVIEW", "SCIGENT_FANOUT_PARK", "SCIGENT_FANOUT_SINGLE"):
+    for name in ("SCIGENT_FANOUT_MEMO", "SCIGENT_FANOUT_REVIEW", "SCIGENT_FANOUT_SINGLE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -108,8 +108,6 @@ def _cfg(**kw: Any) -> ScigentConfig:
         ({"fanout_mode": "fresh", "reviewer_enabled": True}, "review", ["read_file"], ("legacy", "R2")),
         ({"fanout_mode": "fresh", "reviewer_enabled": True, "fanout_review": True}, "review", [], ("fanout", "R4")),
         ({"fanout_mode": "fresh", "reviewer_enabled": False}, "review", [], ("fanout", "R4")),
-        ({"fanout_mode": "fresh"}, None, ["run_script"], ("legacy", "R3")),
-        ({"fanout_mode": "fresh", "fanout_park": True}, None, ["run_script"], ("fanout", "R4")),
         ({"fanout_mode": "auto"}, None, ["read_file"], ("fanout", "R4")),
     ],
 )
@@ -144,8 +142,6 @@ def test_route_single_delegate_requires_flags_and_live_host(monkeypatch: pytest.
     monkeypatch.setattr(spawn, "_live_host_session", lambda sid: host)
     assert spawn.route_single_delegate(background=True, config=on, **kw) == "in_host"
     assert spawn.route_single_delegate(background=True, config=on, **{**kw, "persona": "librarian"}) == "legacy"
-    park = {**kw, "scope": {"child_tools": [tool("run_script")], "child_manifest": None}}
-    assert spawn.route_single_delegate(background=True, config=on, **park) == "legacy"
 
 
 # -- delegate_parallel through the tool entry --------------------------------------------------------------
@@ -193,7 +189,8 @@ def test_mixed_call_is_split_and_merged_in_brief_order(
     harness: tuple[Harness, RecordingSupervisor], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     h, sup = harness
-    h.scopes["scripter"] = {"tools": [tool("run_script")]}
+    monkeypatch.setenv("SCIGENT_REVIEWER_ENABLED", "1")
+    h.scopes["scripter"] = {"manifest": types.SimpleNamespace(review_gates=["post_exec"], model=None)}
     out = h.delegate_parallel(
         [{"task": "b0"}, {"task": "b1", "persona": "scripter"}, "junk", {"task": "b3"}, {"task": "b4", "persona": "bogus"}]
     )
@@ -276,7 +273,7 @@ def test_stop_delegation_routes_a_b_child_to_stop_task(
     h, sup = harness
     sid = h.delegate_parallel([{"task": "a"}])["tasks"][0]["child_session_id"]
     monkeypatch.setattr(h.spawn, "_is_delegation_descendant", lambda db, c, host: True)
-    out = h.spawn.stop_delegation(child_session_id=sid)
+    out = h.tools.stop_delegation(child_session_id=sid)
     assert out["state"] == "stopping" and out["stopped"] is False and out["resumable"] is False
     assert sup.stopped == [(sid, "fanout_stopped")] and h.db.stop_marks == [sid]
 
@@ -294,7 +291,7 @@ def test_resume_refused_for_fanout_child(harness: tuple[Harness, RecordingSuperv
     h, _ = harness
     sid = h.delegate_parallel([{"task": "a"}])["tasks"][0]["child_session_id"]
     h.db.rows[sid]["status"] = "interrupted"
-    out = h.spawn.resume_delegation(child_session_id=sid)
+    out = h.tools.resume_delegation(child_session_id=sid)
     assert out["ok"] is False and out["error"] == "resume_not_supported_for_fanout"
 
 
@@ -376,7 +373,7 @@ def test_delegate_task_in_host_route_mints_and_returns_directive(monkeypatch: py
     monkeypatch.setattr(fanout, "get_fanout_supervisor", lambda: sup)
     monkeypatch.setattr(h.spawn, "_spawn_background_child", lambda **k: pytest.fail("legacy rail used"))
 
-    out = h.spawn.delegate_task(task_brief="look it up", background=True)
+    out = h.tools.delegate_task(task_brief="look it up", background=True)
     (spec,) = in_host.minted
     assert out["ok"] and out["status"] == "running" and out["child_session_id"] == spec.child_session_id
     assert out["background_task_id"] == spec.background_task_id
@@ -407,7 +404,7 @@ def test_delegate_task_without_flags_never_probes_in_host(monkeypatch: pytest.Mo
     monkeypatch.setattr(h.spawn, "route_single_delegate", lambda **k: pytest.fail("Q-11 routed with flags off"))
     spawned: list[dict] = []
     monkeypatch.setattr(h.spawn, "_spawn_background_child", lambda **k: spawned.append(k) or {"ok": True})
-    assert h.spawn.delegate_task(task_brief="x", background=True) == {"ok": True} and len(spawned) == 1
+    assert h.tools.delegate_task(task_brief="x", background=True) == {"ok": True} and len(spawned) == 1
 
 
 def test_fake_db_cas_contract() -> None:
@@ -472,7 +469,7 @@ def test_fanout_child_dispatch_context_is_the_childs_and_request_tool_is_gated(m
 
     _d, _s, entry, _ = _real_parts(monkeypatch, context="fresh", meta=True)
     ctx = entry.dispatch.ctx
-    assert ctx.run(spawn._resolve_parent_context)["parent_session_id"] == "child-x"
+    assert ctx.run(spawn.resolve_parent_context)["parent_session_id"] == "child-x"
     assert entry.dispatch.run_tool_on_behalf is not None  # request_tool is wired (and gated)
     _d, _s, entry, _ = _real_parts(monkeypatch, context="fresh", meta=False)
     assert entry.dispatch.run_tool_on_behalf is None  # no meta pair → nothing to run on behalf

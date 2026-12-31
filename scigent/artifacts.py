@@ -1,6 +1,6 @@
 """Central ARTIFACT_DIR resolution (SOFT-2643, SOFT-2918).
 
-One helper for the local surfaces (session workdir, run_python sandbox, local script runner).
+One helper for the local surfaces (session workdir, worker environment).
 Layout:
 ``<root>/<user or 'local'>/<ancestor>/…/<parent>/<session or 'unscoped'>[/<run>-<uid>]``.
 
@@ -14,7 +14,7 @@ Root: :attr:`ScigentConfig.artifacts_root` (env ``SCIGENT_ARTIFACTS_ROOT``, defa
 ``<scigent_home>/TARASessions``) — anchors ALL surfaces.
 
 Env feeds the config field via default_factory; this module reads config, never env. The bare
-``ARTIFACT_DIR`` name is reserved for the RESOLVED LEAF (sandbox namespace var) — config picks the
+``ARTIFACT_DIR`` name is reserved for the RESOLVED LEAF (worker environment var) — config picks the
 ROOT, ``ARTIFACT_DIR`` is always the leaf.
 """
 

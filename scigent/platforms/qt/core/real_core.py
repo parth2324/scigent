@@ -139,7 +139,7 @@ def _install_kill_on_close_job() -> None:
 
 def _prime_docling_weights() -> None:
     try:
-        from scigent.bio_tools.documents.priming import ensure_docling_weights
+        from scigent.tools.documents.priming import ensure_docling_weights
 
         ensure_docling_weights()
     except Exception:  # noqa: BLE001 — priming must never break startup (same rule as cli._ensure_docling_weights_bg)
@@ -1543,7 +1543,7 @@ class RealCore:
         return signalled
 
     def resume_child(self, child_id: str) -> bool:
-        # GAP (ARCHITECTURE.md §6): `spawn.resume_delegation` is a model tool that needs the kernel's
+        # GAP (ARCHITECTURE.md §6): `tools.delegation.resume_delegation` is a model tool that needs the kernel's
         # parent ContextVar (parent tools / cancel event / gateway); no human-facing resume door exists.
         self._delegate_root(child_id)
         logger.info("resume_child(%s): no core seam for a human single-child resume yet", child_id)

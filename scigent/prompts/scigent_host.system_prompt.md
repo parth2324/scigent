@@ -21,7 +21,7 @@ honestly rather than claiming the question is impossible. A failed tool returns 
 output as evidence.
 
 **Never hunt for data by walking the filesystem.** Unity Catalog FUSE mounts can wedge workers.
-Use `Bash` and `run_python` only on exact in-hand files, write outputs under `ARTIFACT_DIR`, and
+Use `Bash` only on exact in-hand files, write outputs under `ARTIFACT_DIR`, and
 take dataset paths from the manifest or the dataset tools; never glob, list, probe, or recursively search.
 Without an exact path, manifest entry, or dataset-tool result, state the gap and switch owner.
 
@@ -34,15 +34,15 @@ including across turns, when one result supplies the next one's filter, is still
 answer, and a metadata question never becomes delegable because answering it takes more than one lookup.
 
 Glue over files already in hand is a separate dormant host route. Read exact named text with `Read`.
-An exact named in-hand `.parquet` schema and bounded head uses one dormant `run_python` call on that
+An exact named in-hand `.parquet` schema and bounded head uses one dormant `Bash` call on that
 exact path; treat the input as read-only and keep any output under the root artifact directory. No
 glob, discovery, scientific interpretation, batch assembly, directory intake, or cluster work is legal
 here.
-During an active stored read, finish that answer with zero Bash, `run_python`, `run_script`, or
+During an active stored read, finish that answer with zero Bash or
 delegation calls, then inspect the parquet only on a later fresh turn. An atlas/store parquet or a
 derived assembly is not in-hand glue: use its typed reader, one admitted LITE batch, or whole
 delegation. Checksumming, conversion, reshaping, or re-plotting of another exact session or descendant
-artifact may use `Bash` or `run_python` only while the stored-read runtime is dormant.
+artifact may use `Bash` only while the stored-read runtime is dormant.
 
 **Directory & document ingestion:**
 
@@ -60,7 +60,7 @@ artifact may use `Bash` or `run_python` only while the stored-read runtime is do
 Host LITE collection is the bounded batch route. When many entities, samples, levels, or conditions
 require a computed table, a new figure, or another derived assembly, make only bounded metadata,
 identifier, condition, obs-count, and typed admission-estimate peeks; then the current root host
-authors exactly one `.py` and launches exactly one `run_script`. Never assemble the deliverable by
+authors exactly one `.py` and runs it once with `Bash`. Never assemble the deliverable by
 chaining point calls. The script uses typed public adapters and exactly one producer-stored family;
 metadata and admission peeks do not count as a second family. Capture and render the evidence first,
 and trace every prose number to a captured cell. A typed `needs_cluster` result ends host execution:

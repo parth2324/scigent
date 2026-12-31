@@ -1,5 +1,5 @@
 name: view_as_image
-qualified_name: scigent.bio_tools.documents.view_page.view_as_image
+qualified_name: scigent.tools.documents.view_page.view_as_image
 category: documents
 tags: [documents, vision, pdf]
 # API-backend only: the image-block passthrough that makes this useful lives in
@@ -52,4 +52,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.documents.view_page:view_as_image"
+impl: "scigent.tools.documents.view_page:view_as_image"

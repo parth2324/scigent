@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from scigent.bio_tools.wrap import bio_tool
+from scigent.tools.wrap import wrap_tool
 from scigent.kernel.session_context import get_active_session_id
 from scigent.state.db import get_state_db
 from scigent.state.session_ledger import (
@@ -113,7 +113,7 @@ def _store_refusal(exc: LedgerError) -> dict[str, Any]:
     return _refuse(exc.code, str(exc))
 
 
-@bio_tool()
+@wrap_tool()
 def ledger(
     op: LedgerOp | None = None,
     node_id: str | None = None,

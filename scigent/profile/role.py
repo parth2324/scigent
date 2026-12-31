@@ -16,7 +16,7 @@ rule can distinguish "the operator chose ``developer``" from "the worker chose `
 distinguishing signal does not exist. Measured (SOFT-2372 step 1, 19 shapes executed in an isolated
 ``HOME``): a ``user``-role session reached ``developer`` by four independent routes — the supported
 CLI writer (no path in the command), an env var on any descendant (no marker, no write at all), 17
-raw marker-write shapes, and an in-process ``run_python`` write that traverses neither the write
+raw marker-write shapes, and an in-process Python write that traverses neither the write
 policy nor the command policy. A simulated command-pattern fix closed 14 of 23 recorded cases and
 missed the two cheapest routes.
 
@@ -127,7 +127,7 @@ def write_role_marker(config: ScigentConfig, role: str) -> Path:
     **The marker carries no authority.** It was previously documented as "a local capability flag,
     not an auth boundary (single-tenant install): whoever can write ``~/.scigent/role`` IS the
     install owner." That sentence was load-bearing and **false**: SOFT-2372 measured the worker's
-    ``Bash`` tool writing this file by 17 shapes, plus ``run_python`` writing it in-process, so the
+    ``Bash`` tool writing this file by 17 shapes, plus in-process Python writing it, so the
     worker qualified as "the install owner" under it. The marker is still worker-writable — closing
     that is SOFT-2440 (config root) and SOFT-2173 (in-process) — which is exactly why the boundary
     now lives in the **vocabulary** instead. Writing ``developer`` here is inert: it names no role,

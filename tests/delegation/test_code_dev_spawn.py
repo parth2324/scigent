@@ -30,6 +30,7 @@ from scigent.delegation import spawn
 from scigent.delegation.child_contract import ChildContract
 from scigent.permissions import access
 from scigent.permissions.access import AccessResolver
+from scigent.tools import delegation as delegation_tools
 from scigent.permissions.state import PermissionState
 from scigent.runtime import autonomy
 
@@ -193,7 +194,7 @@ def test_mode_zero_refuses_every_spawn(monkeypatch: pytest.MonkeyPatch, code_par
     monkeypatch.setattr(autonomy, "resolve", lambda sid, **kw: autonomy.ModeResolution(0, True, sid))
     _no_legacy(monkeypatch)
     monkeypatch.setattr(spawn, "_submit_fanout", lambda **kw: pytest.fail("mode 0 minted a child"))
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     for result in (_call_task("t"), _call_task("t", background=False), _call_parallel([{"task": "t"}])):
         assert result["ok"] is False and result["error"] == "autonomy_mode_forbids_delegation"
 
@@ -203,7 +204,7 @@ def test_depth_cap_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
 
     cap = ScigentConfig.from_env().max_delegation_depth
     monkeypatch.setattr(spawn, "_delegation_depth", lambda ctx: cap)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t", background=False)
     assert result["ok"] is False and result["error"] == "recursion_cap_exceeded"
 
@@ -213,18 +214,18 @@ def test_depth_cap_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _call_task(task: str, **kw: Any) -> dict[str, Any]:
     # Run in a fresh Context so no ContextVar a test sets leaks into the next.
-    return contextvars.copy_context().run(lambda: spawn.delegate_task(task_brief=task, **kw))
+    return contextvars.copy_context().run(lambda: delegation_tools.delegate_task(task_brief=task, **kw))
 
 
 def _call_parallel(briefs: list[Any]) -> dict[str, Any]:
-    return contextvars.copy_context().run(lambda: spawn.delegate_parallel(briefs=briefs))
+    return contextvars.copy_context().run(lambda: delegation_tools.delegate_parallel(briefs=briefs))
 
 
 def test_active_dir_dotdot_is_refused_synchronously(monkeypatch: pytest.MonkeyPatch, code_parent: Path) -> None:
     _no_legacy(monkeypatch)
     _fake_scope(monkeypatch)
     monkeypatch.setattr(spawn, "_submit_fanout", lambda **kw: pytest.fail("a refused brief was minted"))
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t", active_dir="../x")
     assert result["ok"] is False and result["error"] == "OUTSIDE_PARENT_SCOPE"
 
@@ -235,7 +236,7 @@ def test_background_task_is_a_width_one_fanout_inheriting_the_dir(
     _no_legacy(monkeypatch)
     _fake_scope(monkeypatch)
     seen = _capture_submit(monkeypatch)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t")
     assert result == {
         "ok": True,
@@ -258,8 +259,8 @@ def test_foreground_task_runs_as_a_synchronous_fanout(monkeypatch: pytest.Monkey
     seen = _capture_submit(monkeypatch)
     monkeypatch.setattr(d, "capacity_refusal", lambda capacity=None: None)
     monkeypatch.setattr(spawn, "_await_nested_children", lambda ids, **kw: None)
-    monkeypatch.setattr(spawn, "get_delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(delegation_tools, "get_delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t", background=False, active_dir="sub")
     assert result == {"ok": True, "child_session_id": "c0"}
     ((_idx, _brief, scope, _route),) = seen[0]["routed"]
@@ -271,7 +272,7 @@ def test_legacy_fanout_mode_refuses_code_dev_delegation(monkeypatch: pytest.Monk
     _no_legacy(monkeypatch)
     _fake_scope(monkeypatch)
     monkeypatch.setattr(spawn, "_submit_fanout", lambda **kw: pytest.fail("legacy mode reached the fan-out"))
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t")
     assert result["ok"] is False and result["error"] == "code_dev_requires_fanout" and result["rule"] == "R0"
     envelope = _call_parallel([{"task": "a"}])
@@ -286,7 +287,7 @@ def test_a_legacy_routed_persona_is_refused_not_run_inline(monkeypatch: pytest.M
     monkeypatch.setattr(
         spawn, "route_brief", lambda brief, **kw: spawn.BriefRoute(kw.get("brief_index", 0), "legacy", "R2", "fresh")
     )
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t", background=False)
     assert result["ok"] is False and result["error"] == "code_dev_requires_fanout" and result["rule"] == "R2"
 
@@ -297,7 +298,7 @@ def test_parallel_refuses_bad_dirs_per_brief_and_routes_the_rest(
     _no_legacy(monkeypatch)
     _fake_scope(monkeypatch)
     seen = _capture_submit(monkeypatch)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     envelope = _call_parallel([{"task": "a", "active_dir": "../x"}, {"task": "b", "active_dir": "sub"}, {"task": "c"}])
     assert envelope["ok"] is True and envelope["n_launched"] == 2
     assert [r["brief_index"] for r in envelope["refusals"]] == [0]
@@ -313,7 +314,7 @@ def test_non_code_parallel_still_uses_the_legacy_rail(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         spawn, "_launch_background_child", lambda **kw: launched.append(kw["task_brief"]) or {"ok": True}
     )
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     envelope = _call_parallel([{"task": "a"}])
     assert envelope["n_launched"] == 1 and launched == ["a"]
 
@@ -323,7 +324,7 @@ def test_a_non_code_child_carries_its_dir_and_contract_on_the_legacy_rail(
 ) -> None:
     monkeypatch.setenv("SCIGENT_FANOUT_MODE", "legacy")
     _fake_scope(monkeypatch, code_dev=False)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(spawn, "_run_one_brief", lambda **kw: seen.append(kw) or {"ok": True, "pending": True})
     monkeypatch.setattr(spawn, "_launch_background_child", lambda **kw: seen.append(kw) or {"ok": True})
@@ -342,7 +343,7 @@ def test_a_malformed_contract_is_refused_before_a_child_exists(
 ) -> None:
     _no_legacy(monkeypatch)
     _fake_scope(monkeypatch, code_dev=False)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", _ctx)
+    monkeypatch.setattr(spawn, "resolve_parent_context", _ctx)
     result = _call_task("t", contract={"access": [{"path": "x", "access": "write"}]})
     assert result["ok"] is False and result["error"] == "invalid_contract" and result["hint"]
     envelope = _call_parallel([{"task": "a", "contract": {"access": "x"}}])

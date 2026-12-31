@@ -16,7 +16,8 @@ from typing import Any
 import pytest
 import yaml
 
-from scigent.code_dev import file_tools, x4_adapters
+from scigent.code_dev import x4_adapters
+from scigent.tools.code_dev import file_tools
 from scigent.code_dev.authority import AccessView, Scope
 from scigent.code_dev.buffer.store import BufferStore
 from scigent.code_dev.buffer.types import (
@@ -28,7 +29,7 @@ from scigent.code_dev.buffer.types import (
     Unbufferable,
     WriteResult,
 )
-from scigent.code_dev.file_tools import (
+from scigent.tools.code_dev.file_tools import (
     INVALID_PATTERN,
     code_create,
     code_create_async,
@@ -59,7 +60,7 @@ from scigent.code_dev.interfaces import (
     Owner,
 )
 from scigent.code_dev.workspace.active_dir import make_active_dir
-from scigent.code_dev.workspace.cd_tool import CODE_DEV_UNAVAILABLE
+from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE
 from scigent.code_dev.workspace.context import bind_active_dir
 from scigent.code_dev.workspace.step_policy import StepBudget
 
@@ -514,12 +515,12 @@ def test_manifest_loads_volatile_capped(name: str) -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(file_tools.__file__).resolve().parents[1] / "tools" / "_bundled" / "code_dev" / f"{name}.yaml"
+    path = Path(file_tools.__file__).resolve().parents[1] / "_bundled" / "code_dev" / f"{name}.yaml"
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     m = ToolManifest.from_yaml_file(path)
     assert m.name == name
-    assert m.impl == f"scigent.code_dev.file_tools:{_MANIFESTS[name]}"
+    assert m.impl == f"scigent.tools.code_dev.file_tools:{_MANIFESTS[name]}"
     assert m.volatile is True and m.compute_class == "local"
     assert m.max_result_size_chars is not None and m.max_result_size_chars <= 24_000
     family_for(m.category)

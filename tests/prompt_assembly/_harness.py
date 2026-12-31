@@ -45,7 +45,7 @@ def _tool(name: str) -> Any:
 
 
 #: The host's delegation-capable tool surface (names only; L7b renders iff delegate_task is present).
-HOST_TOOL_NAMES = ("delegate_task", "delegate_parallel", "get_delegation_result", "run_python")
+HOST_TOOL_NAMES = ("delegate_task", "delegate_parallel", "get_delegation_result", "update_memory")
 
 
 def make_prompt_agent(

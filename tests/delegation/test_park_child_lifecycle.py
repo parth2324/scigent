@@ -77,16 +77,14 @@ def test_legacy_child_unwind_keeps_the_park(db: Any) -> None:
     assert res.outcome == "parked" and _status(db, "child") == park.PAUSED_QUOTA
 
 
-@pytest.mark.parametrize("stamp", ["outcome", "interrupted", "pending"])
+@pytest.mark.parametrize("stamp", ["outcome", "interrupted"])
 def test_spawn_stamps_never_overwrite_a_paused_row(db: Any, stamp: str) -> None:
     _add(db, "host")
     _add(db, "child", parent="host", status=park.PAUSED_MEMORY)
     if stamp == "outcome":
         spawn._stamp_child_outcome("child", status="completed", exit_reason="interrupted_by_user")
-    elif stamp == "interrupted":
-        spawn._stamp_child_interrupted("child")
     else:
-        spawn._stamp_child_pending("child")
+        spawn._stamp_child_interrupted("child")
     assert _status(db, "child") == park.PAUSED_MEMORY
 
 
@@ -155,11 +153,11 @@ class _FakeChild:
 
 def _resume_env(monkeypatch: pytest.MonkeyPatch, child: _FakeChild) -> None:
     gateway = types.SimpleNamespace(get_or_create_agent=lambda ctx: child)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", lambda: {"parent_session_id": "host", "gateway": gateway})
+    monkeypatch.setattr(spawn, "resolve_parent_context", lambda: {"parent_session_id": "host", "gateway": gateway})
     monkeypatch.setattr(spawn, "_autonomy_refusal", lambda ctx: None)
     monkeypatch.setattr(spawn, "_bind_child_stream_callbacks", lambda c: None)
     monkeypatch.setattr(spawn, "rearm_delegation_seatbelts", lambda c, **kw: None)
-    monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g, **kw: False)
+    monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g: None)
     monkeypatch.setattr(spawn, "_artifact_manifest_for_child", lambda *a, **kw: [])
 
 
@@ -171,7 +169,7 @@ def test_parked_child_resumes_with_its_checkpoint(db: Any, monkeypatch: pytest.M
     child = _FakeChild("child")
     _resume_env(monkeypatch, child)
 
-    out = spawn._resume_delegation_impl("child")
+    out = spawn.resume_delegation("child")
 
     assert out["ok"] is True and out["resumed"] is True and out["text"] == "done"
     assert _status(db, "child") == "active"  # unparked (the fake stamp leaves the outcome alone)
@@ -180,25 +178,12 @@ def test_parked_child_resumes_with_its_checkpoint(db: Any, monkeypatch: pytest.M
     assert park.CHECKPOINT_TITLE_PREFIX in prompt and "Parked as paused_quota" in prompt
 
 
-def test_parked_child_with_a_running_job_returns_to_waiting(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _add(db, "host")
-    _add(db, "child", parent="host", status=park.PAUSED_QUOTA)
-    child = _FakeChild("child")
-    _resume_env(monkeypatch, child)
-    monkeypatch.setattr(spawn, "_child_left_inflight_background_run", lambda sid: True)
-
-    out = spawn._resume_delegation_impl("child")
-
-    assert out["pending"] is True and out["status"] == "awaiting_background"
-    assert _status(db, "child") == "awaiting_background" and child.prompts == []
-
-
 def test_resume_is_refused_at_the_usage_limit(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _add(db, "host")
     _add(db, "child", parent="host", status=park.PAUSED_QUOTA)
     _resume_env(monkeypatch, _FakeChild("child"))
     monkeypatch.setattr(usage_governor, "admits_new_work", lambda: False)
-    out = spawn._resume_delegation_impl("child")
+    out = spawn.resume_delegation("child")
     assert out["error"] == "delegation_capacity" and _status(db, "child") == park.PAUSED_QUOTA
 
 

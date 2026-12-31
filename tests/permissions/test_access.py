@@ -27,6 +27,10 @@ def _n(p: Path) -> str:
     return os.path.normpath(str(p))
 
 
+def _writable(res: AccessResolver, sid: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(c.logical for c in res.reach(sid) if c.write))
+
+
 @pytest.fixture
 def tree(tmp_path: Path):
     dirs = {name: tmp_path / name for name in ("ws", "ext", "other", "pads")}
@@ -59,7 +63,7 @@ def test_scratchpad_and_active_dir_are_writable_outside_asks_a_root(tree) -> Non
     active.pop("root")  # no active dir: only the scratchpad remains, and relative paths land there
     assert not res.may_write("root", str(dirs["ws"] / "a.py"))
     assert res.may_write("root", "notes.md")
-    assert res.writable_roots("root") == (_n(Path(pads["root"])),)
+    assert _writable(res, "root") == (_n(Path(pads["root"])),)
 
 
 def test_project_and_session_contracts_add_up(tree) -> None:
@@ -71,8 +75,8 @@ def test_project_and_session_contracts_add_up(tree) -> None:
     assert res.check("root", str(dirs["ext"] / "x.txt"), write=True).verdict == "ask"  # read-only contract
     assert res.may_write("root", str(single))  # a single-file contract covers that file only
     assert res.check("root", str(dirs["other"] / "next.csv"), write=False).verdict == "ask"
-    assert set(res.readable_roots("root")) == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(dirs["ext"]), _n(single)}
-    assert set(res.writable_roots("root")) == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(single)}
+    assert {c.logical for c in res.reach("root")} == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(dirs["ext"]), _n(single)}
+    assert set(_writable(res, "root")) == {_n(Path(pads["root"])), _n(dirs["ws"]), _n(single)}
     assert res.revoke("project", "7", str(dirs["ext"]))
     assert res.check("root", str(dirs["ext"] / "x.txt"), write=False).verdict == "ask"
 
@@ -163,4 +167,4 @@ def test_process_resolver_uses_installed_ports(tmp_path: Path, monkeypatch: pyte
     b = PermissionBroker(PermissionState.memory(), BrokerPorts(ancestors=_ancestors))
     assert access.resolver(b).reach("root") == ()  # unwired ports grant nothing
     access.install_ports(active_dir_of=lambda _s: str(tmp_path), scratchpad_of=lambda _s: str(tmp_path / "pad"))
-    assert access.resolver(b).writable_roots("root") == (_n(tmp_path / "pad"), _n(tmp_path))
+    assert _writable(access.resolver(b), "root") == (_n(tmp_path / "pad"), _n(tmp_path))

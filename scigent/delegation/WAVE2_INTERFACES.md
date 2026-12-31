@@ -43,7 +43,7 @@ when a stub and this text disagree, the stub wins. Sources: plan §3.0–3.5, §
 |---|---|---|
 | **A** | Host persistent wiring (1.2–1.6, 1.8 consumer), host-side capacity, the live-host side of Q-11 | `scigent/model/providers/worker_process.py`, `scigent/model/providers/claude_code.py`, `scigent/model/router.py`, `scigent/gateway/runner.py`, `scigent/model/inflight.py`, `scigent/runtime/capacity.py`, `scigent/config.py` (the single owner for **all** new config fields), `scigent/onboarding.py` (doctor rows), `tests/conftest.py`, `tests/support/**`, `tests/worker_process/**`, `tests/provider/**`, new `tests/host_persistent/**` |
 | **B** | Fan-out process core | `scigent/delegation/fanout.py`, `scigent/delegation/fanout_prompts.py`, new `scigent/delegation/prompts/{fanout_coordinator,fanout_delegation_stub,fanout_dispatch,host_single_dispatch}.md`, new `tests/fanout/**` |
-| **C** | Gating and S1 binding | `scigent/delegation/fanout_gate.py`, new `scigent/bio_tools/dispatch_binding.py`, `scigent/bio_tools/mcp_server.py`, `scigent/kernel/gates.py`, new `tests/fanout_gate/**` |
+| **C** | Gating and S1 binding | `scigent/delegation/fanout_gate.py`, new `scigent/tools/dispatch_binding.py`, `scigent/tools/mcp_server.py`, `scigent/kernel/gates.py`, new `tests/fanout_gate/**` |
 | **D** | Spawn-path integration, DB and UI transport | `scigent/delegation/spawn.py`, `stop_registry.py`, `query.py`, `fanout_bridge.py`, `child_streams.py`, new `scigent/delegation/fanout_sink.py`, `scigent/state/db.py`, `scigent/state/models.py`, `alembic/versions/<new wave-2 revision>` (**the only** new revision: the `worker_processes` table for A is included in it), `scigent/platforms/web/child_sessions.py`, `scigent/platforms/web/activity.py`, `scigent/platforms/web/child_stream.py`, new `scigent/platforms/web/session_updates_hub.py`, frontend `src/lib/sessionUpdatesSocket.ts`, `src/hooks/SessionUpdatesProvider.tsx` and the Agents-panel store consumer, `tests/fanout_bridge/**`, new `tests/spawn_fanout/**`, new `tests/integration/test_wave2_*.py` |
 | **E** | Prompt seam and agent definitions | `scigent/kernel/agent.py`, new `scigent/kernel/prompt_assembly.py`, `scigent/delegation/agent_defs.py`, new `scigent/delegation/prompts/child_brief_prefix.md`, `scigent/prompts/**`, new `tests/prompt_assembly/**` |
 
@@ -55,13 +55,13 @@ Cross-cutting files (only the owner edits them; other workstreams send requests)
 | `runner.py` | A | A adds calls to `fanout.on_host_interrupt` (inside `interrupt`, before the provider interrupt) and `fanout.run_turn_epilogue` (at the end of `run_turn`, under `lock_for`). Both already exist as flags-off no-ops, so they can be wired now. |
 | `agent.py` | E | The public methods in §6.5, consumed by C and D. A must **not** edit agent.py: the live and one-shot decision is provider-side (§3.1). |
 | `db.py` / `models.py` / alembic | D | A's `worker_processes` API (§3.3) |
-| `mcp_server.py` | C | A and D pass `dispatch_resolver` into `build_bio_mcp_server` / `_build_mcp_servers` |
+| `mcp_server.py` | C | A and D pass `dispatch_resolver` into `build_mcp_server` / `_build_mcp_servers` |
 | `app.py` | Qt workflow (off-limits) | D's 15-line WS hub drain, requested via `cross_owner_edits` (§7.4) |
 | `tests/support/**`, `tests/conftest.py` | A | Other workstreams put fixtures in their own `tests/<area>/conftest.py` |
 
 ## 3. Shared types (create first; everyone imports them)
 
-### 3.1 `scigent/bio_tools/dispatch_binding.py` (owned by C; must land first, at about 60 lines)
+### 3.1 `scigent/tools/dispatch_binding.py` (owned by C; must land first, at about 60 lines)
 
 ```python
 @dataclass(frozen=True)

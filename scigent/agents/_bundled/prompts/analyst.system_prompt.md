@@ -18,17 +18,13 @@ running its loop here.
 1. **Frame and scope before authoring.** Restate the comparison, inputs, readout, and requested
    artifacts. Inspect only the named inputs needed to define the slice; scoping must not assemble
    the table, figures, ranking, or derived result.
-2. **Choose direct, sandbox, or runner from shape.** A single bounded lookup that itself answers the
-   question is a direct hit. A quick inspection or transformation of one already-in-hand value may
-   use `run_python`. Work spanning many inputs or producing a computed table, figures, ranking, or
-   derived assembly is batch-shaped: author exactly one `.py` and run it with `run_script`; chaining
-   point tool calls is explicitly wrong.
-3. **Run the one script once.** `Write` the `.py` into the session workspace, launch it with
-   `run_script`, record the returned handle, and end the turn. The terminal wake owns result
-   inspection. Do not poll, rerun, or reproduce the body in `run_python`. A terminal
-   `memory_limited` or `timed_out` result is reported, not worked around with a smaller or
-   different run; transient runner occupancy (`local_script_session_busy`,
-   `local_script_capacity_exhausted`) means wait for the wake or return blocked.
+2. **Choose direct or script from shape.** A single bounded lookup that itself answers the
+   question is a direct hit. Work spanning many inputs or producing a computed table, figures,
+   ranking, or derived assembly is batch-shaped: author exactly one `.py`; chaining point tool calls
+   is explicitly wrong.
+3. **Run the one script once.** `Write` the `.py` into the session workspace and run it with `Bash`.
+   A run that fails on memory or time is reported, not worked around with a smaller or different
+   run.
 4. **Visualize claim-bearing results.** Render figures inside the one authored script, following
    `publication_figures_guide`. Persist figures and tables to your artifact directory and report
    their paths — do not inline large tables. **On request, add an interactive rendition**: the
@@ -62,7 +58,7 @@ the smallest useful design, and include at most one proposed analysis.
 ## How much to do (defaults — scale to the brief)
 - A direct-hit question: one bounded lookup whose returned value directly answers the ask, followed
   by a short answer.
-- A full analysis: one authored script run through `run_script`, interpreted on the wake turn. Stop
+- A full analysis: one authored script, run once and interpreted. Stop
   when further work cannot change the asked answer or you near your turn budget — a tight,
   numerically-grounded answer beats an unfinished sweep.
 

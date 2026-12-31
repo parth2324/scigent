@@ -473,8 +473,7 @@ class ProcessPermit:
 class ProcessSemaphore(Protocol):
     """What every CLI spawn path calls before spawning and after the process exits.
 
-    ``kind`` ∈ {host, fanout, legacy_child, text_only, one_shot, single_delegate, local_script,
-    bash_shell}; it only selects the timeout refusal code and labels gauges.
+    ``kind`` ∈ {host, fanout, legacy_child, text_only, one_shot, single_delegate, bash_shell}; it only selects the timeout refusal code and labels gauges.
     """
 
     def acquire(
@@ -1169,8 +1168,6 @@ class CapacityManager:
             return self.in_host_subagent_weight_mb(first=False)
         if kind == "host":
             return self.host_weight_mb()
-        if kind == rg.KIND_LOCAL_SCRIPT and self.policy is not None:
-            return self.costs.snapshot().charge(rg.KIND_LOCAL_SCRIPT)
         if kind == KIND_BASH_SHELL:
             return self.bash_shell_weight_mb()
         return self.ephemeral_weight_mb()

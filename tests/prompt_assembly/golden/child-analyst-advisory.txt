@@ -71,17 +71,13 @@ running its loop here.
 1. **Frame and scope before authoring.** Restate the comparison, inputs, readout, and requested
    artifacts. Inspect only the named inputs needed to define the slice; scoping must not assemble
    the table, figures, ranking, or derived result.
-2. **Choose direct, sandbox, or runner from shape.** A single bounded lookup that itself answers the
-   question is a direct hit. A quick inspection or transformation of one already-in-hand value may
-   use `run_python`. Work spanning many inputs or producing a computed table, figures, ranking, or
-   derived assembly is batch-shaped: author exactly one `.py` and run it with `run_script`; chaining
-   point tool calls is explicitly wrong.
-3. **Run the one script once.** `Write` the `.py` into the session workspace, launch it with
-   `run_script`, record the returned handle, and end the turn. The terminal wake owns result
-   inspection. Do not poll, rerun, or reproduce the body in `run_python`. A terminal
-   `memory_limited` or `timed_out` result is reported, not worked around with a smaller or
-   different run; transient runner occupancy (`local_script_session_busy`,
-   `local_script_capacity_exhausted`) means wait for the wake or return blocked.
+2. **Choose direct or script from shape.** A single bounded lookup that itself answers the
+   question is a direct hit. Work spanning many inputs or producing a computed table, figures,
+   ranking, or derived assembly is batch-shaped: author exactly one `.py`; chaining point tool calls
+   is explicitly wrong.
+3. **Run the one script once.** `Write` the `.py` into the session workspace and run it with `Bash`.
+   A run that fails on memory or time is reported, not worked around with a smaller or different
+   run.
 4. **Visualize claim-bearing results.** Render figures inside the one authored script, following
    `publication_figures_guide`. Persist figures and tables to your artifact directory and report
    their paths — do not inline large tables. **On request, add an interactive rendition**: the
@@ -115,7 +111,7 @@ the smallest useful design, and include at most one proposed analysis.
 ## How much to do (defaults — scale to the brief)
 - A direct-hit question: one bounded lookup whose returned value directly answers the ask, followed
   by a short answer.
-- A full analysis: one authored script run through `run_script`, interpreted on the wake turn. Stop
+- A full analysis: one authored script, run once and interpreted. Stop
   when further work cannot change the asked answer or you near your turn budget — a tight,
   numerically-grounded answer beats an unfinished sweep.
 
@@ -189,12 +185,12 @@ LITE output is exploratory only and cannot silently become claim evidence. Promo
 
 FULL is the existing contract below, unchanged. Its application preamble and every following section through `Reporting negative and stopping results` remain mandatory.
 
-Apply this contract to scientific-analysis scripts (local/sandbox/subprocess). Only closed, verified, atomically promoted final files are durable. Experimental-unit and replicate rules remain in the always-loaded `methodological_constraints` reference card.
+Apply this contract to scientific-analysis scripts (local or subprocess). Only closed, verified, atomically promoted final files are durable. Experimental-unit and replicate rules remain in the always-loaded `methodological_constraints` reference card.
 
 ## Declared store access
 
 - **Declare by identity.** Declare every dataset input by stable catalog identity and treat its `access_contract` as the authority for how the store is queried.
-- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters and reuse `sctahoe`/`scigent.bio_tools`; never pass the contracted descriptor's `path` to a raw reader.
+- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters and reuse `sctahoe`/`scigent.tools`; never pass the contracted descriptor's `path` to a raw reader.
 - **Audit exceptional raw I/O.** Use alias-scoped `raw_io_reason` only when no existing primitive can express the required novel computation, and record the specific reason in the declaration.
 
 ## Run-completion checklist
@@ -232,7 +228,7 @@ Predeclare fan-out IDs, required artifacts/gates, and minimum useful coverage. U
 
 Before authoring any new figure code, call `load_skill(name="publication_figures_guide")`. Continue only after the full guide loads successfully. Import `scigent.plotting` for style, palette, sizes, saving, and title verification; do not inline rcParams. If `load_skill` is unavailable or the guide load fails, do not author or execute the figure portion; report it blocked. Pre-built plotting adapters remain governed by their own tool contracts; this duty applies to authored figure code and does not create a `governs_tools` claim.
 
-The owning prompt chooses direct, sandbox, or runner from answer shape before authoring; this contract never chooses the venue. For a quick sandbox transformation, use the existing `run_python` namespace contract. For runner-admitted work, put `CONFIG` in the authored file and use the runner-provided `ARTIFACT_DIR` and `OUTPUT_DIR`.
+The owning prompt chooses a direct lookup or an authored script from answer shape before authoring; this contract never chooses the venue. Put `CONFIG` in the authored file and write under `ARTIFACT_DIR`.
 
 Before analysis, fill one `CONFIG` as the single source for the seed, endpoint/sign, doses, time points, cohort filters, signature version/direction, and statistics including explicit model parameters, every threshold, and multiple-testing family; use no unexplained analysis literals. Seed every stochastic library used from `CONFIG`; recording the seed captures the stochastic input, not bit-identical results across environments. Write `ARTIFACT_DIR/session_info.json` with `CONFIG`, runtime/package versions, and explicit model parameters through mechanism 3, and put its verified path in `outputs`; the script must rerun from a clean session without hidden state. For FDR, follow `methodological_constraints`' “pass the threshold explicitly” rule. Dose/cohort filters must retain vehicle/DMSO or the plan-declared negative-control rows in saved tidy outputs.
 

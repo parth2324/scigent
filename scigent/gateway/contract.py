@@ -337,8 +337,7 @@ class Gateway(Protocol):
 
     def background_activity(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Per-session background activity (SOFT-1832 / design §4.3): this session's delegate children
-        + local script runs as transport-neutral, ``kind``-tagged (``"delegate"`` /
-        ``"local_script"``) dicts, newest-first, capped at ``limit``. Distinct from the fleet
+        as transport-neutral, ``kind="delegate"`` dicts, newest-first, capped at ``limit``. Distinct from the fleet
         :meth:`live_activity` — this is per-session and covers durable background work, not the live
         span. Strictly read-only. The web adapter maps these neutral rows to the omnigent
         ChildSessionSummary shape the SubagentsPanel renders; the in-process gateway reads the state DB,
@@ -347,8 +346,7 @@ class Gateway(Protocol):
 
         Each row promises these neutral keys (the mapper depends on *these*, not on ``SELECT *``
         incidentals): a ``delegate`` row → ``kind, id, active_agent_id, exit_reason, spawn_kind,
-        started_at``; ``local_script`` rows carry the fields :meth:`StateDB.background_activity`
-        documents. Rows are sorted newest-first."""
+        started_at``. Rows are sorted newest-first."""
         ...
 
     def session_activity(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -363,8 +361,7 @@ class Gateway(Protocol):
         ``kind='self', id, active_agent_id, current_span, status``; a live-enriched ``delegate`` row
         adds ``current_span`` (the tool it is running this instant, or ``None``), ``live_status``
         (``'running'``/``'idle'``/``None`` when off the fleet view) and ``last_message_preview`` (its
-        latest message, ``None`` when it has none yet); ``local_script`` rows are unchanged (not
-        sessions — no live span, no transcript). Distinct from the durable :meth:`background_activity`
+        latest message, ``None`` when it has none yet). Distinct from the durable :meth:`background_activity`
         (no self row, no live coupling — that read still feeds the ``list_background_activity`` agent
         tool) and the global :meth:`live_activity` (whole fleet, not this session's tree). The web
         adapter maps these rows to the ChildSessionSummary SubagentsPanel shape; the daemon client

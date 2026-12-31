@@ -446,7 +446,7 @@ def test_config_rejects_malformed_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_code_refactor_name_matches_its_implementation() -> None:
-    from scigent.code_dev.graph.tools_edit import CODE_REFACTOR
+    from scigent.tools.code_dev.tools_edit import CODE_REFACTOR
     from scigent.permissions import policy
 
     assert policy._CODE_REFACTOR == CODE_REFACTOR

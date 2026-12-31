@@ -261,10 +261,10 @@ def test_fanout_child_dispatch_ctx_publishes_the_childs_values() -> None:
             spawn.set_parent_context(parent_session_id=self.session_id, parent_tools=[], cancel_event=cancel)
 
     ctx = spawn._child_dispatch_ctx("CHILD", _Child())
-    parent = ctx.run(spawn._resolve_parent_context)
+    parent = ctx.run(spawn.resolve_parent_context)
     assert parent["parent_session_id"] == "CHILD" and parent["cancel_event"] is cancel
     assert ctx.run(active_session_id.get) == "CHILD"
-    assert spawn._resolve_parent_context()["parent_session_id"] == "HOST"  # the host's own ctx untouched
+    assert spawn.resolve_parent_context()["parent_session_id"] == "HOST"  # the host's own ctx untouched
     # One home: the kernel's per-send publish is the method the fan-out path reuses.
     src = inspect.getsource(ScigentAgent._call_llm)
     assert "self.publish_worker_dispatch_context()" in src and "set_parent_context(" not in src

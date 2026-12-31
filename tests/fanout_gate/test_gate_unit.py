@@ -181,7 +181,7 @@ async def test_out_of_scope_host_only_and_nested_dispatch_are_denied() -> None:
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
     cases = {
         "Write": DENY_OUT_OF_SCOPE,
-        "mcp__scigent_tools__run_python": DENY_OUT_OF_SCOPE,
+        "mcp__scigent_tools__analyze": DENY_OUT_OF_SCOPE,
         "mcp__other_server__x": DENY_OUT_OF_SCOPE,
         # X3: no longer a blanket one-level deny; a child without the depth grant is simply out of scope.
         "mcp__scigent_tools__delegate_task": DENY_OUT_OF_SCOPE,

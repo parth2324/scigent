@@ -21,7 +21,7 @@ from scigent.code_dev.interfaces import (
     dir_key,
 )
 from scigent.code_dev.session_dir import ActiveDirView, SessionDirectory
-from scigent.code_dev.workspace import cd_tool
+from scigent.tools.code_dev import cd_tool
 from scigent.code_dev.workspace.active_dir import make_active_dir
 from scigent.permissions.access import AccessResolver
 from scigent.permissions.state import PermissionState

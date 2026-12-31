@@ -530,7 +530,7 @@ class ModelRouter:
         Reads ONLY ``os.environ`` (free, no network, no resolver/Secrets-Manager call), covering
         the env vars ``build_identity_denylist`` gathers from the environment: the Claude Code
         worker OAuth token (the shapeless value this layer exists for), the config-named
-        API keys, the bio_tools keys, and the DB password env var. The raw values are NEVER stored
+        API keys, the tools keys, and the DB password env var. The raw values are NEVER stored
         or logged — only their combined SHA-256 digest, which is opaque. A change in ANY tracked
         value flips the digest, which is what triggers a rebuild in ``_maybe_refresh_identity``.
 

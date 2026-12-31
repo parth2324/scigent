@@ -1,5 +1,5 @@
 name: linear_file_issue
-qualified_name: scigent.bio_tools.linear.linear_file_issue
+qualified_name: scigent.tools.linear.linear_file_issue
 category: meta
 tags: [meta, feedback, linear, bug_report, feature_request]
 semantic_description: >
@@ -52,4 +52,4 @@ requires_packages: []
 always_available: false  # an egress tool on every persona's floor would void D4 (SOFT-2861 A8)
 mcp_server: null
 version: "1.1.0"
-impl: "scigent.bio_tools.linear:linear_file_issue"
+impl: "scigent.tools.linear:linear_file_issue"

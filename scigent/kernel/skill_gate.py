@@ -38,14 +38,14 @@ SKILL_MANUAL_MAX_CHARS = 65_000
 # ``scigent.state.transcript`` because the human-facing projections that must STRIP it cannot import
 # the kernel.
 SKILL_INJECTION_FRAME = SKILL_MANUAL_FRAME
-# Tools no procedure governs, by construction rather than by curation gap: the four shared hubs, plus
+# Tools no procedure governs, by construction rather than by curation gap: the shared ``load_skill`` hub, plus
 # every INTERNAL mechanism wire. ``EXEMPT_TOOL_NAMES`` is SOURCED, not re-listed — the same reason
 # ``session_host/activity.is_internal_mechanism_tool`` sources it: a future internal wire is covered
 # the moment it is exempted, instead of quietly acquiring a governance question it can never answer.
 # ``expand_tool_result`` (the k4/k8 cache drill) is the live case — asking which skill governs the
 # kernel re-revealing a result it already holds is a category error, and it fired a fail-open warning
 # on every drill.
-UNGOVERNED_HUBS = frozenset({"run_python", "get_variables", "load_skill"}) | EXEMPT_TOOL_NAMES
+UNGOVERNED_HUBS = frozenset({"load_skill"}) | EXEMPT_TOOL_NAMES
 
 SkillGateAction = Literal["present", "deliver", "claimed", "unmapped", "unavailable"]
 

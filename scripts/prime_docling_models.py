@@ -24,7 +24,7 @@ Usage:
 
 ``--output-dir`` defaults to ``$DOCLING_ARTIFACTS_PATH`` then
 ``~/.scigent/docling_models``. After priming, export ``DOCLING_ARTIFACTS_PATH``
-to the printed path so ``scigent/bio_tools/documents/_pdf.py`` runs fully offline
+to the printed path so ``scigent/tools/documents/_pdf.py`` runs fully offline
 (it sets ``HF_HUB_OFFLINE=1`` when that env var is present).
 """
 
@@ -35,9 +35,9 @@ import logging
 import os
 from pathlib import Path
 
-# The priming logic lives in the package (scigent/bio_tools/documents/priming.py) so it is importable
+# The priming logic lives in the package (scigent/tools/documents/priming.py) so it is importable
 # by the startup hook (ensure_docling_weights); this script is a thin CLI over it.
-from scigent.bio_tools.documents.priming import _default_output_dir, prime_models
+from scigent.tools.documents.priming import _default_output_dir, prime_models
 
 
 def main() -> int:

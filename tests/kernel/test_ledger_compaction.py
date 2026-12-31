@@ -306,11 +306,11 @@ def test_reinjected_block_is_the_folded_top_level() -> None:
         )
         for i in range(1, 9)
     ]
-    group = _node("00000000ff", "8 tool steps: run_python ×8", parent=goal.node_id, kind="group", seq=50).model_copy(
+    group = _node("00000000ff", "8 tool steps: Bash ×8", parent=goal.node_id, kind="group", seq=50).model_copy(
         update={"source_kind": "fold"}
     )
     block = compression.render_ledger_block(_shell(_view(goal, *members, group)))
-    assert "[group 00000000ff] 8 tool steps: run_python ×8 (+8 folded)" in block
+    assert "[group 00000000ff] 8 tool steps: Bash ×8 (+8 folded)" in block
     assert "hidden step" not in block
 
 

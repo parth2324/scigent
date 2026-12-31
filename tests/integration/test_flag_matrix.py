@@ -223,7 +223,7 @@ def test_flag_matrix_cell(
     tool_results: list[dict[str, Any]] = []
 
     def delegate_parallel(args: dict[str, Any]) -> str:
-        out = h.spawn.delegate_parallel(briefs=args["briefs"])
+        out = h.tools.delegate_parallel(briefs=args["briefs"])
         tool_results.append(out)
         return json.dumps(out, default=str)
 

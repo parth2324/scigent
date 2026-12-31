@@ -1,7 +1,7 @@
 name: memory_tool
 mode: chat
 per_turn_timeout_s: 240
-# LIVE behavioral suite for the `memory` bio-tool (SOFT-2105 audit). Drives a real
+# LIVE behavioral suite for the `memory` tool (SOFT-2105 audit). Drives a real
 # scigent_host agent through the full memory lifecycle — proactive save, explicit add,
 # recall-by-gist (search), the NEW `list` action, dedup, replace, remove, the
 # zombie-fact discovery invariant, and a skip-trivial negative. `memory` is

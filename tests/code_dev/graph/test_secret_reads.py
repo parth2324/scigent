@@ -13,12 +13,12 @@ import pytest
 
 from scigent.code_dev import x4_adapters
 from scigent.code_dev.authority import AccessView, Scope
-from scigent.code_dev.file_tools import SECRET_DENIED_CODE
-from scigent.code_dev.graph import tools_read
+from scigent.tools.code_dev.file_tools import SECRET_DENIED_CODE
+from scigent.tools.code_dev import tools_read
 from scigent.code_dev.graph.disk_source import DiskTextSource
 from scigent.code_dev.graph.mcp_stdio import GraphReadTools
 from scigent.code_dev.graph.service import GraphService
-from scigent.code_dev.graph.tools_read import GraphReader
+from scigent.tools.code_dev.tools_read import GraphReader
 from scigent.kernel.secret_paths import SECRET_DENIED
 
 SID = "sess_graph_secret"

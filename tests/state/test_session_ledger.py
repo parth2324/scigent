@@ -345,10 +345,10 @@ def test_fork_copy_after_a_turn_with_tool_audits_copies_no_machine_nodes(db: Sta
     add_session(db, "a1", last_turn_id=0)
     add_session(db, "afork")
     ask = add_message(db, "a1", role="user", turn_id=3, text="Ask X")
-    add_tool_audit(db, "a1", tool_name="run_python", turn_id=3)
+    add_tool_audit(db, "a1", tool_name="Bash", turn_id=3)
     tail = add_message(db, "a1", role="assistant", turn_id=3, text="done")
     add_message(db, "a1", role="user", turn_id=4, text="Ask Y")
-    add_tool_audit(db, "a1", tool_name="run_python", turn_id=4)
+    add_tool_audit(db, "a1", tool_name="Bash", turn_id=4)
     record_session_ledger(db, "a1", stage="tool_batch")
     assert db.get_ledger_view("a1").nodes == ()
     note = db.add_ledger_node("a1", _req("kept", kind="note", anchor_turn_id=3, anchor_message_id=ask))
@@ -395,7 +395,7 @@ def test_fork_copy_none_watermark_copies_all(db: StateDB) -> None:
 def test_sources_are_session_keyed_and_skip_recorded_refs(db: StateDB) -> None:
     ask = add_message(db, "s1", role="user", turn_id=1, text="Is X driving Y?")
     add_message(db, "s1", role="assistant", turn_id=1, text="done")  # assistant rows are not sources
-    audit = add_tool_audit(db, "s1", tool_name="run_script", turn_id=1)
+    audit = add_tool_audit(db, "s1", tool_name="Bash", turn_id=1)
     add_tool_audit(db, "s1", tool_name="ledger", turn_id=1)  # never echoes itself
     sources = db.load_session_ledger_sources("s1")
     assert [(s["source_kind"], s["source_ref"]) for s in sources] == [
@@ -405,7 +405,7 @@ def test_sources_are_session_keyed_and_skip_recorded_refs(db: StateDB) -> None:
     message = sources[0]
     assert message["source_id"] == message["source_ref"] and message["turn_id"] == 1
     assert message["message_id"] == ask and message["text"] == "Is X driving Y?"
-    assert sources[1]["tool_name"] == "run_script" and sources[1]["effective_ok"] is True
+    assert sources[1]["tool_name"] == "Bash" and sources[1]["effective_ok"] is True
     db.add_ledger_node("s1", _req("Is X driving Y?", source_kind="user", source_ref=f"message:{ask}"))
     assert [s["source_ref"] for s in db.load_session_ledger_sources("s1")] == [f"tool_audit:{audit}"]
     assert db.load_session_ledger_sources("s2") == []
@@ -543,7 +543,7 @@ def _goal_with_tool_results(db: StateDB, session_id: str = "s1", count: int = 23
         db.add_ledger_node(
             session_id,
             _req(
-                f"{'run_python' if i % 2 else 'read_file'} succeeded",
+                f"{'Bash' if i % 2 else 'read_file'} succeeded",
                 kind="result",
                 parent_id=goal.node_id,
                 source_kind="tool",
@@ -754,7 +754,7 @@ def _random_store_ledger(db: StateDB, session_id: str, seed: int) -> list[str]:
             )
         elif roll < 0.8:
             goal = goals[-1] if rnd.random() < 0.8 else rnd.choice(goals)
-            name = rnd.choice(["bash", "read_file", "run_python"])
+            name = rnd.choice(["bash", "read_file", "Bash"])
             outcome = "failed" if rnd.random() < 0.2 else "succeeded"
             db.add_ledger_node(
                 session_id,

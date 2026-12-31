@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from scigent.bio_tools import mcp_server as ms
-from scigent.bio_tools.wrap import prepare_tool_args
+from scigent.tools import mcp_server as ms
+from scigent.tools.wrap import prepare_tool_args
 from scigent.kernel import gates
 
 _PNG = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
@@ -117,7 +117,7 @@ def test_image_tool_failure_envelope_takes_the_text_tail_once() -> None:
 
 
 def test_parked_advisory_rides_the_result_of_its_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scigent.bio_tools import dispatch_binding
+    from scigent.tools import dispatch_binding
 
     monkeypatch.setattr(dispatch_binding, "current_tool_use_id", lambda: "toolu_1")
     gates.park_worker_advisory("toolu_1", "check the units")
@@ -130,7 +130,7 @@ def test_parked_advisory_rides_the_result_of_its_call(monkeypatch: pytest.Monkey
 
 
 def test_advisory_is_not_attached_to_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scigent.bio_tools import dispatch_binding
+    from scigent.tools import dispatch_binding
 
     monkeypatch.setattr(dispatch_binding, "current_tool_use_id", lambda: "toolu_2")
     gates.park_worker_advisory("toolu_2", "advice")

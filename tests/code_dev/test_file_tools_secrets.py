@@ -13,11 +13,12 @@ from typing import Any
 
 import pytest
 
-from scigent.code_dev import file_tools, x4_adapters
+from scigent.code_dev import x4_adapters
+from scigent.tools.code_dev import file_tools
 from scigent.code_dev.authority import AccessView, Scope
 from scigent.code_dev.buffer.store import BufferStore
 from scigent.code_dev.buffer.types import FlushOutcome
-from scigent.code_dev.file_tools import SECRET_DENIED_CODE, code_read_async, code_search_async, list_dir_async
+from scigent.tools.code_dev.file_tools import SECRET_DENIED_CODE, code_read_async, code_search_async, list_dir_async
 from scigent.code_dev.interfaces import BarrierOutcome, FlushTicket, Owner
 from scigent.code_dev.workspace.active_dir import make_active_dir
 from scigent.kernel.secret_paths import SECRET_DENIED

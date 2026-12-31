@@ -50,16 +50,16 @@ def _flags_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("mode", ["legacy", "fresh"])
 def test_briefs_schema_is_wave1_bytes(mode: str) -> None:
-    from scigent.delegation import spawn
+    from scigent.tools import delegation as delegation_tools
 
-    assert json.dumps(spawn.delegate_parallel_briefs_schema(mode)) == json.dumps(WAVE1_BRIEFS_SCHEMA)
+    assert json.dumps(delegation_tools.delegate_parallel_briefs_schema(mode)) == json.dumps(WAVE1_BRIEFS_SCHEMA)
 
 
 @pytest.mark.parametrize("mode", ["auto", "fork"])
 def test_briefs_schema_adds_context_only_for_inherit_capable_modes(mode: str) -> None:
-    from scigent.delegation import spawn
+    from scigent.tools import delegation as delegation_tools
 
-    schema = spawn.delegate_parallel_briefs_schema(mode)
+    schema = delegation_tools.delegate_parallel_briefs_schema(mode)
     props = schema["items"]["properties"]
     assert list(props) == ["task", "persona", "tool_allowlist", "active_dir", "contract", "context"]
     assert props["context"]["enum"] == ["fresh", "inherit"]
@@ -67,9 +67,9 @@ def test_briefs_schema_adds_context_only_for_inherit_capable_modes(mode: str) ->
 
 
 def test_advertised_schema_at_default_env_is_wave1() -> None:
-    from scigent.delegation import spawn
+    from scigent.tools import delegation as delegation_tools
 
-    assert spawn.delegate_parallel.input_schema["properties"]["briefs"] == WAVE1_BRIEFS_SCHEMA
+    assert delegation_tools.delegate_parallel.input_schema["properties"]["briefs"] == WAVE1_BRIEFS_SCHEMA
 
 
 def test_delegate_parallel_flags_off_never_routes(monkeypatch: pytest.MonkeyPatch) -> None:

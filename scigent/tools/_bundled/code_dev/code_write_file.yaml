@@ -1,5 +1,5 @@
 name: code_write_file
-qualified_name: scigent.code_dev.file_tools.code_write_file
+qualified_name: scigent.tools.code_dev.file_tools.code_write_file
 category: meta
 tags: [code_dev, files, write]
 semantic_description: >
@@ -34,4 +34,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.file_tools:code_write_file"
+impl: "scigent.tools.code_dev.file_tools:code_write_file"

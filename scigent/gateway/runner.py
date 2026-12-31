@@ -26,14 +26,14 @@ from pydantic import BaseModel
 from scigent.agents.registry import effective_tool_scope, get_agents_registry
 from scigent.config import ScigentConfig
 from scigent.delegation.child_events import CHILD_FINISHED, ChildFinishedEvent
-from scigent.delegation.query import is_stopped_exit_reason, partial_result_descriptor, terminal_status
+from scigent.delegation.query import is_stopped_exit_reason
 
 # SOFT-2464 cold-restore: the capability profile a rehydrated bounded delegate is rebuilt with — the
 # SAME value _adhoc_child_manifest stamps at spawn. Module-level (not function-scope) so a rename in
 # spawn surfaces as an ImportError at gateway init, not only when a cold-restore path first runs
 # (PR #487 review). spawn imports agent only lazily, so this does not reintroduce the delegation↔agent
 # cycle runner already sits downstream of.
-from scigent.delegation.spawn import _ADHOC_CHILD_PROFILE, _background_summary
+from scigent.delegation.spawn import _ADHOC_CHILD_PROFILE
 from scigent.gateway.contract import BusyMode, GatewaySnapshot, TranscriptPage
 from scigent.gateway.events import REVIEW_ESCALATED, WAKE_FINISHED, ReviewEscalatedEvent, WakeFinishedEvent
 from scigent.gateway.ingress import MessageAdmission, SessionIngressCoordinator, SessionLifecycleToken
@@ -203,23 +203,6 @@ _SHUTDOWN_SWEEP_TIMEOUT_S = 5.0
 #: manifest dropped into the bundled home copy under one of the names from retroactively
 #: re-privileging children already on disk. Registry membership is not durable provenance.
 _NON_AUTHORITATIVE_DELEGATE_PERSONAS = frozenset({"scigent_host", "delegated_worker"})
-
-#: The NON-terminal park state a delegate child waits for a background wake in. The gate
-#: ``_maybe_deliver_pending_delegate`` keys on: only a row in one of these has an undelivered
-#: parent fold that this path owns. See ``Session_`` in ``scigent/state/models.py`` for the full
-#: ``sessions.status`` contract.
-_PARKED_DELEGATE_STATUSES = frozenset({"awaiting_background"})
-
-#: A delegate's own TERMINAL outcome statuses — stamped ONCE at completion by
-#: ``StateDB.set_session_outcome`` / the parked-delivery CAS, and by construction already delivered
-#: to the parent. These, and ONLY these, mean "this child is genuinely done".
-#:
-#: Deliberately excludes every other non-parked value, because "not parked" is NOT "finished":
-#: ``interrupted`` is RESUMABLE (``resume_delegation`` requires it exactly), ``active`` is running
-#: right now, ``awaiting_late_return`` still owns a live worker, and ``ended`` is a lifecycle sweep a
-#: resume reopens. A stopped-wake refusal that read any of those as terminal would retire a durable
-#: fold whose outcome nobody has narrated yet — the loss direction (SOFT-3576 merge gate 2).
-_TERMINAL_DELEGATE_STATUSES = frozenset({"completed", "error", "timeout", "stopped"})
 
 
 def _parse_delegate_runtime(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -757,20 +740,6 @@ def _prepend_host_tool_block(user_text: str, events: list[HostToolFinishedEvent]
                     ]
                 )
             )
-        elif event.delivery_kind == "local_script":
-            result_json = json.dumps(result, sort_keys=True, ensure_ascii=False)
-            blocks.append(
-                "\n".join(
-                    [
-                        f"[local script {event.operation_id} {status}.",
-                        "  terminal: true",
-                        f"  ok: {str(event.ok).lower()}",
-                        f"  result: {result_json}",
-                        "  instruction: This run is terminal. Use its bounded result and artifacts in this "
-                        "session. Do not rerun run_script solely because it completed asynchronously.]",
-                    ]
-                )
-            )
         else:
             result_json = json.dumps(result, sort_keys=True, ensure_ascii=False)
             blocks.append(
@@ -1040,16 +1009,9 @@ class ScigentGateway:
         # before tearing down the bus subscribers / DB session. Guarded by _pending_lock.
         self._delivery_workers: set[threading.Thread] = set()
 
-        # Local-script recovery can immediately publish terminal undelivered rows, so it starts
-        # only after the host-tool subscription, session locks and worker registry all exist.
-        from scigent.bio_tools.code.script_supervisor import get_local_script_supervisor
-
-        self._local_script_supervisor = get_local_script_supervisor(self.config, self._state_db)
-        self._local_script_supervisor.start()
-
         # Tool-result-cache TTL janitor (k5 / SOFT-1722): periodic best-effort sweep of expired cache
         # rows for cold-forever projects, re-homed from the retired daemon (SOFT-1907/1908) into the
-        # per-process gateway alongside the local-script supervisor. This process holds the ProjectToolCache
+        # per-process gateway. This process holds the ProjectToolCache
         # registry, so the sweep can consult the in-process residency snapshot as a lease set. Started
         # only when enabled (interval > 0); the loop's stop guard REUSES the gateway's _shutting_down.
         if self.config.tool_cache_sweep_interval_s > 0:
@@ -2123,43 +2085,6 @@ class ScigentGateway:
             publish_terminal=publish_terminal,
         )
 
-    def _is_pending_delegate(self, session_id: str) -> bool:
-        """A (pending-delegate): True iff ``session_id`` is a delegate child parked
-        in either background-awaiting state. Best-effort — a DB error reads as "not pending" (the
-        safe default: fall back to the normal SUCCESS-skip)."""
-        try:
-            row = self._state_db.get_session(session_id)
-        except Exception:  # noqa: BLE001
-            return False
-        return bool(row) and row.get("spawn_kind") == "delegate" and row.get("status") in _PARKED_DELEGATE_STATUSES
-
-    def _stopped_wake_refusal(self, session_id: str) -> str | None:
-        """The exit reason to refuse this session's wake with, or ``None`` to let the wake proceed.
-
-        SOFT-3152. A stop has four effects, and three of them (cancel the cluster runs, abort the
-        in-flight stream, set the cooperative Event) are RAM-scoped and reach only a child with a LIVE
-        thread. A delegate parked on either background-awaiting status has already returned — it is
-        in neither ``_agents`` nor the stop registry — so a stop aimed at it reached nothing, and a
-        job or host-tool wake would then drive a full agent turn against a real model for work the user
-        had already cancelled. The durable ``sessions.stop_requested_at`` marker closes that hole.
-
-        Deliberately narrow. Refusal is scoped to DELEGATE rows, because a stop against an ordinary
-        host session means "end the turn in flight", not "never run again" — a host is expected to
-        take further turns, and reading its marker here would wedge it permanently. And the marker is
-        cleared by ``resume_delegation``, so a deliberately resumed child wakes normally.
-
-        Best-effort: a DB error reads as "not stopped" and the wake proceeds. That fails toward
-        spending money rather than toward silently dropping a legitimate result, which is the right
-        way round — a wrongly-refused wake would strand a parent waiting on a deferred delegate.
-        """
-        try:
-            row = self._state_db.get_session(session_id)
-        except Exception:  # noqa: BLE001 — never break a wake on a read failure
-            return None
-        if not row or row.get("spawn_kind") != "delegate" or not row.get("stop_requested_at"):
-            return None
-        return "cancelled"
-
     def _maybe_rearm_delegate_seatbelts(self, session_id: str, agent: ScigentAgent) -> None:
         """SOFT-2644: refresh a delegate's per-invocation wall-clock watchdog on any ``run_turn``.
 
@@ -2168,7 +2093,7 @@ class ScigentGateway:
         ``_child_deadline`` / ``_tree_deadline`` get replaced with a fresh-clock arming, so
         ``_delegation_stop`` can't trip at the loop head before the turn produces work. Covers
         both surfaces uniformly: a headless wake (:meth:`inject_child_turn` child rail from a finished
-        background delegate, :meth:`inject_host_tool_turn` from a finished local script)
+        background delegate, :meth:`inject_host_tool_turn` from a finished background host tool)
         AND a user-typed turn to a delegate the user ``/switch``-ed into. Gated on
         ``spawn_kind == 'delegate'`` (a DB row read) so a host session stays unbounded — the
         host-is-never-bounded invariant is the whole reason h6 seatbelts sit on the child side.
@@ -2230,232 +2155,6 @@ class ScigentGateway:
             )
         except Exception:  # noqa: BLE001 — an escalation is best-effort; never perturb the wake
             logger.exception("review escalation publish failed for session=%s", session_id)
-
-    def _maybe_deliver_pending_delegate(
-        self,
-        session_id: str,
-        result: ResultDict | None,
-        *,
-        stopped_refusal: bool = False,
-    ) -> bool:
-        """After a background wake, deliver a parked delegate's terminal outcome to its parent.
-
-        - Not a parked delegate → no delivery here (normal supervisor narration path). Note this is
-          NOT the same as "the caller may retire its fold" — see the license below.
-        - Still has an in-flight run (the wake turn launched a resubmit / follow-on) → stay parked; a
-          later wake re-checks. This is how a resubmit cycle naturally defers delivery.
-        - Otherwise the child is truly done: ATOMICALLY claim the parked→terminal flip (single-delivery
-          gate, PR #487 review) and publish the deferred ``ChildFinishedEvent`` with the ACTUAL outcome
-          (read off the child's latest terminal run, not hardcoded) ONLY if this worker won the claim, so
-          concurrent delivery workers can't double-publish the parent fold.
-
-        ``True`` means a stopped-refusal caller may retire its current durable fold, and it is granted
-        for exactly three reasons: there is nothing to hand off (no row, not a delegate, no parent),
-        the child is ALREADY GENUINELY TERMINAL (``_TERMINAL_DELEGATE_STATUSES`` — its outcome was
-        delivered, so the fold is spent), or this refusal concluded the parked child through the
-        terminal CAS (won or lost to a concurrent worker). ``False`` preserves the fold for retry.
-
-        Everything else preserves, and the polarity is the point (SOFT-3576 merge gate 2). "Not
-        parked" is NOT "finished": ``interrupted`` is the exactly-one resumable status, and
-        ``stop_delegation`` writes the durable stop marker for a LIVE child too, so stopping a
-        delegate mid-turn lands it ``interrupted`` with its background run still terminal-undelivered.
-        Retiring there destroyed the outcome outright — no narration, no hand-off, and the row gone
-        from ``list_terminal_undelivered_local_script_runs()``, the only thing that would ever hand it
-        to a resumed child. Preserving restores the pre-SOFT-3152 loop-until-resume. A preserved
-        local-script row is recovered two ways: ``run_turn`` re-reads
-        ``list_terminal_undelivered_local_script_runs`` at compose time, so the very next turn the
-        session takes folds the row in; the local supervisor additionally re-publishes undelivered
-        terminal rows from ``_reconcile`` at start.
-
-        This fails toward BOUNDED republish rather than toward loss, which is the
-        direction this repo's duplicate-over-loss invariant wants.
-
-        The shapes that do not self-clear are ``interrupted`` never resumed and ``ended``: those
-        re-emit until something resumes the session, which is the accepted cost of not deleting an
-        un-narrated outcome (``ended`` is explicitly "a process stopped serving this row", not "the
-        session is over"). ``active`` and ``awaiting_late_return`` DO converge on their own — each
-        stamps its own terminal outcome, after which this gate sees a terminal status and retires.
-        Best-effort: never raises into the delivery worker."""
-        try:
-            row = self._state_db.get_session(session_id)
-            parent = (row or {}).get("parent_session_id")
-            if not row or row.get("spawn_kind") != "delegate" or not parent:
-                # Nothing to hand off: no row, not a delegate, or no ancestor to deliver to (a
-                # delegate should always have a parent). The fold has no owner — retire it.
-                return True
-            if row.get("status") not in _PARKED_DELEGATE_STATUSES:
-                # Not parked. Retire ONLY for a genuinely terminal child; a live or resumable one
-                # (interrupted / active / awaiting_late_return / ended) keeps its fold.
-                return row.get("status") in _TERMINAL_DELEGATE_STATUSES
-            runtime = _parse_delegate_runtime(row) or {}
-            if stopped_refusal:
-                if self._state_db.has_inflight_background_run(session_id):
-                    return True  # a later terminal event owns the stopped hand-off retry
-            elif self._state_db.has_outstanding_background_delivery(session_id):
-                return False  # another venue still runs or owes its own fold — stay parked
-            text = (result or {}).get("text", "") if isinstance(result, dict) else getattr(result, "text", "")
-            local_final = self._state_db.latest_terminal_local_script_run(session_id)
-            venue_outcomes = [outcome for outcome in (local_final,) if outcome is not None]
-            job_ok = bool(venue_outcomes) and all(
-                outcome.get("result_state") == "SUCCESS"
-                if "result_state" in outcome
-                else outcome.get("status") == "succeeded"
-                for outcome in venue_outcomes
-            )
-            failed_outcome = next(
-                (
-                    outcome
-                    for outcome in venue_outcomes
-                    if (
-                        outcome.get("result_state") != "SUCCESS"
-                        if "result_state" in outcome
-                        else outcome.get("status") != "succeeded"
-                    )
-                ),
-                None,
-            )
-            job_err = (
-                None
-                if job_ok
-                else (failed_outcome or {}).get("error")
-                or (
-                    f"background run ended {(failed_outcome or {}).get('result_state') or (failed_outcome or {}).get('status')}"
-                    if failed_outcome
-                    else "background run outcome unknown"
-                )
-            )
-            # SOFT-2616: the outcome comes from the WAKE TURN as well as the job. This path previously
-            # derived everything from the background run's ``result_state`` and never read
-            # ``result.exit_reason`` — so a child whose wake turn was STOPPED at the loop head for brief
-            # governance was written ``status='completed', exit_reason='completion'``.
-            #
-            # The scope of that gap, stated precisely: a PARKED child's wake-turn stop reached no row.
-            # Foreground, fan-out and background stops already landed correctly, because
-            # ``_run_one_brief`` calls ``_stamp_and_retain_after_run`` unconditionally and that stamps
-            # ``status=terminal_status(exit_reason)`` for a non-parked child (``spawn.py``). A parked
-            # child is stamped ``awaiting_background`` instead, and THIS path is the only one that later
-            # flips it terminal — so it is the only place a parked child's stop could ever be recorded.
-            #
-            # The job succeeding and the turn being refused are independent facts; the refusal is the
-            # stronger one and wins, because the job's output was produced under a brief that no longer
-            # governs. (Resumability is unaffected either way: ``resume_delegation`` requires
-            # ``status == 'interrupted'`` exactly, so ``error`` and ``completed`` are equally ineligible.)
-            turn_reason = (
-                (result or {}).get("exit_reason") if isinstance(result, dict) else getattr(result, "exit_reason", None)
-            )
-            turn_status = terminal_status(turn_reason)
-            turn_refused = turn_status in {"error", "stopped"}
-            # SOFT-3152: a USER STOP is its own outcome and outranks both the job and the turn. It is
-            # NOT covered by `turn_refused` above: SOFT-3161's `stopped` bucket is scoped to the
-            # RETRIEVABLE reasons (legacy rows only), while `cancelled` /
-            # `interrupted_by_user` still bucket `completed` with `delivered_ok=False`. Without this
-            # arm a stopped parked child lands as `child_background_failed` — because stopping it
-            # cancels its runs, and a CANCELLED run is simply "not SUCCESS" to the job test above —
-            # which blames the run for something the user did.
-            stopped_reason = turn_reason if is_stopped_exit_reason(turn_reason) else None
-            if stopped_reason is not None:
-                # `delivered_ok` is the MERIT facet and is False for every stopped reason: the child
-                # reached a terminal state cleanly, it just produced nothing usable. Bound in THIS arm
-                # as well as the `else` because both feed the envelope below — leaving it to the
-                # `else` alone raised `UnboundLocalError` between the single-delivery CAS and the
-                # `CHILD_FINISHED` publish, which the enclosing `except` swallowed: the row flipped
-                # terminal, the one-shot CAS burned, and the parent was never told. A hang.
-                outcome_ok = False
-                outcome_status = terminal_status(stopped_reason)
-                outcome_reason = str(stopped_reason)
-                outcome_err = None
-            else:
-                outcome_ok = job_ok and not turn_refused
-                outcome_status = "completed" if outcome_ok else (turn_status if turn_refused else "error")
-                failure_reason = "child_background_failed"
-                outcome_reason = str(turn_reason) if turn_refused else ("completion" if job_ok else failure_reason)
-                if turn_refused:
-                    outcome_err = str(turn_reason) if turn_status == "error" else None
-                else:
-                    outcome_err = job_err
-            partial_result = partial_result_descriptor(outcome_reason, session_id)
-            # Single-delivery gate: only the worker that flips awaiting_background → terminal publishes.
-            # A concurrent worker (a resubmit/follow-on job's near-simultaneous wake) gets rowcount 0 here
-            # and bails, so the parent never folds the same completion twice.
-            if not self._state_db.claim_pending_delegate_delivery(
-                session_id,
-                status=outcome_status,
-                exit_reason=outcome_reason,
-            ):
-                return True
-            # SOFT-3017 predecessor context: this is the terminal path for a parked delegate that the
-            # SQL CAS just flipped. It bypasses `_stamp_child_outcome`, so it owns the matching stream
-            # release. SOFT-3116 makes that true release the ordinary terminal that settles the parked
-            # card after the earlier marked round boundary. Best-effort: a display-rail failure must
-            # never break durable delivery.
-            try:
-                from scigent.delegation.child_streams import release_child_stream
-
-                release_child_stream(session_id)
-            except Exception:  # noqa: BLE001 — teardown of a display rail must never break delivery
-                logger.debug("child stream release failed for parked delegate %s", session_id, exc_info=True)
-            # SOFT-2464: reuse the ORIGINAL background_task_id (persisted in delegate_runtime by the
-            # background spawn) so the parent's eventual fold correlates with its initial "delegated"
-            # narration. Falls back to a session-derived handle for the foreground path (no bg id).
-            task_id = runtime.get("background_task_id") or f"dbx-{session_id[:8]}"
-            # SOFT-2871 review (parked-child cost lag): a parked child logged only PARK-TIME cost at
-            # launch; its real spend (the background run + the resumed turn) accrued HERE, on the wake,
-            # after that turn's cost was ledgered to the child session. Read it now — the event used to
-            # carry cost_usd=0.0, so the host's check_delegations/notice under-reported a woken child by
-            # its entire cost — and roll it up to the parent for a fan-out child (matching the non-parked
-            # path; ``rollup_cost_to_parent`` was persisted into delegate_runtime for exactly this).
-            try:
-                child_cost = self._state_db.session_cost_usd(session_id)
-            except Exception:  # noqa: BLE001 — a cost read must never block delivery
-                child_cost = 0.0
-            if runtime.get("rollup_cost_to_parent") and child_cost:
-                try:
-                    from scigent.delegation.spawn import _log_child_cost_rollup
-
-                    _log_child_cost_rollup(parent, child_cost)
-                except Exception:  # noqa: BLE001 — best-effort, mirrors the launch-time rollup contract
-                    logger.debug("parked-child cost rollup failed for session=%s", session_id, exc_info=True)
-            from scigent.delegation.spawn import _artifact_manifest_for_child
-
-            artifact_manifest = _artifact_manifest_for_child(self._state_db, session_id, row)
-            CHILD_FINISHED.publish_with_adoption_receipt(
-                ChildFinishedEvent(
-                    background_task_id=task_id,
-                    parent_session_id=parent,
-                    child_session_id=session_id,
-                    persona=str(row.get("active_agent_id") or "delegated_worker"),
-                    ok=outcome_ok,
-                    summary=(
-                        _background_summary(
-                            {
-                                "ok": False,
-                                "text": str(text or ""),
-                                "exit_reason": outcome_reason,
-                                "child_session_id": session_id,
-                            }
-                        )
-                        if stopped_reason is not None or partial_result is not None
-                        else f"delegated worker was stopped: {turn_reason}"
-                        if turn_refused
-                        else (
-                            "delegated worker finished its background work"
-                            if job_ok
-                            else "delegated worker's background work failed"
-                        )
-                    ),
-                    result_text="" if partial_result is not None else str(text or ""),
-                    exit_reason=outcome_reason,
-                    cost_usd=child_cost,
-                    error=outcome_err,
-                    stop_reason=outcome_reason if partial_result is not None else None,
-                    partial_result_retrievable=partial_result is not None,
-                    artifact_manifest=artifact_manifest,
-                )
-            )
-            return True
-        except Exception:  # noqa: BLE001 — deferred delivery must never crash the delivery worker
-            logger.exception("pending-delegate deferred delivery failed for session=%s", session_id)
-            return False
 
     def set_wake_stream_hook(self, hook: WakeStreamHook | None) -> None:
         """Install (or clear, with ``None``) the platform's live-wake rendering hook (SOFT-3071).
@@ -2688,49 +2387,7 @@ class ScigentGateway:
         result: ResultDict | None = None
         try:
             try:
-                stopped_reason = (
-                    self._stopped_wake_refusal(event.parent_session_id)
-                    if event.delivery_kind == "local_script"
-                    else None
-                )
-                if stopped_reason is None:
-                    result = self.inject_host_tool_turn(event.parent_session_id)
-                    if event.delivery_kind == "local_script":
-                        self._maybe_deliver_pending_delegate(event.parent_session_id, result)
-                else:
-                    logger.info(
-                        "refusing host-tool wake for stopped session=%s (operation_id=%s): %s",
-                        event.parent_session_id,
-                        event.operation_id,
-                        stopped_reason,
-                    )
-                    result = ResultDict(
-                        session_id=event.parent_session_id,
-                        text="",
-                        iterations_used=0,
-                        cost_usd=0.0,
-                        tool_calls=[],
-                        exit_reason=stopped_reason,
-                    )
-                    with self._pending_lock:
-                        self._pending_host_tools.pop(event.parent_session_id, None)
-                    # The child CAS/publish precedes the local fold claim. That order makes the
-                    # only crash window duplicate-safe: NULL replays after a pre-CAS crash, while a
-                    # post-CAS/pre-claim crash replays into an already-terminal child and only claims.
-                    handoff_settled = self._maybe_deliver_pending_delegate(
-                        event.parent_session_id,
-                        result,
-                        stopped_refusal=True,
-                    )
-                    if handoff_settled:
-                        try:
-                            self._state_db.claim_local_script_delivery(event.operation_id)
-                        except Exception:  # noqa: BLE001 — NULL preserves supervisor replay
-                            logger.warning(
-                                "stopped local-script refusal claim failed for run_id=%s; row left NULL",
-                                event.operation_id,
-                                exc_info=True,
-                            )
+                result = self.inject_host_tool_turn(event.parent_session_id)
             finally:
                 self._end_wake_stream(event.parent_session_id, "host_tool", result)
                 WAKE_FINISHED.publish(WakeFinishedEvent(session_id=event.parent_session_id, rail="host_tool"))
@@ -2786,7 +2443,6 @@ class ScigentGateway:
           4. Deregister bus subscribers.
         """
         self._shutting_down.set()
-        self._local_script_supervisor.stop(timeout=30.0)  # block until the tick thread actually exits
         # Tool-result-cache TTL janitor (k5 / SOFT-1722): stop the periodic sweep thread. The loop
         # blocks on ``_shutting_down.wait`` — already set above — so it exits promptly; there is no
         # final sweep (a missed interval only defers reclamation to the next process), so a BOUNDED
@@ -2893,7 +2549,7 @@ class ScigentGateway:
 
             # SOFT-2644: every ``run_turn`` invocation on a delegate session re-arms the h6
             # wall-clock watchdog on a fresh clock. Covers both surfaces uniformly — a headless
-            # wake (``rails != None`` — the host-tool rail from a finished local script or the child
+            # wake (``rails != None`` — the host-tool rail from a finished host tool or the child
             # rail from a finished background delegate) AND a user-typed turn to a delegate the
             # user ``/switch``-ed into. Without this, the warm agent's ``_child_deadline`` still
             # carries the prior arming (spawn or an earlier wake/turn), which is now stale — the
@@ -3020,26 +2676,6 @@ class ScigentGateway:
                         except Exception:  # noqa: BLE001 — skip THIS row, keep draining the newer ones
                             self._log_unparseable_child_event(row["id"])
 
-                # Local completions are durable independently of the in-memory topic. Rebuild any
-                # terminal/null-stamp rows on every owning turn; same-batch dedup below collapses a
-                # concurrently published copy without starting a second process.
-                if drain_host_tools and drain_sid is not None:
-                    try:
-                        from scigent.bio_tools.code.script_supervisor import local_script_completion_event
-
-                        local_rows = self._state_db.list_terminal_undelivered_local_script_runs(session_id=drain_sid)
-                    except Exception:  # noqa: BLE001 — recovery read failure defers, never drops popped events
-                        logger.exception("local-script completion rehydrate failed for session=%s", drain_sid)
-                    else:
-                        popped_local_ids = {
-                            event.operation_id for event in host_tool_events if event.delivery_kind == "local_script"
-                        }
-                        host_tool_events.extend(
-                            local_script_completion_event(row)
-                            for row in local_rows
-                            if row["run_id"] not in popped_local_ids
-                        )
-
                 # (b) Build the machine narration BLOCK the host must narrate — kept in a SEPARATE
                 #     channel (fold_prefix) from the genuine user text (ctx.text), which we NEVER
                 #     concatenate into here. Eligibility is a plain still-NULL read (SOFT-2609: the
@@ -3103,15 +2739,6 @@ class ScigentGateway:
                 # operation ids and delivery classes remain distinct. Compose last so this block appears
                 # first: host tool → child → supervisor.
                 if host_tool_events:
-                    local_ids = [
-                        event.operation_id for event in host_tool_events if event.delivery_kind == "local_script"
-                    ]
-                    live_local_ids = self._state_db.undelivered_local_script_run_ids(local_ids)
-                    host_tool_events = [
-                        event
-                        for event in host_tool_events
-                        if event.delivery_kind != "local_script" or event.operation_id in live_local_ids
-                    ]
                     host_tool_events = _first_new(host_tool_events, _host_tool_event_key, lambda _e: True)
                     if host_tool_events:
                         fold_prefix = _prepend_host_tool_block(fold_prefix, host_tool_events)
@@ -3203,27 +2830,7 @@ class ScigentGateway:
                                         "unsupported)",
                                         cevt.event_id,
                                     )
-                    for hevt in host_tool_events:
-                        if hevt.delivery_kind != "local_script":
-                            h_concluded += 1
-                            continue
-                        try:
-                            h_won = self._state_db.claim_local_script_delivery(hevt.operation_id)
-                        except Exception as exc:
-                            h_concluded += 1
-                            logger.warning(
-                                "claim_local_script_delivery failed for run_id=%s (%s); row left NULL",
-                                hevt.operation_id,
-                                type(exc).__name__,
-                                exc_info=True,
-                            )
-                        else:
-                            h_concluded += 1
-                            if not h_won:
-                                logger.warning(
-                                    "local-script delivery already claimed for run_id=%s; duplicate narration likely",
-                                    hevt.operation_id,
-                                )
+                    h_concluded = len(host_tool_events)  # host-tool events have no claim step
                 except BaseException:
                     self._requeue_events(
                         drain_sid,
@@ -3399,11 +3006,11 @@ class ScigentGateway:
             return self.run_turn(ctx, callbacks=self._begin_wake_stream(session_id, "child"), rails={"child"})
 
     def inject_host_tool_turn(self, session_id: str) -> ResultDict | None:
-        """Wake one session with queued or durably owed terminal host-tool result(s)."""
+        """Wake one session with its queued terminal host-tool result(s)."""
         with self.lock_for(session_id) if session_id else nullcontext():
             with self._pending_lock:
-                # SOFT-3570/3571: a close/logout fence kills the wake before any DB probe, so a
-                # torn-down session never resurrects on a durably-owed local run.
+                # SOFT-3570/3571: a close/logout fence kills the wake, so a torn-down session never
+                # resurrects.
                 if session_id in self._session_wake_fences:
                     return None
                 lifecycle = self._lifecycle_for_locked(session_id)
@@ -3414,15 +3021,7 @@ class ScigentGateway:
             if self._wake_refused_parked(session_id, "host_tool"):
                 return None
             if not queued:
-                try:
-                    owed = bool(
-                        self._state_db.list_terminal_undelivered_local_script_runs(session_id=session_id, limit=1)
-                    )
-                except Exception:  # noqa: BLE001 — failed probe cannot fabricate a delivery
-                    logger.exception("local-script delivery probe failed for session=%s", session_id)
-                    owed = False
-                if not owed:
-                    return None
+                return None
             ctx = GatewayContext(session_id=session_id, text="", lifecycle_token=lifecycle_token)
             return self.run_turn(
                 ctx,
@@ -4095,8 +3694,7 @@ class ScigentGateway:
         Per row, over ``background_activity``: a ``delegate`` row is enriched with its live
         ``current_span``/``live_status`` (read directly from the process-global span index — delegate
         workers live outside the LRU/registry) and the raw ``last_message_content`` of its latest
-        message (the web adapter flattens it to a preview); ``local_script`` rows stay durable
-        (not sessions — no live span, no transcript). The self row is always present (even for a
+        message (the web adapter flattens it to a preview). The self row is always present (even for a
         session with no children/jobs → exactly one clean row). Pure read — no LRU/agent mutation.
 
         Kept OFF :meth:`background_activity` on purpose: that durable read still feeds the
@@ -4389,7 +3987,7 @@ class ScigentGateway:
         except Exception:  # noqa: BLE001 - a broker fault must never fail a stop
             logger.warning("permission release failed for session=%s", session_id, exc_info=True)
 
-        # A resident host can own local-script resources even while no child registry entry exists.
+        # A resident host can own registered stop resources even while no child registry entry exists.
         # Resource fan-out is additive to agent interruption and signals outside the registry lock.
         if stop_registry.request_stop(session_id):
             signalled = True
@@ -4404,7 +4002,7 @@ class ScigentGateway:
             # router classifies mid-stream faults as transients and RETRIES them, so cutting the
             # socket while the kernel's stop flag is still unlatched risks the turn reading the abort
             # as a blip and re-issuing the request force just killed. `stop_child_execution` observes
-            # the same order internally for a child (request_stop, then abort). SOFT-3576's local-script
+            # the same order internally for a child (request_stop, then abort). SOFT-3576's resource
             # fan-out above latches that flag for a resident host too, which only strengthens the
             # ordering; its own `request_stop` and the one inside this core are the same idempotent
             # latch, so running both is harmless.

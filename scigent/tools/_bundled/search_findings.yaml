@@ -1,5 +1,5 @@
 name: search_findings
-qualified_name: scigent.bio_tools.search_findings
+qualified_name: scigent.tools.search_findings
 category: meta
 tags: [findings, discoveries, recall, cross-project, prior-art, search]
 volatile: true  # searches the durable cross-session findings store, which grows as new findings are promoted — a cached hit would serve stale recall; must bypass the tool-result cache (epic k / SOFT-1721)
@@ -58,4 +58,4 @@ compute_class: local
 always_available: true
 mcp_server: infra
 version: "1.0.0"
-impl: "scigent.bio_tools.search_findings:search_findings"
+impl: "scigent.tools.search_findings:search_findings"

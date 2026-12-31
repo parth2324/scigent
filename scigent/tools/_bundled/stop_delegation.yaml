@@ -1,5 +1,5 @@
 name: stop_delegation
-qualified_name: scigent.delegation.spawn.stop_delegation
+qualified_name: scigent.tools.delegation.stop_delegation
 category: meta
 tags: [delegation, meta, control]
 semantic_description: >
@@ -45,4 +45,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.1.0"  # SOFT-3118: the verb now hands work back (cancel runs + wind-down turn)
-impl: "scigent.delegation.spawn:stop_delegation"
+impl: "scigent.tools.delegation:stop_delegation"

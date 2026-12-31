@@ -279,11 +279,11 @@ class _FakeChild:
 
 def _resume_env(monkeypatch: pytest.MonkeyPatch, child: _FakeChild) -> None:
     gateway = types.SimpleNamespace(get_or_create_agent=lambda ctx: child)
-    monkeypatch.setattr(spawn, "_resolve_parent_context", lambda: {"parent_session_id": "host", "gateway": gateway})
+    monkeypatch.setattr(spawn, "resolve_parent_context", lambda: {"parent_session_id": "host", "gateway": gateway})
     monkeypatch.setattr(spawn, "_autonomy_refusal", lambda ctx: None)
     monkeypatch.setattr(spawn, "_bind_child_stream_callbacks", lambda c: None)
     monkeypatch.setattr(spawn, "rearm_delegation_seatbelts", lambda c, **kw: None)
-    monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g, **kw: False)
+    monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g: None)
     monkeypatch.setattr(spawn, "_artifact_manifest_for_child", lambda *a, **kw: [])
 
 
@@ -299,7 +299,7 @@ def test_budget_paused_child_keeps_its_park_and_the_parent_resumes_it(db: Any, m
 
     child = _FakeChild("child")
     _resume_env(monkeypatch, child)
-    out = spawn._resume_delegation_impl("child")
+    out = spawn.resume_delegation("child")
 
     assert out["ok"] is True and out["resumed"] is True and out["text"] == "done"
     assert "paused" not in out  # the resumed run finished: no longer parked

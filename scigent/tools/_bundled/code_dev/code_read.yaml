@@ -1,5 +1,5 @@
 name: code_read
-qualified_name: scigent.code_dev.file_tools.code_read
+qualified_name: scigent.tools.code_dev.file_tools.code_read
 category: meta
 tags: [code_dev, files, read]
 semantic_description: >
@@ -33,4 +33,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.file_tools:code_read"
+impl: "scigent.tools.code_dev.file_tools:code_read"

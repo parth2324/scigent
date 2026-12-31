@@ -99,7 +99,7 @@ def test_hub_declares_the_signals() -> None:
 async def test_snapshot_pending_elicitations_and_the_host_tool(rig) -> None:
     from scigent.gateway.runner import _pending_elicitations
     from scigent.kernel.session_context import active_session_id
-    from scigent.permissions.tools import answer_child_permission
+    from scigent.tools.permissions import answer_child_permission
 
     b, frames = rig
     task = asyncio.create_task(b.resolve("child", "Write", {}))

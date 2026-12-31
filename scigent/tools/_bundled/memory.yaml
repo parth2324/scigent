@@ -1,5 +1,5 @@
 name: memory
-qualified_name: scigent.bio_tools.memory
+qualified_name: scigent.tools.memory
 category: meta
 tags: [memory, recall, facts, remember, preferences, lifecycle]
 semantic_description: |
@@ -90,4 +90,4 @@ volatile: true
 always_available: true
 mcp_server: infra
 version: "2.4.0"
-impl: "scigent.bio_tools.memory:memory"
+impl: "scigent.tools.memory:memory"

@@ -182,7 +182,7 @@ def _contract_node(node_id: str = "00000000c1", *, turn: int = 3, mid: int = 7) 
 def _all_sources() -> list[dict[str, Any]]:
     return [
         _user(1, 1, "first ask"),
-        _tool(10, 1, "run_python", True),
+        _tool(10, 1, "Bash", True),
         {
             "source_kind": "delegation",
             "source_ref": "delegation:5",

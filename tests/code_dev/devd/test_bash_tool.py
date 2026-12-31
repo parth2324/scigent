@@ -18,7 +18,7 @@ import pytest
 
 from scigent.code_dev import x4_adapters
 from scigent.code_dev.authority import AccessView, Scope
-from scigent.code_dev.devd import bash_tool as bt
+from scigent.code_dev.devd import bash_pool
 from scigent.code_dev.devd import ledger as led
 from scigent.code_dev.devd.bash_shell import ShellResult
 from scigent.code_dev.devd.settings import DevdSettings
@@ -31,6 +31,7 @@ from scigent.code_dev.interfaces import (
 )
 from scigent.code_dev.workspace.active_dir import make_active_dir
 from scigent.code_dev.workspace.context import bind_active_dir
+from scigent.tools.code_dev import bash_tool as bt
 
 SID = "sess_bash1"
 SPEC = discover_shell()
@@ -138,11 +139,11 @@ def test_manifest_loads_and_points_at_the_tool() -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(bt.__file__).resolve().parents[2] / "tools" / "_bundled" / "code_dev" / "bash.yaml"
+    path = Path(bt.__file__).resolve().parents[1] / "_bundled" / "code_dev" / "bash.yaml"
     assert b"\r\n" not in path.read_bytes()
     m = ToolManifest.from_yaml_file(path)
     assert m.name == BASH
-    assert m.impl == "scigent.code_dev.devd.bash_tool:bash"
+    assert m.impl == "scigent.tools.code_dev.bash_tool:bash"
     assert m.volatile is True and m.compute_class == "local"
     assert m.model_example_count == 0  # example outputs stay authoring-only
     family_for(m.category)
@@ -228,7 +229,7 @@ def test_request_routes_by_active_dir_and_carries_the_call(tree: Path) -> None:
     )
     active, req, _ = runner.calls[0]
     assert active.logical == _L(repo)  # routed by the active dir, never the cwd
-    assert req.op == bt.BASH_OP and req.caller.session_id == SID
+    assert req.op == bash_pool.BASH_OP and req.caller.session_id == SID
     call = req.payload.call
     assert call.cwd == _L(tree) and call.env == {"A": "1"} and call.output_chars == 1234
     assert call.spill_path and Path(call.spill_path).parent == tree / "spill" and call.spill_path.endswith(".log")
@@ -498,10 +499,10 @@ def test_handler_rejects_bad_payload_and_skips_cancelled_job() -> None:
     from scigent.code_dev.interfaces import Owner
 
     owner = Owner(SID, None, 0.0)
-    assert bt.bash_handler(DevRequest(owner, bt.BASH_OP, payload="x")).ok is False
-    job = bt.BashJob(call=None, cancel=threading.Event(), submitted=time.monotonic())  # type: ignore[arg-type]
+    assert bash_pool.bash_handler(DevRequest(owner, bash_pool.BASH_OP, payload="x")).ok is False
+    job = bash_pool.BashJob(call=None, cancel=threading.Event(), submitted=time.monotonic())  # type: ignore[arg-type]
     job.cancel.set()
-    res = bt.bash_handler(DevRequest(owner, bt.BASH_OP, payload=job))
+    res = bash_pool.bash_handler(DevRequest(owner, bash_pool.BASH_OP, payload=job))
     assert res.ok is False and res.detail["reason"] == "cancelled"
 
 
@@ -516,7 +517,7 @@ def test_end_to_end_through_the_registry(tree: Path) -> None:
 
     repo = tree / "repo"
     spill = tree / "artifacts" / SID / "bash"
-    reg = DaemonRegistry(DevdSettings(), resources={"bash": bt.bash_resources()}, autotick=False)
+    reg = DaemonRegistry(DevdSettings(), resources={"bash": bash_pool.bash_resources()}, autotick=False)
     try:
         runner = bt.RegistryRunner(reg)
         backend = FakeBackend(_view(repo), spill=str(spill))

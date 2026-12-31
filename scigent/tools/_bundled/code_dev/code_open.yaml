@@ -1,5 +1,5 @@
 name: code_open
-qualified_name: scigent.code_dev.graph.tools_read.code_open
+qualified_name: scigent.tools.code_dev.tools_read.code_open
 category: meta
 tags: [code_dev, graph, read]
 semantic_description: >
@@ -40,4 +40,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.graph.tools_read:code_open"
+impl: "scigent.tools.code_dev.tools_read:code_open"

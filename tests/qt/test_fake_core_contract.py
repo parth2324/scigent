@@ -410,8 +410,8 @@ def test_seeded_ledger_has_a_fold_group_with_ordered_members(fake_core) -> None:
     assert group.parent_id == goal.node_id and group.folded_into is None
     assert [m.title for m in members] == [
         "read_file succeeded",
-        "run_python succeeded",
-        "run_python succeeded",
+        "Bash succeeded",
+        "Bash succeeded",
         "fs_glob succeeded",
     ]
     assert all(m.parent_id == goal.node_id and m.source_kind == "tool" for m in members)  # never reparented

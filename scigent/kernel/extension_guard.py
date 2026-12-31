@@ -923,8 +923,7 @@ def verdict_policy(verdict: Verdict, source: Source, role: str) -> Literal["allo
 # Tool authoring is manifests-only: an authored TOOL.yaml's ``impl:`` may only point
 # at a callable that an already-vetted BUNDLED tool also uses. The gate is exact
 # full-string membership in the bundled-impl set — bundled impls span
-# bio_tools/schedulers/delegation/novelty (and ``scigent.novelty`` has no
-# submodule segment), so a ``scigent.bio_tools.*`` namespace prefix would be both too
+# ``scigent.tools`` and ``scigent.crawl``, so a ``scigent.tools.*`` namespace prefix would be both too
 # loose and too strict. Validation is a PURE string check with no import side
 # effects, so the LOAD path (d2.4) refuses a hostile impl BEFORE the registry ever
 # resolves/imports it.

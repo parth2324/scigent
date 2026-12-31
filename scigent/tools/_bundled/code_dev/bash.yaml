@@ -1,5 +1,5 @@
 name: bash
-qualified_name: scigent.code_dev.devd.bash_tool.bash
+qualified_name: scigent.tools.code_dev.bash_tool.bash
 category: sandbox
 tags: [code_dev, shell, execution]
 semantic_description: >
@@ -38,4 +38,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.devd.bash_tool:bash"
+impl: "scigent.tools.code_dev.bash_tool:bash"

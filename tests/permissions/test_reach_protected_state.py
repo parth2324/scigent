@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from scigent.bio_tools.code.sandbox import _make_safe_open
 from scigent.code_dev import authority
 from scigent.code_dev.interfaces import OUTSIDE_PARENT_SCOPE, PROTECTED_PATH
 from scigent.kernel.fs_policy import WritePolicy, is_scigent_state_path
@@ -73,7 +72,7 @@ def test_state_paths_are_never_writable_through_reach(world) -> None:
     res.grant("project", "7", str(world["top"]), write=True, granted_by="user")  # containing is fine
 
 
-def test_gate_code_dev_and_sandbox_refuse_state_writes(world) -> None:
+def test_gate_and_code_dev_refuse_state_writes(world) -> None:
     res = _resolver({"root": str(world["top"])})
     gate = ToolGate(
         consequential=set(),
@@ -83,12 +82,9 @@ def test_gate_code_dev_and_sandbox_refuse_state_writes(world) -> None:
     )
     scope = authority.Scope(contracts=res.reach("root"))
     view = authority.AccessView("root", str(world["top"]), scope)
-    safe_open = _make_safe_open([world["pad"]], [], lambda: (res.writable_roots("root"), res.readable_roots("root")))
     for target in _state_targets(world):
         assert not gate.decide("Write", {"file_path": target, "content": "{}"}).allow, target
         assert authority.check("write", target, view, 3).code == PROTECTED_PATH, target
-        with pytest.raises(PermissionError):
-            safe_open(target, "w")
     assert gate.decide("Write", {"file_path": str(world["data"] / "ok.txt"), "content": "x"}).allow
 
 

@@ -68,7 +68,7 @@ _AGENT_TYPE_MAX = 64
 _AGENT_TYPE_BAD = re.compile(r"[^a-z0-9_-]+")
 
 #: The name the CLI gives a tool of the in-process ``scigent_tools`` server
-#: (``f"mcp__{bio_tools.mcp_server.SERVER_NAME}__"``; structurally tested against SERVER_NAME).
+#: (``f"mcp__{tools.mcp_server.SERVER_NAME}__"``; structurally tested against SERVER_NAME).
 MCP_SERVER_NAME = "scigent_tools"
 MCP_TOOL_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
 

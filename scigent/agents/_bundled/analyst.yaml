@@ -3,18 +3,13 @@ display_description: >-
   sources, and returns numbers with artifact paths.
 description: >
   General-purpose analysis specialist and the default delegated executor. Frames one analysis
-  brief, reads the supplied files and documents, runs Python in the sandbox or one authored
-  script through the local runner, consults the web when the brief needs an outside fact, and
-  returns a typed, evidence-grounded result with numbers and artifact paths. CONSEQUENTIAL: runs
+  brief, reads the supplied files and documents, consults the web when the brief needs an
+  outside fact, and returns a typed, evidence-grounded result with numbers and artifact paths. CONSEQUENTIAL: runs
   code and writes data/figures; its tool set is its authorization boundary.
 version: 1.0.0
 model: claude-opus-5                # fidelity-critical (designs analyses, runs code); floor = Opus
 capability_profile: analyst          # SOFT-2400: runs code and writes data/figures — an analysis specialist
 tool_scope:
-  # compute, local (3) - sandbox namespace + the killable local script runner
-  - run_python
-  - get_variables
-  - run_script
   # documents (4)
   - discover_document
   - process_document
@@ -33,9 +28,6 @@ tool_scope:
 tool_reachable:                      # HARD - mirrors tool_scope (analyst profile has no meta pair).
                                      # Consequential (runs code) and it ingests untrusted web and
                                      # document text -- identity IS the boundary.
-  - run_python
-  - get_variables
-  - run_script
   - discover_document
   - process_document
   - view_as_image
@@ -47,8 +39,7 @@ tool_reachable:                      # HARD - mirrors tool_scope (analyst profil
   - load_skill
   - batch
 # skill_scope is derived from TOOL OWNERSHIP (SOFT-2287 AC2): every listed skill's required_tools
-# are held here. analysis_authoring_contract and rds_split_check need none; publication_figures_guide
-# needs run_python.
+# are held here; none of the three needs a registry tool.
 skill_scope: [analysis_authoring_contract, publication_figures_guide, rds_split_check]
 skill_embed: [analysis_authoring_contract, rds_split_check]
 review_gates: [post_exec]

@@ -16,8 +16,8 @@ Nothing starts at build time: the devd loop starts on the first attach / submit 
 its first read, the event dispatcher on its first post. :meth:`Runtime.shutdown` drains the ledger,
 closes the daemons and then runs the teardown registered here (buffer closed, slots cleared).
 
-:func:`install_tool_backends` wires the code-dev tool modules (file tools, graph read and edit tools,
-``bash``, ``change_directory``) to :class:`ProcessBackend`, a thin proxy that resolves the process
+:func:`install_tool_backends` wires the code-dev tool modules (``scigent.tools.code_dev``:
+file tools, graph read and edit tools, ``bash``, ``change_directory``) to :class:`ProcessBackend`, a thin proxy that resolves the process
 runtime and the session directory on every call, so installing it is cheap and a later
 ``set_runtime`` / ``session_dir.install`` is picked up without rewiring. Every write tool shares one
 :class:`~scigent.code_dev.workspace.step_policy.StepBudget` (mode-0 caps count all of them).
@@ -130,7 +130,7 @@ def build_runtime(
     ``install_slots`` False builds the same composition without touching the process slots (the
     buffer registry and barrier slots), for tests that run several runtimes side by side."""
     from scigent.code_dev.buffer import registry as buffer_registry
-    from scigent.code_dev.devd import bash_tool
+    from scigent.code_dev.devd import bash_pool
     from scigent.code_dev.devd import ledger as devd_ledger
     from scigent.code_dev.devd.registry import DaemonRegistry
     from scigent.code_dev.devd.settings import DevdSettings
@@ -142,9 +142,9 @@ def build_runtime(
         daemons = DaemonRegistry(
             settings,
             config=config,
-            resources={"bash": bash_tool.bash_resources(recycle_calls=settings.bash_recycle_calls)},
+            resources={"bash": bash_pool.bash_resources(recycle_calls=settings.bash_recycle_calls)},
         )
-    bash_tool.register_handler(daemons)
+    bash_pool.register_handler(daemons)
     buf_limits = limits if limits is not None else BufferLimits(fsync=settings.flush_fsync)
     reg = StatusRegistry(buf_limits, dispatch=daemons.flush_dispatch)
     barrier: Barrier = reg.make_barrier(hook_timeout_s=settings.barrier_timeout_s)
@@ -371,12 +371,9 @@ class _RuntimeBashRunner:
 def install_tool_backends(config: Any = None) -> ProcessBackend:
     """Wire every code-dev tool module to one :class:`ProcessBackend` and one shared step budget.
     Cheap (nothing is built); idempotent (a later call rebinds)."""
-    from scigent.code_dev import file_tools
-    from scigent.code_dev.devd import bash_tool
     from scigent.code_dev.devd.settings import DevdSettings
-    from scigent.code_dev.graph import tools_edit, tools_read
-    from scigent.code_dev.workspace import cd_tool
     from scigent.code_dev.workspace.step_policy import StepBudget
+    from scigent.tools.code_dev import bash_tool, cd_tool, file_tools, tools_edit, tools_read
 
     global _installed
     backend = ProcessBackend(config)
@@ -403,10 +400,7 @@ def reset_tool_backends() -> None:
     """Restore the unwired stubs of every code-dev tool module (tests)."""
     global _installed
     _installed = None
-    from scigent.code_dev import file_tools
-    from scigent.code_dev.devd import bash_tool
-    from scigent.code_dev.graph import tools_edit, tools_read
-    from scigent.code_dev.workspace import cd_tool
+    from scigent.tools.code_dev import bash_tool, cd_tool, file_tools, tools_edit, tools_read
 
     for mod in (file_tools, tools_edit, tools_read, bash_tool, cd_tool):
         mod.reset()

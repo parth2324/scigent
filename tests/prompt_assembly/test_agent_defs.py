@@ -159,7 +159,7 @@ def test_agent_type_name_is_sanitized_and_capped() -> None:
 
 
 def test_mcp_prefix_matches_the_server_name() -> None:
-    from scigent.bio_tools.mcp_server import SERVER_NAME
+    from scigent.tools.mcp_server import SERVER_NAME
 
     assert agent_defs.MCP_TOOL_PREFIX == f"mcp__{SERVER_NAME}__"
 
@@ -195,9 +195,9 @@ def test_spec_shape_digest_and_sdk_round_trip(config: ScigentConfig) -> None:
     from scigent.agents.registry import get_agents_registry
 
     analyst = get_agents_registry().get("analyst")
-    tools = agent_defs.definition_tool_names(builtins=("Read", "Bash"), scigent_tool_names=("run_python",), meta=True)
+    tools = agent_defs.definition_tool_names(builtins=("Read", "Bash"), scigent_tool_names=("web_fetch",), meta=True)
     assert tools[:2] == ("Bash", "Read")
-    assert "mcp__scigent_tools__run_python" in tools and "mcp__scigent_tools__find_tools" in tools
+    assert "mcp__scigent_tools__web_fetch" in tools and "mcp__scigent_tools__find_tools" in tools
 
     def spec_for(body: str) -> agent_defs.AgentDefinitionSpec:
         prompt = pa.ComposedSystemPrompt(static=body, dynamic="## L10 — Runtime metadata\nx")

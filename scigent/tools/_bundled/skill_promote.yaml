@@ -1,5 +1,5 @@
 name: skill_promote
-qualified_name: scigent.bio_tools.skills_runtime.skill_promote
+qualified_name: scigent.tools.skills_runtime.skill_promote
 category: meta
 tags: [skills, authoring, meta, self-improvement]
 volatile: true  # mutates skill state (promotes a draft to active) — must bypass the tool-result cache (epic k / SOFT-1721)
@@ -22,4 +22,4 @@ compute_class: local
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.bio_tools.skills_runtime:skill_promote"
+impl: "scigent.tools.skills_runtime:skill_promote"

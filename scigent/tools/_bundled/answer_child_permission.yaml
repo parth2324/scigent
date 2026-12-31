@@ -1,5 +1,5 @@
 name: answer_child_permission
-qualified_name: scigent.permissions.tools.answer_child_permission
+qualified_name: scigent.tools.permissions.answer_child_permission
 category: meta
 tags: [delegation, meta, control, permissions]
 semantic_description: >
@@ -30,4 +30,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.permissions.tools:answer_child_permission"
+impl: "scigent.tools.permissions:answer_child_permission"

@@ -131,7 +131,7 @@ def load_suite(path: str | Path) -> Suite:
     validate_persona(suite.persona)
     cwd = os.getcwd()
     # $library resolves to the durable library root: <artifacts_root>/library. Reads via
-    # ScigentConfig so behavior tracks the same cascade documented in scigent/bio_tools/documents/_common.py.
+    # ScigentConfig so behavior tracks the same cascade documented in scigent/tools/documents/_common.py.
     from scigent.config import ScigentConfig
 
     library_root = str(ScigentConfig.from_env().artifacts_root / "library")

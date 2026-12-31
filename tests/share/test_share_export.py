@@ -262,7 +262,7 @@ def _payload() -> SharePayload:
 
 def _ledger() -> RedactedLedger:
     goal = _rnode("g000000001", 1, title="Find the dose <script>", anchor_message_id=11)
-    group = _rnode("f000000001", 2, kind="group", parent_id="g000000001", title="3 tool steps: run_python ×3")
+    group = _rnode("f000000001", 2, kind="group", parent_id="g000000001", title="3 tool steps: Bash ×3")
     m1 = _rnode("r000000001", 3, kind="result", parent_id="g000000001", folded_into="f000000001", title="step one")
     m2 = _rnode(
         "r000000002",

@@ -1,5 +1,5 @@
 name: paperclip_scan
-qualified_name: scigent.bio_tools.paperclip.paperclip_scan
+qualified_name: scigent.tools.paperclip.paperclip_scan
 category: literature
 tags: [literature, scan, context, extraction, triage, paperclip]
 semantic_description: >
@@ -29,4 +29,4 @@ scope_gate_credentials: true
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.bio_tools.paperclip:paperclip_scan"
+impl: "scigent.tools.paperclip:paperclip_scan"

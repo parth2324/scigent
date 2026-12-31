@@ -477,11 +477,6 @@ def _strict_positive_int_env(name: str, default: int) -> int:
     return value
 
 
-def _default_local_script_cgroup_root() -> Path | None:
-    raw = os.environ.get("SCIGENT_LOCAL_SCRIPT_CGROUP_ROOT")
-    return Path(raw) if raw else None
-
-
 # ---------- persistent sessions / capacity manager / fan-out process B ----------
 #
 # Kill switches and knobs for the persistent-session, capacity-manager and fan-out work. Every
@@ -659,25 +654,6 @@ class ScigentConfig(BaseModel):
     # cwd's and writes — checked by the ResourceGovernor at the kernel loop head. Generous (a
     # backstop against disk-fill, not a throttle); 0 disables it.
     max_artifact_dir_mb: int = 2048
-    # SOFT-3576: driver-local authored-script policy. Every numeric value is a
-    # positive operator-owned ceiling; omission is restrictive and malformed
-    # deployment input fails construction instead of falling back upward.
-    local_script_timeout_s: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_LOCAL_SCRIPT_TIMEOUT_S", 1800)
-    )
-    local_script_max_rss_mb: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_LOCAL_SCRIPT_MAX_RSS_MB", 4096)
-    )
-    local_script_max_per_session: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_LOCAL_SCRIPT_MAX_PER_SESSION", 1)
-    )
-    local_script_max_global: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_LOCAL_SCRIPT_MAX_GLOBAL", 2)
-    )
-    local_script_stop_grace_s: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_LOCAL_SCRIPT_STOP_GRACE_S", 3)
-    )
-    local_script_cgroup_root: Path | None = Field(default_factory=_default_local_script_cgroup_root)
     # d7.C (SOFT-1361): per-call cap on the worker provider's own tool loop (for the Claude Code CLI,
     # ClaudeAgentOptions.max_turns), threaded by the ModelRouter to providers that own the tool loop
     # (beside ``effort``). Generous backstop, well above the provider's silent ctor default of 30.
@@ -931,9 +907,8 @@ class ScigentConfig(BaseModel):
     fanout_reserve_gb: float = Field(default_factory=lambda: _strict_float_env("SCIGENT_FANOUT_RESERVE_GB", 2.0))
     # Phase 4: where delegate_parallel briefs run (legacy | auto | fresh | fork).
     fanout_mode: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_MODE", "legacy"))
-    # Phase 5 routing lifts (R2/R3) and single background delegate_task routing.
+    # Phase 5 routing lift (R2) and single background delegate_task routing.
     fanout_review: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_FANOUT_REVIEW", False))
-    fanout_park: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_FANOUT_PARK", False))
     fanout_single: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_FANOUT_SINGLE", False))
     # User-facing ``branch`` fork of a session at any message (fork primitive, branch mode).
     session_fork: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_SESSION_FORK", False))
@@ -1117,21 +1092,6 @@ class ScigentConfig(BaseModel):
             raise ValueError(
                 f"max_artifact_dir_mb={self.max_artifact_dir_mb!r} is negative; use 0 to "
                 f"disable the artifact-dir disk quota or a positive MB value to enforce it."
-            )
-        for field_name in (
-            "local_script_timeout_s",
-            "local_script_max_rss_mb",
-            "local_script_max_per_session",
-            "local_script_max_global",
-            "local_script_stop_grace_s",
-        ):
-            value = getattr(self, field_name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{field_name}={value!r} must be a positive integer")
-        if self.local_script_max_global < self.local_script_max_per_session:
-            raise ValueError(
-                f"local_script_max_global={self.local_script_max_global!r} must be >= "
-                f"local_script_max_per_session={self.local_script_max_per_session!r}"
             )
         if self.max_delegation_tree_s < 0:  # h6 (SOFT-1514): 0 disables the per-tree wall-clock ceiling
             raise ValueError(

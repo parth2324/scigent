@@ -1,5 +1,5 @@
 name: delegate_parallel
-qualified_name: scigent.delegation.spawn.delegate_parallel
+qualified_name: scigent.tools.delegation.delegate_parallel
 category: meta
 tags: [delegation, meta, sub_experiment, parallel]
 volatile: true  # spawns child Minds concurrently — side-effectful, non-deterministic; must bypass the tool-result cache (epic k / SOFT-1721)
@@ -46,4 +46,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:delegate_parallel"
+impl: "scigent.tools.delegation:delegate_parallel"

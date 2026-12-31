@@ -16,7 +16,7 @@ from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
-# Re-exported (not used within this module): the seam guards in ``claude_code``, ``bio_tools.mcp_server``
+# Re-exported (not used within this module): the seam guards in ``claude_code``, ``tools.mcp_server``
 # and ``kernel.agent`` import ``_EXPAND_TOOL_NAME`` from here — see the note at its former definition site.
 from scigent.tool_cache import TOOL_NAME as _EXPAND_TOOL_NAME  # noqa: F401
 

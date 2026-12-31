@@ -8,7 +8,7 @@ reported ``skipped``) or ``continue``. Arguments are fixed when the batch is sen
 This module holds the transport-free parts: the input schema, the up-front validation
 (:func:`parse_batch`), the step scheduler (:func:`run_batch`) and the one validate-run-render
 sequence both seams call (:func:`execute_batch`). It never decides or executes a call itself: the
-caller hands it two callables. The MCP worker seam (``scigent.bio_tools.mcp_server``) and the kernel
+caller hands it two callables. The MCP worker seam (``scigent.tools.mcp_server``) and the kernel
 tool loop (``scigent.kernel.agent``) each pass the same decision and execution path a direct call of
 each tool gets on that seam, so a batch can never do what its calls could not do one by one.
 
@@ -373,7 +373,7 @@ async def execute_batch(
 
 
 def batch(**_kwargs: Any) -> dict[str, Any]:
-    """Registry ``impl`` of ``batch``. The MCP worker seam (``mcp_server.bio_tools_to_sdk_tools``) and
+    """Registry ``impl`` of ``batch``. The MCP worker seam (``mcp_server.tools_to_sdk_tools``) and
     the kernel tool loop (``ScigentAgent._invoke_tool``) serve ``batch`` with their own handler that
     decides and runs each call like a direct one; a seam that calls this function directly has no such
     path, so it refuses and runs nothing."""

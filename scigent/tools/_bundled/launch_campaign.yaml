@@ -1,5 +1,5 @@
 name: launch_campaign
-qualified_name: scigent.schedulers.api.launch_campaign
+qualified_name: scigent.tools.campaign.launch_campaign
 category: schedulers
 tags: [campaign, autonomous, multi_iteration, mcts_lite]
 volatile: true  # launches an autonomous multi-child campaign — side-effectful, non-deterministic; must bypass the tool-result cache (epic k / SOFT-1721)
@@ -35,4 +35,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.schedulers.api:launch_campaign"
+impl: "scigent.tools.campaign:launch_campaign"

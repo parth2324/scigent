@@ -60,8 +60,8 @@ from scigent.agents.registry import (
     apply_tool_scope,
     get_agents_registry,
 )
-from scigent.bio_tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
-from scigent.bio_tools.wrap import prepare_tool_args
+from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
+from scigent.tools.wrap import prepare_tool_args
 from scigent.config import ScigentConfig
 from scigent.inflight_runs import session_run_registered
 from scigent.kernel import compression
@@ -477,15 +477,13 @@ def _is_uuid(value: str | None) -> bool:
 #
 # Membership here means a call is soul-checked and AUDITED; it does NOT guarantee
 # the gate can DENY. The gate only denies when ``soul_check``'s hard-rule patterns
-# match the rendered call — today those patterns catch run_python/run_script
-# misuse (single-cell Wilcoxon, plt.show(), rm -rf /).
-# ``clear_state``/``update_memory`` have no matching pattern, so they are audited
+# match the rendered call. ``update_memory`` has no matching pattern, so it is audited
 # but not pattern-deniable at the gate. (Read-only worker calls are audited too —
 # see _audit_worker_call — but skip the soul-check entirely.)
 # A tripwire test (test_consequential_names_all_resolve_to_real_tools) asserts
 # every name here still resolves to a real tool, so a rename/typo can't silently
 # un-gate a tool.
-CONSEQUENTIAL = frozenset({"run_python", "run_script", "clear_state", "update_memory"})
+CONSEQUENTIAL = frozenset({"update_memory"})
 
 # SOFT-2706 (reviewer trigger expansion, Class A). Delegation launches are LOCAL compute
 # (``compute_class="local"``) so ``_expensive_lookup`` never picks them up — but they ARE consequential:
@@ -558,7 +556,7 @@ def _is_image_block_list(result: Any) -> bool:
     block that is neither a valid image nor valid text makes the whole list degrade locally rather than
     400-ing the turn. A list with no image at all also degrades (a pure text list is not a passthrough).
     The path is the kernel ``_invoke_tool`` seam; the MCP worker seam converts the same blocks itself
-    (``bio_tools.mcp_server``).
+    (``tools.mcp_server``).
     """
     if not (isinstance(result, list) and len(result) > 0):
         return False
@@ -573,7 +571,7 @@ def _image_blocks_from_result(result: Any) -> list[dict] | None:
     Two accepted shapes:
       * a bare non-empty list of well-formed image blocks (the original passthrough contract), and
       * a SUCCESS envelope ``{"ok": True, "images": [<blocks>], ...}`` (the D7 ``view_as_image``
-        contract) — so an image tool can carry the same ``{ok}`` dict every other ``@bio_tool``
+        contract) — so an image tool can carry the same ``{ok}`` dict every other ``@wrap_tool``
         returns AND still have its images reach the model.
 
     Anything else — a ``{"ok": False}`` failure envelope, an ordinary JSON list/dict, a string —
@@ -760,7 +758,7 @@ def _scrub_non_finite_floats(value: Any) -> Any:
 
     Matches on ``numbers.Real``, not ``isinstance(value, float)`` alone: ``np.float64``
     happens to subclass ``float`` so a plain ``float`` check would already catch it, but
-    ``np.float32``/``np.float16`` do NOT — and most ``@bio_tool`` payloads carry numpy
+    ``np.float32``/``np.float16`` do NOT — and most ``@wrap_tool`` payloads carry numpy
     scalars from pandas/numpy computations, not native Python floats. A non-finite
     ``np.float32`` is worse than a `float` gap: `json.dumps`'s ``default=str`` fallback
     (already in the call site below) silently stringifies it to the lowercase, quoted
@@ -1712,7 +1710,7 @@ class ScigentAgent:
         # There are no kernel-provided file builtins: file access is the provider's own tooling or the
         # registry's tools (code-dev Q3).
         if not self._worker_contract.owns_tool_loop:
-            from scigent.bio_tools.mcp_server import make_meta_tool_specs
+            from scigent.tools.mcp_server import make_meta_tool_specs
 
             # The denial must bind the WHOLE assembled set: a spec named after a denied builtin/meta
             # tool (or an SDK tool in DENIED_SDK_TOOLS, e.g. WebFetch) can already be sitting in
@@ -3473,7 +3471,7 @@ class ScigentAgent:
         as an ``is_error`` ``function_call_output`` (``response_completed`` does not invalidate that
         query, so not even at turn end).
 
-        The pair is the GATED TOOL's own — ``run_python``, ``run_script`` — never a
+        The pair is the GATED TOOL's own — e.g. ``update_memory`` — never a
         "reviewing" step: the reviewer's card was deliberately removed from the web UI (SOFT-3070)
         and ``session_host/activity.py::translate_beat`` drops it outright. Both halves are emitted
         back-to-back because a lone ``starting`` would open a card, and a spinner nothing can ever
@@ -4288,7 +4286,7 @@ class ScigentAgent:
 
         * ``profile.project_id`` / ``profile.project_id_int`` — the partition itself. Everything
           project-scoped that resolves PER CALL follows from these two fields alone: memory
-          reads/writes (``bio_tools/memory.py``), ``search_sessions`` scoping
+          reads/writes (``tools/memory.py``), ``search_sessions`` scoping
           (``gateway/runner.py``), the tool-result cache, whose partition is deliberately
           re-resolved on every call rather than memoized (see :meth:`_get_tool_cache`), and — since
           SOFT-3175 — the skills index (see :meth:`_skills_index`), which follows the same
@@ -4648,7 +4646,7 @@ class ScigentAgent:
         # is present, and on an authority field "cannot establish" must refuse.
         # SOFT-2993 follow-up: publish THIS agent's profile as the ambient caller for the tool about
         # to run. Tools that need the partition (`memory`, `search_findings`, campaign creation in
-        # `schedulers/api.py`) read `get_profile()`, which is a process-global — and the gateway gives
+        # `tools/campaign.py`) read `get_profile()`, which is a process-global — and the gateway gives
         # every agent its own profile object, so in a server that global is nobody's and always reads
         # `local`/`default`. Every `memory` fact a web session wrote landed in project 1 regardless of
         # the session's project. Published HERE, beside the runtime context and under the identical
@@ -4857,7 +4855,7 @@ class ScigentAgent:
             try:
                 # Code-dev I4: an ``fs_effect: external`` tool first waits for pending buffered flushes (the
                 # same barrier as the MCP seam); a refusal stands in for the result and the tool never runs.
-                from scigent.bio_tools.mcp_server import external_fs_barrier
+                from scigent.tools.mcp_server import external_fs_barrier
 
                 with external_fs_barrier(name, getattr(spec, "fs_effect", "none"), self.session_id) as fs_refusal:
                     if fs_refusal is not None:
@@ -4948,7 +4946,7 @@ class ScigentAgent:
             # A background dispatch keeps the span OPEN (the child closes it once its agent span latches);
             # don't close inline.
             _bg_span_deferred = _publish_span_closer and isinstance(result, dict) and result.get("background") is True
-            # SOFT-2123: payload-level ok via the single shared reader of the @bio_tool {ok} contract
+            # SOFT-2123: payload-level ok via the single shared reader of the @wrap_tool {ok} contract
             # (wrap.payload_ok) — the claude_code seam (mcp_server._handler) calls the SAME function, so
             # both backends derive payload success identically (symmetric by construction, not by comment).
             payload_ok = _payload_ok(result)
@@ -4992,12 +4990,12 @@ class ScigentAgent:
         served = text
         _cache_truncated = False  # F8 cap truncation on the cache path — rides the serve-time envelope below
         _result_chars_original = 0  # D10 (SOFT-2164) Part A: pre-cap char count, set only when the cap fires
-        # BLOCKER (review): never cache a NON-RAISING error. bio_tools use a never-raise ``{"ok": false}``
+        # BLOCKER (review): never cache a NON-RAISING error. tools use a never-raise ``{"ok": false}``
         # contract, so a transient failure returns success=True with an error payload — caching it would
         # re-serve the failure for the whole TTL. Skip the put (still serve the raw text) when the payload is
         # an ``{"ok": false}`` error. ``is_error_payload`` is owned by mcp_server (imported locally: agent
         # imports mcp_server -> avoid circular).
-        from scigent.bio_tools.mcp_server import is_error_payload
+        from scigent.tools.mcp_server import is_error_payload
 
         # HP-6 (SOFT-2227): computed ONCE, pre-cap, and reused by both the cache-put gate below and the
         # provenance-advisory gate at the serve envelope. ``payload_ok`` alone is not enough: a tool that
@@ -5465,7 +5463,7 @@ class ScigentAgent:
     ) -> None:
         """Append a per-turn ``delegation`` trace for a delegate_task / delegate_parallel call (SOFT-2060).
 
-        Reached via the ContextVar delegation sink from ``spawn.delegate_task`` / ``delegate_parallel``,
+        Reached via the ContextVar delegation sink from ``tools.delegation.delegate_task`` / ``delegate_parallel``,
         which report their STRUCTURED outcome (child session ids, per-child ok, background task id) BEFORE
         the claude_code MCP guard/truncation hides the child id in the tool result. The read seam
         (``report.child_delegations``) consumes this instead of regexing the 200-char ``result_preview``.
@@ -7150,7 +7148,7 @@ class ScigentAgent:
             return ResultDict(session_id=self.session_id, text="(empty input)", iterations_used=0, cost_usd=0.0)
 
         # Bind the session_id into a contextvar so MCP-dispatched tool calls
-        # (web_fetch, linear_file_issue, memory, the code sandbox) can recover the
+        # (web_fetch, linear_file_issue, memory) can recover the
         # active session without the worker LLM passing it explicitly.
         set_active_session_id(self.session_id)
 

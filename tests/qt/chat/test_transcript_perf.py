@@ -79,7 +79,7 @@ def make_items(n: int = N_ITEMS) -> list[TranscriptItem]:
             ToolCall(
                 id=f"c{turn}",
                 call_id=f"k{turn}",
-                name="run_python",
+                name="Bash",
                 arguments='{"path": "a.py"}',
                 status="completed",
                 title="Running a.py",

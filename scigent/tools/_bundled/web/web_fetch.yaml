@@ -1,5 +1,5 @@
 name: web_fetch
-qualified_name: scigent.bio_tools.web.web_fetch
+qualified_name: scigent.tools.web.web_fetch
 category: web
 tags: [web, fetch, extract, tavily, readability]
 semantic_description: >
@@ -23,4 +23,4 @@ volatile: true  # time-sensitive results must bypass the tool-result cache (epic
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.bio_tools.web:web_fetch"
+impl: "scigent.tools.web:web_fetch"

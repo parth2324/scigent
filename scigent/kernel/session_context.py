@@ -4,11 +4,11 @@ A single ``ContextVar`` naming the SCIGENT session whose turn is currently execu
 Set once per turn by :meth:`scigent.kernel.agent.ScigentAgent.run_conversation` and read
 at tool-dispatch time by callers that must scope behavior to the current session:
 
-- ``scigent.bio_tools.web`` — keys the per-session ``web_fetch`` anti-injection guard
+- ``scigent.tools.web`` — keys the per-session ``web_fetch`` anti-injection guard
   so a URL surfaced by session A is not fetchable by session B in the same process.
 
 Home rationale: this is a general Mind-layer signal, so it lives in ``scigent.kernel``.
-``bio_tools`` already depends on ``scigent.kernel`` (``content_guard``), so reading it here
+``scigent.tools`` already depends on ``scigent.kernel`` (``content_guard``), so reading it here
 adds no new cross-layer coupling.
 
 Propagation: the ContextVar reaches api-dispatch worker threads via
@@ -54,7 +54,7 @@ def active_session_scope(session_id: str) -> Iterator[None]:
     A **token-reset** scoped bind: sets the ContextVar on entry and restores the exact
     prior value on exit (including the empty default), even if the block raises. This is
     the *authoritative* binding used at the claude_code MCP dispatch boundary
-    (``scigent.bio_tools.mcp_server._invoke_sync``) so a tool call reads the session it was
+    (``scigent.tools.mcp_server._invoke_sync``) so a tool call reads the session it was
     dispatched for, independent of the SDK handler task's context lineage — unlike the
     fire-and-forget :func:`set_active_session_id`, which the kernel uses once per turn.
 

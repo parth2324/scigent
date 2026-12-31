@@ -52,7 +52,7 @@ def _center_tabs(qtbot, core, hub, *, owned: bool = True) -> CenterTabs:
 
 
 def _child(cid: str, parent: str = ROOT, **kw) -> ChildSummary:
-    base = {"root_id": ROOT, "title": f"Task {cid}", "persona": "bio_analyst", "started_at": time.time()}
+    base = {"root_id": ROOT, "title": f"Task {cid}", "persona": "analyst", "started_at": time.time()}
     base.update(kw)
     return ChildSummary(id=cid, parent_id=parent, **base)
 
@@ -121,7 +121,7 @@ def test_model_coalesces_progress_into_timed_flushes(qtbot) -> None:
     flushes = model.flushes
     for tick in range(50):  # 200 updates in one burst
         for i in range(4):
-            model.apply_progress(ChildProgress(f"c{i}", ROOT, progress=tick / 50, current_tool="run_python"))
+            model.apply_progress(ChildProgress(f"c{i}", ROOT, progress=tick / 50, current_tool="Bash"))
     assert changed == []  # nothing until the flush timer fires
     qtbot.waitUntil(lambda: model.flushes > flushes, timeout=1000)
     assert model.flushes == flushes + 1
@@ -416,7 +416,7 @@ def test_sixteen_children_at_ten_hz_stay_smooth(qtbot, hub, fake_core) -> None:
                         f"p{i:02d}",
                         ROOT,
                         progress=(t + 1) / ticks,
-                        current_tool=("read_file", "run_python", "plot")[t % 3],
+                        current_tool=("read_file", "Bash", "plot")[t % 3],
                         iterations_used=t + 1,
                         cost_usd=round(0.001 * (t + 1), 4),
                     ),

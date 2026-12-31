@@ -15,7 +15,6 @@ _KNOB_ENVS = [
     "SCIGENT_CAPACITY_PROFILE",
     "SCIGENT_FANOUT_MODE",
     "SCIGENT_FANOUT_REVIEW",
-    "SCIGENT_FANOUT_PARK",
     "SCIGENT_FANOUT_SINGLE",
     "SCIGENT_SESSION_FORK",
     "SCIGENT_SESSION_RESUME_AFTER_RESTART",
@@ -51,7 +50,7 @@ def test_defaults_are_off_and_legacy() -> None:
     assert cfg.capacity_manager is False
     assert cfg.fanout_mode == "legacy"
     assert cfg.capacity_profile == "auto"
-    assert not any((cfg.fanout_review, cfg.fanout_park, cfg.fanout_single))
+    assert not any((cfg.fanout_review, cfg.fanout_single))
     assert cfg.session_fork is False and cfg.session_resume_after_restart is False
     for derived in (
         cfg.max_live_sessions,

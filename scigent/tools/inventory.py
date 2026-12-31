@@ -1,7 +1,7 @@
 """Tool inventory — a deterministic, import-safe projection of the tool registry (SOFT-1580, a1).
 
 This module is the input to a2 (dedup, SOFT-1216), a3 (validation, SOFT-1355), and the
-table-backed catalog (SOFT-1681). It must stay **import-safe**: importing it never imports a bio
+table-backed catalog (SOFT-1681). It must stay **import-safe**: importing it never imports a
 dependency. Only :func:`impl_status` / :func:`token_cost` resolve an ``impl``, and only when called
 per-tool.
 
@@ -40,7 +40,7 @@ Decision = Literal["keep", "merge", "drop"]
 # It counts SHIPPED MANIFESTS ON DISK; ``registry.py``'s ``_UNHOOKED_TOOLS`` (currently empty) is
 # subtracted explicitly by any comparison against the live registry rather than loosening to an
 # inequality (an inequality would stop catching a genuine drop).
-EXPECTED_TOOL_COUNT = 41  # minimal harness: session ledger, delegation, documents, sandbox/run_script,
+EXPECTED_TOOL_COUNT = 37  # minimal harness: session ledger, delegation, documents, session memory,
 # web, memory/findings, skills, Linear, PaperClip literature + assess_novelty (LEDGER_ONLY.md: the
 # research brief/ask_user/memo/workflow/report tools are gone).
 
@@ -53,7 +53,7 @@ FAMILIES: tuple[str, ...] = (
 )
 
 CATEGORY_TO_FAMILY: dict[str, str] = {
-    # orchestration — host, runtime, code sandbox, campaign workflow, web fetch,
+    # orchestration — host, runtime, shell, campaign workflow, web fetch,
     # document ingestion (view/annotate external files)
     "meta": "orchestration",
     "sandbox": "orchestration",
@@ -135,7 +135,7 @@ def env_tag() -> str:
     """A stable tag for the env an inventory was measured in (impl_status/token_cost depend on it).
 
     ``py{major.minor};deps={sorted importable optional deps}``. Uses ``find_spec`` (no import) so it
-    never triggers a heavy bio import. Report/CLI only — never committed (see module docstring).
+    never triggers a heavy tool import. Report/CLI only — never committed (see module docstring).
     """
     present = sorted(d for d in OPTIONAL_DEPS if importlib.util.find_spec(d) is not None)
     return f"py{sys.version_info.major}.{sys.version_info.minor};deps={','.join(present)}"

@@ -1,5 +1,5 @@
 name: read_delegation_evidence
-qualified_name: scigent.delegation.spawn.read_delegation_evidence
+qualified_name: scigent.tools.delegation.read_delegation_evidence
 category: meta
 tags: [delegation, meta, observability]
 semantic_description: >
@@ -30,4 +30,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:read_delegation_evidence"
+impl: "scigent.tools.delegation:read_delegation_evidence"

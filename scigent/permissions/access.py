@@ -240,14 +240,6 @@ class AccessResolver:
         eff, parent_reach = self._walk(self.chain(session_id))
         return (*self._own_roots(session_id, parent_reach), *eff)
 
-    def writable_roots(self, session_id: str) -> tuple[str, ...]:
-        """Every path the session may write under (folders and single files)."""
-        return tuple(dict.fromkeys(c.logical for c in self.reach(session_id) if c.write))
-
-    def readable_roots(self, session_id: str) -> tuple[str, ...]:
-        """Every path the session may read under (the writable ones included)."""
-        return tuple(dict.fromkeys(c.logical for c in self.reach(session_id)))
-
     def is_child(self, session_id: str) -> bool:
         return len(self.chain(session_id)) > 1
 

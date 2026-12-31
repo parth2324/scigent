@@ -3,7 +3,7 @@
 Pure domain logic: create a skill into a config root (atomic, validated,
 containment-checked by ``fs_policy``, content-scanned by ``extension_guard``) and
 promote a draft to active. The agent-facing TOOL wrappers live in
-``scigent/bio_tools/skills_runtime.py``; these functions take all session context as
+``scigent/tools/skills_runtime.py``; these functions take all session context as
 parameters so they are unit-testable without the tool layer.
 
 Provenance (``created_by``) is recorded in the f4 ``skill_usage`` telemetry table
@@ -16,7 +16,7 @@ file (``_skills_root``) and the ``skill_usage`` row into that partition — the 
 disagree. The ``local``/``default`` defaults survive only as defaults for the local CLI entrypoints
 ``scigent skills curator archive``/``prune``, both of which accept ``--project-id``; they are NOT a
 fallback for a caller that is inside a session. A session-side caller MUST pass its live partition — the tool
-wrapper (``bio_tools/skills_runtime.py``) reads it from the ambient profile, the kernel and the
+wrapper (``tools/skills_runtime.py``) reads it from the ambient profile, the kernel and the
 curator pass theirs down — because a hardcoded default is precisely how a skill authored in
 project X ended up filed, and counted, in ``default``.
 """

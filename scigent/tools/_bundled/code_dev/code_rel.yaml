@@ -1,5 +1,5 @@
 name: code_rel
-qualified_name: scigent.code_dev.graph.tools_read.code_rel
+qualified_name: scigent.tools.code_dev.tools_read.code_rel
 category: meta
 tags: [code_dev, graph, read]
 semantic_description: >
@@ -36,4 +36,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.graph.tools_read:code_rel"
+impl: "scigent.tools.code_dev.tools_read:code_rel"

@@ -1,10 +1,10 @@
 name: list_background_activity
 qualified_name: scigent.tools.background_activity.list_background_activity
 category: meta
-tags: [observability, delegation, scripts]
+tags: [observability, delegation]
 semantic_description: >
-  List this session's live host background tools, delegated sub-agents, and local script runs
-  with live status and busy state.
+  List this session's live host background tools and delegated sub-agents with live status and
+  busy state.
 
   All kinds come back in ONE call; a row's live status is running/completed/failed, and for a
   delegate it further distinguishes error vs timeout vs stopped. A stopped delegate is terminal
@@ -14,14 +14,14 @@ semantic_description: >
   check_delegations. Returns {ok, count, running, activity:[{kind, id, label, status,
   busy, error?, stop_reason?, partial_result?}]}.
 used_for:
-  - seeing everything running in the session (host background tools + delegates + local scripts) at a glance
-  - checking whether a background delegate or a local script run has finished
+  - seeing everything running in the session (host background tools + delegates) at a glance
+  - checking whether a background delegate has finished
 not_used_for:
   - delegate cost / nested subtree detail (use check_delegations)
   - delegating work (use delegate_task)
 examples:
   - input: {}
-    output: "{ok, count, running, activity:[{kind:'delegate', id, label, status:'running', busy:true}, {kind:'local_script', id, label, status:'running', busy:true, output_path}]}"
+    output: "{ok, count, running, activity:[{kind:'delegate', id, label, status:'running', busy:true}]}"
     context: "Host checking what it has running mid-session"
 latency_ms: 50
 compute_class: local

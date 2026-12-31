@@ -1298,7 +1298,7 @@ class AuthorityBoundCache:
     authority cannot live on the cache object. But it also cannot be plumbed cheaply: the worker seams
     receive the cache as an opaque *handle* passed down ~17 sites through ``scigent/model/router.py`` and
     ``scigent/model/providers/claude_code.py``, and the shared put helper
-    (``scigent.bio_tools.mcp_server.execute_and_stub``) takes that handle as a parameter. Binding the
+    (``scigent.tools.mcp_server.execute_and_stub``) takes that handle as a parameter. Binding the
     authority to the handle means **zero** signature changes along that path.
 
     That is not merely convenient. Threading a required ``authority`` into ``execute_and_stub`` instead

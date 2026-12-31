@@ -203,7 +203,7 @@ Other kernel files:
   - keep `completion_review_rubric="report_reviewer"`.
 - `config.py`: drop `memo_staleness_turns`, `fanout_memo`/`SCIGENT_FANOUT_MEMO`, `brief_governance_mode`/`SCIGENT_BRIEF_GOVERNANCE_MODE`, and their validators. Fix the `worker_backend` docstrings.
 - `cli.py`: drop `brief_app` and the `report` / `regen-report` commands.
-- `onboarding.py`, `bio_tools/mcp_server.py`: comments and prose.
+- `onboarding.py`, `tools/mcp_server.py`: comments and prose.
 
 Config knobs removed: `SCIGENT_BRIEF_GOVERNANCE_MODE`, `SCIGENT_FANOUT_MEMO`, `memo_staleness_turns` (and its env var), and the `auto_mode` runtime control.
 
@@ -609,7 +609,7 @@ Batch A runs first, with 3 streams in parallel. Batch B runs after A, with 2 str
 - **Tools:** `tools/**` except `tools/ledger_tools.py`, `tools/_bundled/ledger.yaml`, `tools/_bundled/generate_report.yaml`, `tools/_bundled/list_background_activity.yaml` and `tools/background_activity.py`.
 - **Agents:** `agents/**` except `synth_writer.*` and `report_reviewer.*`.
 - **Model-facing text:** `prompts/**`, `skills/_bundled/**`, `soul.md`.
-- **Other source:** `config.py`, `cli.py`, `onboarding.py`, `bio_tools/**` (comments), `review/**`, `livetest/**` except the report suites.
+- **Other source:** `config.py`, `cli.py`, `onboarding.py`, `tools/**` (comments), `review/**`, `livetest/**` except the report suites.
 - **Tests:** `tests/**` except `tests/qt/**`, `tests/web/**`, `tests/state/test_session_ledger*.py`, `tests/state/test_ledger_fold*.py`, `tests/kernel/test_ledger_*.py`, `tests/memo_ledger/**` and `tests/integration/test_wave1_integration.py`. This includes `tests/prompt_assembly/golden/*`.
 
 **report-share owns:**

@@ -227,7 +227,7 @@ def _view(nodes: list[LedgerNode]) -> SessionLedgerView:
 
 def test_render_unit_one_liner_with_tally_and_hidden_verdicts() -> None:
     nodes, unit, crits = _unit_fixture()
-    tool = _n("result", source_kind="tool", title="run_python succeeded")
+    tool = _n("result", source_kind="tool", title="Bash succeeded")
     out = render_ledger(_view([*nodes, tool]), char_budget=4000)
     assert f"- [unit {unit.node_id}] unit (criteria: 1 met, 1 unmet, 2 open)" in out
     assert "folded)" not in out

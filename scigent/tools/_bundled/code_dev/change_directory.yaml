@@ -1,5 +1,5 @@
 name: change_directory
-qualified_name: scigent.code_dev.workspace.cd_tool.change_directory
+qualified_name: scigent.tools.code_dev.cd_tool.change_directory
 category: meta
 tags: [code_dev, workspace, navigation]
 semantic_description: >
@@ -33,4 +33,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.workspace.cd_tool:change_directory"
+impl: "scigent.tools.code_dev.cd_tool:change_directory"

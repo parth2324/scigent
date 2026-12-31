@@ -8,7 +8,7 @@ MCP tools), and return a consolidated ``ProviderResponse``.
 Provider contract:
 
 - **Option B**: Claude Code is the AGENT SHELL, not a thin LLM client. Its
-  built-in tools run inside its own process; we attach our bio_tools via MCP.
+  built-in tools run inside its own process; we attach our tools via MCP.
 - **Tools resolved inside Claude Code don't surface to our kernel's
   ``_invoke_tool``.** That's intentional — Claude Code's own dispatcher
   handles them. The ``ProviderResponse.tool_calls`` returned from this provider
@@ -113,7 +113,7 @@ _DISALLOWED_BUILTIN_TOOLS = [
     "WebSearch",
 ]
 
-# The in-process bio_tools MCP server surfaces tools to the worker as ``mcp__scigent_tools__<name>``
+# The in-process tools MCP server surfaces tools to the worker as ``mcp__scigent_tools__<name>``
 # (= f"mcp__{SERVER_NAME}__"). Strip that prefix for readable tool_progress lines, mirroring
 # ``scigent.kernel.gates._normalize_tool_name`` (str.removeprefix → same semantics). We do NOT import the
 # kernel from a provider (see ``WorkerSession``'s docstring) — this one-line strip is duplicated
@@ -620,9 +620,9 @@ def _build_mcp_servers(
 ) -> dict[str, Any]:
     """Build the MCP server config Claude Code will spawn.
 
-    Attaches the in-process ``scigent_tools`` MCP server (``scigent.bio_tools.mcp_server``)
-    exposing the kernel-selected bio_tools, so the worker can actually call
-    ``run_script``, ``web_search``, etc. Without this the worker launches with
+    Attaches the in-process ``scigent_tools`` MCP server (``scigent.tools.mcp_server``)
+    exposing the kernel-selected tools, so the worker can actually call
+    ``web_search``, ``web_fetch``, etc. Without this the worker launches with
     built-in tools only and correctly reports that the toolset isn't wired in.
 
     The tools come from the kernel via ``extra["tool_specs"]`` (routed there only
@@ -633,16 +633,16 @@ def _build_mcp_servers(
     governed by ``can_use_tool`` (NOT auto-allowlisted — see ``_with_session_wiring``, SOFT-1286).
 
     ``tool_cache`` + ``tool_events`` (k4, SOFT-1721; both optional/None) are threaded to the
-    bio_tool handlers so worker-run tool calls are cache-deduped and buffered as ToolEvents.
+    wrap_tool handlers so worker-run tool calls are cache-deduped and buffered as ToolEvents.
     ``tool_cache_resolver`` (optional) supersedes ``tool_cache`` at each handler invocation so the worker
     re-resolves the live cache per call rather than pinning a handle that a mid-turn eviction could orphan.
     """
     if not tool_specs and not extra_tools:
         return {}
-    from scigent.bio_tools.mcp_server import SERVER_NAME, build_bio_mcp_server
+    from scigent.tools.mcp_server import SERVER_NAME, build_mcp_server
 
     return {
-        SERVER_NAME: build_bio_mcp_server(
+        SERVER_NAME: build_mcp_server(
             tool_specs or [],
             extra_tools=extra_tools,
             authoritative_session_id=authoritative_session_id,
@@ -894,7 +894,7 @@ class ClaudeCodeProvider(ProviderClient):
         # per-session guards (web_fetch provenance) then fail closed rather than
         # trusting the SDK handler task's context lineage. (A missing id is defensive only: the kernel
         # always threads a real self.session_id for the worker role; `None`->ambient is reserved for
-        # direct/legacy non-provider callers of the bio_tools builders.)
+        # direct/legacy non-provider callers of the tools builders.)
         authoritative_session_id = (extra or {}).get("authoritative_session_id") or ""
         active_agent_id = (extra or {}).get("active_agent_id") or ""
         # PCAP-2 (SOFT-2400, Task 5): the persona's resolved Capability, threaded here by the
@@ -1117,7 +1117,7 @@ class ClaudeCodeProvider(ProviderClient):
         if can_use_tool is None and "mcp__scigent_tools__*" not in allowed:
             allowed.append("mcp__scigent_tools__*")  # SOFT-1286: only when ungated (as the one-shot path)
         if on_expand is not None:
-            from scigent.bio_tools.mcp_server import SERVER_NAME
+            from scigent.tools.mcp_server import SERVER_NAME
             from scigent.tool_cache import TOOL_NAME
 
             expand_name = f"mcp__{SERVER_NAME}__{TOOL_NAME}"
@@ -2164,7 +2164,7 @@ class WorkerSession:
         runs), no executable impl → ``RuntimeError``. ``request_tool``'s handler catches the
         raise and surfaces ``is_error=True`` to the model. SUCCESS returns the tool's result text.
 
-        NOTE (SOFT-2123): an *in-tool* failure does NOT raise here — the ``@bio_tool`` never-raise
+        NOTE (SOFT-2123): an *in-tool* failure does NOT raise here — the ``@wrap_tool`` never-raise
         wrapper turns it into a structured ``{ok: false}`` string, which this method FORWARDS unchanged.
         Both the buffered inner event and ``request_tool``'s outer MCP response flag the complete payload
         as an error; resolution/gate failures still RAISE.
@@ -2283,7 +2283,7 @@ class WorkerSession:
             # k4 #1: execute + cache-put + stub-render on ONE worker thread (execution was already offloaded
             # — same single hop) via the SHARED seam helper. stub-live (SOFT-1717): the worker gets the TOP
             # STUB; the raw is cached. (SOFT-2073: the served view is guarded at the return below.)
-            from scigent.bio_tools.mcp_server import execute_and_stub, is_error_payload
+            from scigent.tools.mcp_server import execute_and_stub, is_error_payload
             from scigent.kernel.content_guard import DEFAULT_MAX_RESULT_SIZE_CHARS
 
             # F8: cap the RAW at the tool's per-tool result-size limit AT SOURCE, exactly like the MCP handler,
@@ -2473,21 +2473,21 @@ class WorkerSession:
         """
         extra_tools = None
         if self._registry_lookup is not None:
-            from scigent.bio_tools.mcp_server import make_meta_tools
+            from scigent.tools.mcp_server import make_meta_tools
 
             find_tools, request_tool = make_meta_tools(self._registry_lookup, self._run_tool_on_behalf)
             extra_tools = [find_tools, request_tool]
         # k8 (SOFT-1725): append the strictly-internal expand_tool_result hot wire to extra_tools BEFORE
         # the server is built. No manifest/registry entry — the kernel's on_expand callback backs it directly.
         if self._on_expand is not None:
-            from scigent.bio_tools.mcp_server import _make_expand_tool
+            from scigent.tools.mcp_server import _make_expand_tool
 
             # Thread the shared tool_events buffer so each drill appends an internal=True ToolEvent → the
             # kernel's drain reconstructs its span (tokens_revealed) uniformly with every other worker tool.
             extra_tools = (extra_tools or []) + [_make_expand_tool(self._on_expand, tool_events=self.tool_events)]
         # k4: thread the per-partition cache + the SHARED tool_events buffer to the scigent_tools handlers so
         # worker-run tool calls dedup + append (in execution order) to the same list _run_tool_on_behalf uses.
-        # SOFT-2148: forward the authoritative sid so the bio_tool handlers bind the active-session scope.
+        # SOFT-2148: forward the authoritative sid so the wrap_tool handlers bind the active-session scope.
         options.mcp_servers = _build_mcp_servers(
             self._tool_specs,
             extra_tools=extra_tools,
@@ -2512,7 +2512,7 @@ class WorkerSession:
         # permission flow resolves it before ever consulting can_use_tool, keeping it callable even when
         # a gate is wired.
         if self._on_expand is not None:
-            from scigent.bio_tools.mcp_server import SERVER_NAME
+            from scigent.tools.mcp_server import SERVER_NAME
             from scigent.tool_cache import TOOL_NAME
 
             expand_name = f"mcp__{SERVER_NAME}__{TOOL_NAME}"
@@ -2660,7 +2660,7 @@ def _apply_in_host_options(
 def _live_dispatch_context(binding: Any, tool_use_id: str | None) -> Any:
     """The host turn's ``DispatchContext`` (WAVE2 §3.1): every per-turn handle the one-shot path
     captured at build time, taken from the turn's :class:`WorkerSession`, run in the turn's Context."""
-    from scigent.bio_tools.dispatch_binding import DispatchContext
+    from scigent.tools.dispatch_binding import DispatchContext
 
     ws: WorkerSession = binding.scratch["ws"]
     return DispatchContext(
@@ -2752,10 +2752,10 @@ class _LiveWiring:
         with_expand: bool,
         child_specs: Sequence[Any] = (),
     ) -> None:
-        from scigent.bio_tools.mcp_server import (
+        from scigent.tools.mcp_server import (
             SERVER_NAME,
             _make_expand_tool,
-            bio_tools_to_sdk_tools,
+            tools_to_sdk_tools,
             make_meta_tools,
         )
 
@@ -2766,7 +2766,7 @@ class _LiveWiring:
         self.child_only: frozenset[str] = frozenset(str(s.name) for s in extra)
         self.child_only_mcp: frozenset[str] = frozenset(f"mcp__{SERVER_NAME}__{n}" for n in self.child_only)
         resolver = _live_dispatch_resolver(session_key, child_only=self.child_only)
-        tools = bio_tools_to_sdk_tools(
+        tools = tools_to_sdk_tools(
             [*tool_specs, *extra],
             authoritative_session_id=authoritative_session_id,
             active_agent_id=active_agent_id,

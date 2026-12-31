@@ -1,5 +1,5 @@
 name: get_delegation_result
-qualified_name: scigent.delegation.spawn.get_delegation_result
+qualified_name: scigent.tools.delegation.get_delegation_result
 category: meta
 tags: [delegation, meta, observability]
 semantic_description: >
@@ -37,4 +37,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.delegation.spawn:get_delegation_result"
+impl: "scigent.tools.delegation:get_delegation_result"

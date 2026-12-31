@@ -13,7 +13,7 @@ Spike verdicts this module implements (``scigent_spikes.md``):
   :meth:`FanoutGate.can_use_tool` re-checks the same verdict as a second layer only.
 * **S1 — binding.** PreToolUse records ``tool_use_id T → agent_id X`` (it always precedes the MCP
   call); the in-process MCP handler reads ``T`` from ``_meta["claudecode/toolUseId"]``
-  (``scigent.bio_tools.dispatch_binding.current_tool_use_id()``) and calls
+  (``scigent.tools.dispatch_binding.current_tool_use_id()``) and calls
   :meth:`FanoutGate.resolve_dispatch` → the child's ``DispatchContext``. Unknown T / unbound X → None
   → the handler refuses (fail closed). Per-child inline SDK servers are impossible (S1).
 * **S2 — joins.** ``agent_id == task_id``; the bridge binds on the FIRST ``TaskStarted`` per task.
@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from scigent.delegation.depth import _CAPACITY_HINT
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from scigent.bio_tools.dispatch_binding import DispatchContext
+    from scigent.tools.dispatch_binding import DispatchContext
     from scigent.delegation.fanout_bridge import FanoutBridge
 
 __all__ = [
@@ -492,7 +492,7 @@ class FanoutGate:
 
     async def dispatch_resolver(self, tool_use_id: str | None, tool_name: str) -> DispatchContext | None:
         """``dispatch_binding.DispatchResolver`` for the in-process scigent server (pass it as
-        ``build_bio_mcp_server(..., dispatch_resolver=gate.dispatch_resolver)``)."""
+        ``build_mcp_server(..., dispatch_resolver=gate.dispatch_resolver)``)."""
         return self.resolve_dispatch(tool_use_id, tool_name)
 
     # -- verdict bookkeeping -----------------------------------------------------------------------------

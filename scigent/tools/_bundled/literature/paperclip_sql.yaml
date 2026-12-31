@@ -1,7 +1,7 @@
 # CI pins this example to tests/fixtures/paperclip_documents_schema.json. The key-gated
 # live contract remains authoritative for PaperClip service-side schema drift.
 name: paperclip_sql
-qualified_name: scigent.bio_tools.paperclip.paperclip_sql
+qualified_name: scigent.tools.paperclip.paperclip_sql
 category: literature
 tags: [literature, sql, structured, metadata, read-only, paperclip]
 semantic_description: >
@@ -55,4 +55,4 @@ scope_gate_credentials: true
 always_available: false
 mcp_server: analysis
 version: "1.0.0"
-impl: "scigent.bio_tools.paperclip:paperclip_sql"
+impl: "scigent.tools.paperclip:paperclip_sql"

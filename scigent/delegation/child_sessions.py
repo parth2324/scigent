@@ -1,6 +1,6 @@
 """Background-activity rows → ``ChildSessionSummary`` (SOFT-1832 / design §4.3).
 
-The gateway exposes a session's background activity (delegate children + local script runs) as
+The gateway exposes a session's background activity (delegate children) as
 transport-neutral, ``kind``-tagged rows via :meth:`~scigent.gateway.contract.Gateway.background_activity`
 — it must not know any UI's field vocabulary (the gateway-neutrality invariant, see
 ``scigent/gateway/contract.py``). This module maps those neutral rows to the
@@ -53,7 +53,7 @@ def _preview(content: Any) -> str | None:
 
 
 class ChildSessionSummary(BaseModel):
-    """One row of the web Agents / background-activity panel — a delegate child or a local script run.
+    """One row of the web Agents / background-activity panel — a delegate child.
 
     Field set matches the frontend ``ChildSessionWire`` (``useChildSessions.ts``); ``.id`` doubles as
     the ``_page_envelope`` cursor id. ``run_id`` is never rendered (a script run's ``id`` is href/key only).
@@ -109,8 +109,6 @@ def to_child_session_summary(row: dict[str, Any]) -> ChildSessionSummary:
     kind = row.get("kind")
     if kind == "self":
         return _self_to_summary(row)
-    if kind == "local_script":
-        return _local_script_to_summary(row)
     if kind == "delegate":
         return _delegate_to_summary(row)
     raise ValueError(f"unknown activity kind: {kind!r}")
@@ -156,25 +154,6 @@ def _self_to_summary(row: dict[str, Any]) -> ChildSessionSummary:
         last_message_preview=None if is_internal_mechanism_tool(span) else span,
         pending_elicitations_count=0,
         active_dir=_display_dir(row),
-    )
-
-
-def _local_script_to_summary(row: dict[str, Any]) -> ChildSessionSummary:
-    busy = bool(row.get("busy"))
-    status = None if busy else ("completed" if row.get("status") == "succeeded" else "failed")
-    error = row.get("error")
-    return ChildSessionSummary(
-        id=row["run_id"],
-        title=row.get("source_display_path") or row["run_id"],
-        tool="local script",
-        labels={"kind": "local_script"},
-        current_task_status=status,
-        last_task_error={"code": row.get("status") or "failed", "message": error or row.get("status") or "failed"}
-        if status == "failed"
-        else None,
-        busy=busy,
-        last_message_preview=None,
-        pending_elicitations_count=0,
     )
 
 

@@ -459,29 +459,10 @@ class ChildRowView:
 
 
 def child_summary_from_row(view: ChildRowView, *, root_id: str, host_id: str, depth: int) -> ChildSummary:
-    """One delegate / local-script activity row -> ``ChildSummary``."""
+    """One delegate activity row -> ``ChildSummary``."""
     row, summary = view.row, view.summary
-    kind = row.get("kind")
     error_obj = summary.get("last_task_error") or None
     error = error_obj.get("message") if isinstance(error_obj, Mapping) else None
-    if kind == "local_script":
-        busy = bool(summary.get("busy"))
-        status = "running" if busy else (summary.get("current_task_status") or "completed")
-        return ChildSummary(
-            id=str(row.get("run_id") or summary.get("id")),
-            parent_id=str(row.get("session_id") or host_id),
-            root_id=root_id,
-            title=str(summary.get("title") or row.get("run_id") or "local script"),
-            persona="local script",
-            kind="local_script",
-            status=status,  # type: ignore[arg-type]
-            depth=depth,
-            error=error,
-            started_at=epoch_of(row.get("submitted_at")),
-            finished_at=epoch_of(row.get("terminated_at")) or None,
-            can_stop=False,
-            can_resume=False,
-        )
     runtime = decode_runtime(row.get("delegate_runtime"))
     status = child_status(
         durable_status=view.durable_status,

@@ -1,5 +1,5 @@
 name: code_replace
-qualified_name: scigent.code_dev.graph.tools_edit.code_replace
+qualified_name: scigent.tools.code_dev.tools_edit.code_replace
 category: meta
 tags: [code_dev, graph, write]
 semantic_description: >
@@ -33,4 +33,4 @@ requires_credentials: []
 always_available: false
 mcp_server: null
 version: "1.0.0"
-impl: "scigent.code_dev.graph.tools_edit:code_replace"
+impl: "scigent.tools.code_dev.tools_edit:code_replace"
