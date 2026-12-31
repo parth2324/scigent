@@ -2,7 +2,7 @@
 
 ``provider_env`` points the REAL ``ClaudeCodeProvider`` (which builds its own ``ClaudeAgentOptions``
 from ``os.environ``) at the mock Messages API: token auth with a dummy OAuth token (the worker env
-never forwards an API key; subscription only), the pinned CLI, and a temp
+never forwards an API key; subscription only), the suite CLI, and a temp
 ``SCIGENT_CLAUDE_CONFIG_DIR`` (the fixed config dir the provider selects under token auth).
 ``os.environ`` changes are monkeypatched, so they are undone after each test.
 """

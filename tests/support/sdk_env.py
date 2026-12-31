@@ -11,19 +11,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-#: The Claude Code CLI version the CLI-tier tests are pinned to. The suite's CLI is resolved by
-#: :func:`resolve_cli_path` and its ``--version`` is compared with this at session start (a mismatch
-#: is reported, and version-asserting tests compare against this constant, never a literal).
-#:
-#: History: the wave-1 spikes (S1c, S2, S3b, S4, S5, S10, S11) were measured on 2.1.337, which is no
-#: longer installed on the reference host. The pin moved to 2.1.354 — the binary bundled with the
-#: pinned ``claude-agent-sdk`` — together with the in-suite re-validation on it: the recorded-signal
-#: guard (``tests/fanout_bridge/test_bridge_live_cli.py``, S2), the hook semantics record
-#: (``tests/fanout_gate/test_s10_hook_semantics.py``, S10), the gate on a live coordinator
-#: (``tests/fanout_gate/test_gate_live_cli.py``, S1c) and the injected-turn record
-#: (``tests/host_persistent/test_s11_injected_turns.py``, S11).
-PINNED_CLI_VERSION = "2.1.354"
-
 
 def bundled_cli_path() -> Path | None:
     """The ``claude`` binary bundled with the installed ``claude-agent-sdk`` (a stable path that moves

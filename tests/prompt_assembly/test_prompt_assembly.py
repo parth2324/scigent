@@ -186,9 +186,13 @@ def test_access_paths_name_the_active_directory_but_not_the_scratchpad(monkeypat
     from scigent.workspace import access
     from scigent.workspace.access import AccessResolver
 
-    repo, pad = str(tmp_path / "repo"), str(tmp_path / "pad")
+    repo, pad, kids = str(tmp_path / "repo"), str(tmp_path / "pad"), str(tmp_path / "child_sessions")
     res = AccessResolver(
-        PermissionState(None), ancestors=lambda _s: [], active_dir_of=lambda _s: repo, scratchpad_of=lambda _s: pad
+        PermissionState(None),
+        ancestors=lambda _s: [],
+        active_dir_of=lambda _s: repo,
+        scratchpad_of=lambda _s: pad,
+        child_sessions_of=lambda _s: kids,
     )
     monkeypatch.setattr(access, "resolver", lambda *_a, **_k: res)
     assert pa.render_access_paths("s") == f"- {os.path.normpath(repo)} (read-write, active directory)"

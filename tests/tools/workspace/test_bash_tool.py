@@ -17,9 +17,12 @@ from pathlib import Path
 import pytest
 from support.workspace_views import fixed_view, stub_authority
 
+from scigent.artifacts import artifacts_dir, scratchpad_dir
+from scigent.permissions.state import PermissionState
 from scigent.tools.workspace import bash_tool as bt
 from scigent.workspace import ledger as led
 from scigent.workspace import step_mode
+from scigent.workspace.access import AccessResolver
 from scigent.workspace.active_dir import make_active_dir
 from scigent.workspace.authority import AccessView
 from scigent.workspace.context import bind_active_dir
@@ -236,6 +239,24 @@ def test_bound_context_var_wins_over_view(tree: Path) -> None:
     with bind_active_dir(make_active_dir(str(tree / "repo" / "src"))):
         _run("ls", FakeBackend(_view(tree / "repo")), runner)
     assert runner.calls[0][1].payload.call.cwd == _L(tree / "repo" / "src")
+
+
+def test_without_an_active_dir_bash_runs_in_the_scratchpad_with_artifact_dir_set(tree: Path) -> None:
+    home = tree / "home"
+    pad = scratchpad_dir(home)
+    pad.mkdir(parents=True)
+    res = AccessResolver(
+        PermissionState(None),
+        ancestors=lambda _sid: [],
+        active_dir_of=lambda _sid: None,
+        scratchpad_of=lambda _sid: str(pad),
+        artifacts_of=lambda _sid: str(artifacts_dir(home)),
+    )
+    view = AccessView(SID, res.base_dir(SID), res)
+    runner = FakeRunner()
+    _run("ls", FakeBackend(view), runner)
+    call = runner.calls[0][1].payload.call
+    assert call.cwd == _L(pad) and call.env == {"SCRATCHPAD_DIR": str(pad), "ARTIFACT_DIR": str(artifacts_dir(home))}
 
 
 def test_reconcile_runs_after_the_command(tree: Path) -> None:

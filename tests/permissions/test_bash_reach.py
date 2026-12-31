@@ -22,7 +22,6 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
         p.mkdir()
     monkeypatch.chdir(d["cwd"])
     monkeypatch.setenv("SCIGENT_HOME", str(d["home"]))
-    monkeypatch.setenv("SCIGENT_ARTIFACTS_ROOT", str(d["outside"]))
     for name in ("cwd", "outside", "ext"):
         (d[name] / "f.txt").write_text(name, encoding="utf-8")
     return d
@@ -66,7 +65,7 @@ def test_bash_path_arguments_are_best_effort() -> None:
     assert args == ("/data/a b.txt", "./rel", "../up", "/x/y")
 
 
-def test_child_bash_writes_and_reads_back_its_artifact_dir(world) -> None:
+def test_child_bash_writes_and_reads_back_its_artifacts_folder(world) -> None:
     root_art = world["outside"] / "root"
     arts = {"root": root_art, "kid": root_art / "kid"}
     arts["kid"].mkdir(parents=True)
@@ -74,7 +73,7 @@ def test_child_bash_writes_and_reads_back_its_artifact_dir(world) -> None:
         PermissionState.memory(),
         ancestors=lambda sid: ["root"] if sid == "kid" else [],
         active_dir_of=lambda sid: str(world["art"]),
-        artifact_dir_of=lambda sid: str(arts[sid]),
+        artifacts_of=lambda sid: str(arts[sid]),
     )
     out = arts["kid"] / "x.csv"
     view = A.AccessView(session_id="kid", active_dir=str(world["art"]), resolver=res)

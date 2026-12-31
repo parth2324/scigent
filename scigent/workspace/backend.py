@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import threading
 import time
 from collections.abc import Hashable, Iterable
@@ -42,10 +41,8 @@ def _turn_id(session_id: str) -> Hashable | None:
 class WorkspaceBackend:
     """One backend for the workspace tools, resolved per call against the process runtime."""
 
-    def __init__(self, config: Any = None, *, spill_root: str | os.PathLike[str] | None = None) -> None:
+    def __init__(self, config: Any = None) -> None:
         self._config = config
-        home = getattr(config, "scigent_home", None)
-        self._spill_root = Path(spill_root) if spill_root is not None else (Path(home) / "artifacts" if home else None)
         self._owners: dict[str, Owner] = {}
         self._turns: dict[str, Hashable] = {}  # last user turn seen per session (lease turn end)
         self._lock = threading.Lock()
@@ -149,9 +146,12 @@ class WorkspaceBackend:
         return outcome
 
     def spill_dir(self, session_id: str) -> str | None:
-        if self._spill_root is None or not session_id:
-            return None
-        return str(self._spill_root / session_id / "bash")
+        """The ``bash`` folder under the session scratchpad's ``tmp`` folder, or ``None`` without a scratchpad."""
+        from scigent.tool_cache.spill import TMP_DIR
+        from scigent.workspace.access import resolver
+
+        pad = resolver().scratchpad(session_id) if session_id else None
+        return str(Path(pad) / TMP_DIR / "bash") if pad else None
 
 
 class RuntimeBashRunner:

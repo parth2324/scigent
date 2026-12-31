@@ -1,7 +1,7 @@
 """Disk-quota backstop — bound a directory's size (d7.B, SOFT-1361).
 
-A runaway or prompt-injected session writes its outputs into the per-session artifact dir
-(the worker ``cwd``s there). ``check_disk_quota`` is the governor's disk backstop: it bounds that
+A runaway or prompt-injected session writes its outputs into its session home
+(the worker ``cwd``s in its scratchpad). ``check_disk_quota`` is the governor's disk backstop: it bounds that
 dir's total size and returns the shared :class:`~scigent.kernel.policy_types.Decision` — ``deny``
 at or over the cap (stop-with-message), ``ALLOW`` under it. ``quota_mb <= 0`` disables it and a missing
 root is a no-op ``ALLOW`` (nothing written yet). It is a *soft* backstop: the governor consults it

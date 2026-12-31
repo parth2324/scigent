@@ -6,16 +6,10 @@ import functools
 import logging
 import os
 from collections.abc import Callable, Mapping
-from typing import Any, Literal
+from typing import Any
 
 from scigent.delegation import spawn
 from scigent.delegation.child_contract import child_contract_schema
-from scigent.delegation.query import (
-    EvidenceCursorError,
-    page_artifact_evidence,
-    page_tool_evidence,
-    page_transcript_evidence,
-)
 from scigent.reasoning.delegation_sink import (
     clear_delegation_sink,
     current_delegation_sink,
@@ -283,123 +277,6 @@ def check_delegations() -> dict[str, Any]:
         "count": len(children),
         "delegations": children,
     }
-
-
-@wrap_tool()
-def read_delegation_evidence(
-    child_session_id: str,
-    view: Literal["transcript", "tools", "artifacts"],
-    cursor: str | None = None,
-    roles: list[Literal["assistant", "user"]] | None = None,
-    max_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Read one lineage-gated, byte-bounded page of a descendant's recorded evidence."""
-    refused, db, row = spawn.owned_delegation(child_session_id, tool_name="read_delegation_evidence")
-    if refused is not None:
-        return refused
-    child_session_id = str(child_session_id)
-
-    if view not in {"transcript", "tools", "artifacts"}:
-        return {"ok": False, "error": "invalid_parameter", "parameter": "view"}
-    if cursor is not None and (not isinstance(cursor, str) or not cursor):
-        return {"ok": False, "error": "invalid_parameter", "parameter": "cursor"}
-    if view == "transcript":
-        requested_roles: object = ["assistant"] if roles is None else roles
-        if not isinstance(requested_roles, list) or not requested_roles:
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        if any(role not in {"assistant", "user"} for role in requested_roles):
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        normalized_roles = tuple(role for role in ("assistant", "user") if role in requested_roles)
-    else:
-        if roles not in (None, []):
-            return {"ok": False, "error": "invalid_parameter", "parameter": "roles"}
-        normalized_roles = ()
-
-    trusted_projection = {
-        "ok": True,
-        "child_session_id": child_session_id,
-        "view": view,
-        "roles": list(normalized_roles),
-        "read_only": True,
-    }
-
-    try:
-        from scigent.config import ScigentConfig, resolve_delegation_evidence_byte_limit
-
-        config = ScigentConfig.from_env()
-        limit = resolve_delegation_evidence_byte_limit(config, requested=max_bytes)
-    except Exception:  # noqa: BLE001 — invalid operator config fails closed without child bytes
-        return {
-            "ok": False,
-            "error": "reader_configuration_invalid",
-            "child_session_id": child_session_id,
-        }
-    if not limit.ok or limit.byte_limit is None:
-        return {
-            "ok": False,
-            "error": limit.error or "reader_configuration_invalid",
-            "child_session_id": child_session_id,
-        }
-
-    try:
-        if view == "transcript":
-            page = page_transcript_evidence(
-                db=db,
-                child_session_id=child_session_id,
-                roles=normalized_roles,
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-        elif view == "tools":
-            page = page_tool_evidence(
-                db=db,
-                child_session_id=child_session_id,
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-        else:
-            page = page_artifact_evidence(
-                child_session_id=child_session_id,
-                artifact_dir=row.get("artifact_dir"),
-                cursor=cursor,
-                byte_limit=limit.byte_limit,
-            )
-    except EvidenceCursorError:
-        return {
-            "ok": False,
-            "error": "invalid_cursor",
-            "child_session_id": child_session_id,
-        }
-    except (OSError, RuntimeError, ValueError):
-        return {
-            "ok": False,
-            "error": "evidence_read_failed",
-            "child_session_id": child_session_id,
-        }
-
-    from scigent.kernel.content_guard import envelope
-
-    return {
-        **trusted_projection,
-        "content": envelope(
-            page["body"],
-            source=f"read_delegation_evidence:{view}",
-            truncated=page["has_more"],
-        ),
-        "cursor": cursor,
-        "next_cursor": page["next_cursor"],
-        "has_more": page["has_more"],
-        "page_bytes": page["page_bytes"],
-        "byte_limit": limit.byte_limit,
-        "clamped": limit.clamped,
-    }
-
-
-# ``wrap_tool`` cannot infer item enums from ``list[Literal[...]]``.
-read_delegation_evidence.input_schema["properties"]["roles"]["items"] = {  # type: ignore[attr-defined]
-    "type": "string",
-    "enum": ["assistant", "user"],
-}
 
 
 @wrap_tool()

@@ -6,6 +6,7 @@ no DB or registry is needed.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -100,12 +101,15 @@ def _shell(contract: WorkerContract, router: Any = None, **cfg: Any) -> ScigentA
     agent._turn_worker_runtime = None
     agent._turn_runtime_active = False
     agent._worker_model_override = None
-    agent.session_artifact_dir = "C:/work/session"
+    agent.session_home = Path("C:/work/session")
     return agent
 
 
 def test_workdir_rides_extra_only_when_the_provider_accepts_one() -> None:
-    assert _shell(WorkerContract(accepts_workdir=True))._worker_extra() == {"cwd": "C:/work/session"}
+    assert _shell(WorkerContract(accepts_workdir=True))._worker_extra() == {
+        "cwd": str(Path("C:/work/session/scratchpad")),
+        "artifacts_dir": str(Path("C:/work/session/artifacts")),
+    }
     assert _shell(WorkerContract())._worker_extra() == {}
 
 

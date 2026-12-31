@@ -892,7 +892,7 @@ class CapacityManager:
         self.cost = cost or CostModel()
         self.overrides = CapOverrides.from_config(cfg)
         self.admission_wait_s = float(cfg.capacity_admission_wait_s)
-        disk_paths = (cfg.scigent_home, cfg.artifacts_root, cfg.claude_worker_config_dir)
+        disk_paths = (cfg.scigent_home, cfg.claude_worker_config_dir)
         self._probe = probe or (lambda: probe_system(disk_paths))
         self._clock = clock
         self._lock = threading.Lock()

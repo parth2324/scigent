@@ -1,8 +1,11 @@
 """Session reach: where a session may read and write.
 
-* SCRATCHPAD: ``<session artifact dir>/scratchpad``, always read-write; every session has its own.
-* ARTIFACT DIR: the session's artifact folder (``$ARTIFACT_DIR`` in its shell), read-write; a child's is
-  clipped to its parent's reach.
+* SESSION HOME: every session has a home folder holding exactly ``scratchpad``, ``artifacts`` and ``child_sessions``.
+* SCRATCHPAD: ``<home>/scratchpad`` (``$SCRATCHPAD_DIR``), the session's own work area, always read-write.
+* ARTIFACTS: ``<home>/artifacts`` (``$ARTIFACT_DIR``), read-write; a child's is clipped to its parent's reach.
+* CHILD SESSIONS: ``<home>/child_sessions``, each delegate's home, read-write; a child's is clipped likewise.
+* A parent reaches every descendant's three folders through its ``child_sessions`` folder with no grant.
+* A session never reaches its parent's or its siblings' folders.
 * ACTIVE DIRECTORY: the session's nullable ``active_dir``; read-write while it is set.
 * ACCESS CONTRACTS: read-only or read-write over a folder (and every subfolder) or a single file. Only the
   user grants them, in two scopes: PROJECT (every session of the project) and SESSION (e.g. an attached
@@ -13,9 +16,10 @@
   writable; secret paths (``kernel/secret_paths.py``) are never reachable.
 * A child's active directory is clipped like its contracts: to the parent's reach, then its narrowing.
 
-Writable = scratchpad + artifact dir + active directory + read-write contracts; readable = writable + read contracts.
+Writable = scratchpad + artifacts + child_sessions + active directory + read-write contracts; readable = writable
++ read contracts.
 
-The resolver is pure over its ports (lineage, active directory, scratchpad, project) and the store. A check
+The resolver is pure over its ports (lineage, active directory, the three home folders, project) and the store. A check
 costs one ``realpath`` of its target: each session's reach is computed once and cached until the store's
 revision changes (grant, revoke, narrowing) or :func:`invalidate` names the session or an ancestor (an
 active-directory, project or lineage change); protected prefixes and the secret-path snapshot are resolved
@@ -30,6 +34,7 @@ import threading
 import weakref
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from scigent.permissions.state import ContractRow, ContractScope, NarrowRow, PermissionState
@@ -156,14 +161,16 @@ class AccessResolver:
         active_dir_of: SessionPathFn,
         scratchpad_of: SessionPathFn | None = None,
         project_of: SessionPathFn | None = None,
-        artifact_dir_of: SessionPathFn | None = None,
+        artifacts_of: SessionPathFn | None = None,
+        child_sessions_of: SessionPathFn | None = None,
     ) -> None:
         self._state = state
         self._ancestors = ancestors
         self._active_dir_of = active_dir_of
         self._scratchpad_of = scratchpad_of
         self._project_of = project_of
-        self._artifact_dir_of = artifact_dir_of
+        self._artifacts_of = artifacts_of
+        self._child_sessions_of = child_sessions_of
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[int, _SessionReach]] = {}
         self._gen = 0
@@ -231,20 +238,26 @@ class AccessResolver:
             return None
         return value if isinstance(value, str) and value else None
 
+    @classmethod
+    def _abs_port(cls, port: SessionPathFn | None, session_id: str) -> str | None:
+        logical = cls._port(port, session_id)
+        return logical if logical is not None and os.path.isabs(logical) else None
+
     def active_dir(self, session_id: str) -> str | None:
         """The session's active directory (absolute), or ``None`` when unset."""
-        logical = self._port(self._active_dir_of, session_id)
-        return logical if logical is not None and os.path.isabs(logical) else None
+        return self._abs_port(self._active_dir_of, session_id)
 
     def scratchpad(self, session_id: str) -> str | None:
-        """The session's own scratchpad directory, or ``None`` when unwired."""
-        logical = self._port(self._scratchpad_of, session_id)
-        return logical if logical is not None and os.path.isabs(logical) else None
+        """The session's own scratchpad folder, or ``None`` when unwired."""
+        return self._abs_port(self._scratchpad_of, session_id)
 
-    def artifact_dir(self, session_id: str) -> str | None:
-        """The session's artifact folder, or ``None`` when unwired."""
-        logical = self._port(self._artifact_dir_of, session_id)
-        return logical if logical is not None and os.path.isabs(logical) else None
+    def artifacts(self, session_id: str) -> str | None:
+        """The session's artifacts folder, or ``None`` when unwired."""
+        return self._abs_port(self._artifacts_of, session_id)
+
+    def child_sessions(self, session_id: str) -> str | None:
+        """The session's child_sessions folder, or ``None`` when unwired."""
+        return self._abs_port(self._child_sessions_of, session_id)
 
     def base_dir(self, session_id: str) -> str | None:
         """Where the session's relative paths and path-less searches resolve: its active dir, else its scratchpad."""
@@ -257,10 +270,12 @@ class AccessResolver:
         pad = self.scratchpad(session_id)
         active = self.active_dir(session_id)
         own: Entries = () if pad is None else (_contract(pad, True, 0.0),)
-        art = self.artifact_dir(session_id)
-        if art is not None:
-            mine: Entries = (_contract(art, True, 0.0),)
-            own += mine if parent_reach is None else clip(mine, parent_reach)
+        mine: Entries = tuple(
+            _contract(folder, True, 0.0)
+            for folder in (self.artifacts(session_id), self.child_sessions(session_id))
+            if folder is not None
+        )
+        own += mine if parent_reach is None else clip(mine, parent_reach)
         if active is not None:
             cur: Entries = (_contract(active, True, 0.0),)
             if parent_reach is not None:
@@ -302,7 +317,7 @@ class AccessResolver:
         return self._session(session_id).contracts
 
     def reach(self, session_id: str) -> Entries:
-        """Scratchpad, artifact dir and active directory (read-write, a child's clipped) + effective contracts."""
+        """Own folders and active directory (read-write, a child's clipped) + effective contracts."""
         return self._session(session_id).reach
 
     def is_child(self, session_id: str) -> bool:
@@ -398,7 +413,8 @@ class _Ports:
     active_dir_of: SessionPathFn | None = None
     scratchpad_of: SessionPathFn | None = None
     project_of: SessionPathFn | None = None
-    artifact_dir_of: SessionPathFn | None = None
+    artifacts_of: SessionPathFn | None = None
+    child_sessions_of: SessionPathFn | None = None
 
 
 _ports = _Ports()
@@ -410,7 +426,8 @@ def install_ports(
     active_dir_of: SessionPathFn | None = None,
     scratchpad_of: SessionPathFn | None = None,
     project_of: SessionPathFn | None = None,
-    artifact_dir_of: SessionPathFn | None = None,
+    artifacts_of: SessionPathFn | None = None,
+    child_sessions_of: SessionPathFn | None = None,
 ) -> None:
     """Wire the process resolver's session ports (gateway start); ``None`` leaves a port as it is."""
     if active_dir_of is not None:
@@ -419,35 +436,44 @@ def install_ports(
         _ports.scratchpad_of = scratchpad_of
     if project_of is not None:
         _ports.project_of = project_of
-    if artifact_dir_of is not None:
-        _ports.artifact_dir_of = artifact_dir_of
+    if artifacts_of is not None:
+        _ports.artifacts_of = artifacts_of
+    if child_sessions_of is not None:
+        _ports.child_sessions_of = child_sessions_of
 
 
-def install_state_ports(state_db: Any) -> None:
-    """Wire the session ports to ``state_db``'s session rows (active directory, scratchpad, project, artifact dir)."""
-    from scigent.state.sessions import ensure_scratchpad
+def install_state_ports(state_db: Any, config: Any = None) -> None:
+    """Wire the session ports to ``state_db``'s session rows (active directory, the three home folders, project)."""
+    from scigent.artifacts import artifacts_dir, child_sessions_dir, home_of_row, scratchpad_dir
 
     def row(session_id: str) -> dict[str, Any]:
         return state_db.get_session(session_id) or {}
+
+    def home_folder(folder: Callable[[Path], Path]) -> SessionPathFn:
+        def of(session_id: str) -> str | None:
+            home = home_of_row(row(session_id), config)
+            if home is None:
+                return None
+            path = folder(home)
+            path.mkdir(parents=True, exist_ok=True)
+            return str(path)
+
+        return of
 
     def active_dir_of(session_id: str) -> str | None:
         cur = row_active_dir(row(session_id))
         return None if cur is None else cur.logical
 
-    def scratchpad_of(session_id: str) -> str | None:
-        artifact_dir = row(session_id).get("artifact_dir")
-        return str(ensure_scratchpad(artifact_dir)) if artifact_dir else None
-
     def project_of(session_id: str) -> str | None:
         project = row(session_id).get("project_id")
         return None if project is None else str(project)
 
-    def artifact_dir_of(session_id: str) -> str | None:
-        artifact_dir = row(session_id).get("artifact_dir")
-        return str(artifact_dir) if artifact_dir else None
-
     install_ports(
-        active_dir_of=active_dir_of, scratchpad_of=scratchpad_of, project_of=project_of, artifact_dir_of=artifact_dir_of
+        active_dir_of=active_dir_of,
+        scratchpad_of=home_folder(scratchpad_dir),
+        project_of=project_of,
+        artifacts_of=home_folder(artifacts_dir),
+        child_sessions_of=home_folder(child_sessions_dir),
     )
 
 
@@ -465,7 +491,13 @@ def resolver(b: PermissionBroker | None = None) -> AccessResolver:
 
     b = b or broker()
     wiring = (
-        b.state, b.ports.ancestors, _ports.active_dir_of, _ports.scratchpad_of, _ports.project_of, _ports.artifact_dir_of
+        b.state,
+        b.ports.ancestors,
+        _ports.active_dir_of,
+        _ports.scratchpad_of,
+        _ports.project_of,
+        _ports.artifacts_of,
+        _ports.child_sessions_of,
     )
     hit = _process
     if hit is not None and hit[0] == wiring:
@@ -476,7 +508,8 @@ def resolver(b: PermissionBroker | None = None) -> AccessResolver:
         active_dir_of=_ports.active_dir_of or (lambda _sid: None),
         scratchpad_of=_ports.scratchpad_of,
         project_of=_ports.project_of,
-        artifact_dir_of=_ports.artifact_dir_of,
+        artifacts_of=_ports.artifacts_of,
+        child_sessions_of=_ports.child_sessions_of,
     )
     _process = (wiring, res)
     return res

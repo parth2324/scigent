@@ -604,9 +604,10 @@ class RealCore:
             cached = self._roots.get(session_id)
         if cached is not None and cached.is_dir():
             return cached
-        from scigent.state.sessions import ensure_session_artifact_dir
+        from scigent.artifacts import artifacts_dir
+        from scigent.state.sessions import ensure_session_home
 
-        root = ensure_session_artifact_dir(session_id, config=self.config)
+        root = artifacts_dir(ensure_session_home(session_id, config=self.config))
         with self._lock:
             if len(self._roots) > 512:
                 self._roots.clear()

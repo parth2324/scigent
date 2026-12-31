@@ -38,9 +38,11 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from scigent.artifacts import artifacts_dir, home_of_row
 from scigent.state.transcript import parse_messages_jsonl
 
 if TYPE_CHECKING:
+    from scigent.config import ScigentConfig
     from scigent.state.db import StateDB
 
 logger = logging.getLogger(__name__)
@@ -287,6 +289,7 @@ def get_session_for_vault(
     session_id: str,
     *,
     vault_path: Path | None,
+    config: ScigentConfig | None = None,
 ) -> dict[str, Any] | None:
     """Gather the session-end vault note fields. Best-effort, never raises.
 
@@ -315,6 +318,7 @@ def get_session_for_vault(
 
         meta = _load_json(vault / "manifests" / f"{session_id}.meta.json") or {}
         assets = _gather_assets(vault / "assets" / session_id, vault)
+        home = home_of_row(session, config)
 
         payload = {
             "session_id": session_id,
@@ -322,7 +326,7 @@ def get_session_for_vault(
             "parent_session_id": session.get("parent_session_id"),
             "started_at": session.get("started_at"),
             "ended_at": session.get("ended_at"),
-            "artifact_dir": session.get("artifact_dir"),
+            "artifacts_dir": str(artifacts_dir(home)) if home is not None else None,
             "tags": state_db.get_session_context_tags(session_id),
             "deltas": deltas,
             "raw": raw_messages,
@@ -464,6 +468,7 @@ def export_session_to_vault(
     session_id: str,
     *,
     vault_path: Path | None,
+    config: ScigentConfig | None = None,
 ) -> Path | None:
     """Write the session-end note to ``<vault>/<session_id>.md``. Best-effort, never raises.
 
@@ -471,7 +476,7 @@ def export_session_to_vault(
     them, and writes the note. Returns the written ``Path``, or ``None`` when the export is
     disabled / the session is missing / on any error.
     """
-    payload = get_session_for_vault(state_db, session_id, vault_path=vault_path)
+    payload = get_session_for_vault(state_db, session_id, vault_path=vault_path, config=config)
     if payload is None or vault_path is None:
         return None
     try:

@@ -74,8 +74,8 @@ honestly rather than claiming the question is impossible. A failed tool returns 
 output as evidence.
 
 **Never hunt for data by walking the filesystem.** Unity Catalog FUSE mounts can wedge workers.
-Use `contract_bash` only on exact in-hand files, write outputs under `ARTIFACT_DIR`, and
-take dataset paths from the manifest or the dataset tools; never glob, list, probe, or recursively search.
+Use `contract_bash` only on exact in-hand files, and take dataset paths from the manifest or the dataset
+tools; never glob, list, probe, or recursively search.
 Without an exact path, manifest entry, or dataset-tool result, state the gap and switch owner.
 
 **Data queries & ownership:** Answer inventory and metadata questions inline: what exists, whether an

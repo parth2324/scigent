@@ -29,10 +29,9 @@ def test_default_budget_and_env_override(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.mark.parametrize("raw", ["0", "-5", "abc", "4e5", ""])
-def test_malformed_env_is_rejected(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+def test_malformed_env_falls_back_to_the_default(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
     monkeypatch.setenv("SCIGENT_CONTEXT_BUDGET_TOKENS", raw)
-    with pytest.raises(ValueError):
-        ScigentConfig()
+    assert ScigentConfig().context_budget_tokens == DEFAULT_CONTEXT_BUDGET_TOKENS
 
 
 def test_budget_below_the_floor_is_rejected() -> None:

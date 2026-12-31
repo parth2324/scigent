@@ -119,6 +119,7 @@ def _build_worker_options(
     model: str,
     effort: str,
     capability: Capability,
+    artifacts: str | None = None,
     resume_session_id: str | None = None,
     fork_session: bool = False,
     system_prompt_snapshot_off: bool = False,
@@ -140,7 +141,7 @@ def _build_worker_options(
     - ``env`` is built via ``build_claude_worker_env`` (``build_worker_env`` + the hermetic CLI
       layer) — it forwards the OAuth token and **shadows ``ANTHROPIC_API_KEY`` (and every other
       ambient secret, and every inherited ``CLAUDE_*`` var) to ``''``** so the worker bills the
-      Claude Code OAuth subscription, with the per-session artifact dir merged in. Shadowing (not
+      Claude Code OAuth subscription, with the session's artifacts folder merged in. Shadowing (not
       omission) is required because the SDK merges this env OVER ``os.environ``
       (``subprocess_cli``), so an omitted key would still leak in. It also carries the
       ``CLAUDE_CONFIG_DIR`` policy (fixed dir only under token / API-key auth; plan 0.5).
@@ -185,11 +186,11 @@ def _build_worker_options(
 
     env = build_claude_worker_env(
         overrides={
-            # SOFT-2643/2837: ``ARTIFACT_DIR`` is the RESOLVED LEAF (task-param key /
-            # sandbox var / bash env for user code). Which ambient vars reach the worker (the
+            # ``SCRATCHPAD_DIR`` / ``ARTIFACT_DIR``: the session's scratchpad and artifacts folders. Which ambient vars reach the worker (the
             # artifact ROOT included) is decided by worker_env.py's allowlist + shadow policy,
             # its one home — not restated here.
-            "ARTIFACT_DIR": workdir or "",
+            "SCRATCHPAD_DIR": workdir or "",
+            "ARTIFACT_DIR": artifacts or "",
             "OTEL_SERVICE_NAME": "scigent-claude-worker",
         }
     )
@@ -852,6 +853,7 @@ class ClaudeCodeProvider(ProviderClient):
             model=model,
             effort=effort,
             capability=capability,
+            artifacts=(extra or {}).get("artifacts_dir"),
             resume_session_id=resume_session_id,
             fork_session=fork_session,
             system_prompt_snapshot_off=snapshot_off,
@@ -1011,6 +1013,7 @@ class ClaudeCodeProvider(ProviderClient):
             model=model,
             effort=effort,
             capability=capability,
+            artifacts=extra.get("artifacts_dir"),
             resume_session_id=resume if live is None else None,
             fork_session=False,
             system_prompt_snapshot_off=snapshot_off,
@@ -2781,11 +2784,11 @@ def _acquire_oneshot_permit(enabled: bool | None = None) -> Any:
 
     ``enabled``: the router's ``config.capacity_manager`` (``extra["capacity_manager"]``), the same
     source the legacy-child wrapper reads; ``None`` (a direct provider caller) reads the env."""
-    from scigent.config import _strict_bool_env
+    from scigent.config import _bool_env
     from scigent.model.providers.worker_process import HOLDS_CHILD_PERMIT
 
     if enabled is None:
-        enabled = _strict_bool_env("SCIGENT_CAPACITY_MANAGER", False)
+        enabled = _bool_env("SCIGENT_CAPACITY_MANAGER", False)
     if not enabled or HOLDS_CHILD_PERMIT.get():
         return None
     from scigent.runtime.capacity import get_capacity_manager

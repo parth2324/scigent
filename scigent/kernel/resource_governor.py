@@ -27,17 +27,14 @@ class ResourceGovernor:
     """Disk backstop built once per session alongside the write policy."""
 
     config: ScigentConfig
-    artifact_dir: Path | None = None
+    session_home: Path | None = None
 
     def check(self) -> Decision:
         """Run the disk backstop once per kernel iteration."""
         return self.check_disk_quota()
 
     def check_disk_quota(self) -> Decision:
-        """Bound the artifact dir at ``config.max_artifact_dir_mb``.
-
-        ``ALLOW`` when no artifact dir is set or the quota is disabled.
-        """
-        if self.artifact_dir is None:
+        """Bound the session home at ``config.max_artifact_dir_mb`` (``ALLOW`` when unset or the quota is disabled)."""
+        if self.session_home is None:
             return ALLOW
-        return check_disk_quota(self.artifact_dir, self.config.max_artifact_dir_mb)
+        return check_disk_quota(self.session_home, self.config.max_artifact_dir_mb)

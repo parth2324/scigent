@@ -1,4 +1,4 @@
-"""RealCore's whiteboard methods: the board file in the session's artifact dir and the session feed."""
+"""RealCore's whiteboard methods: the board file in the session's artifacts folder and the session feed."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from qt.core.test_real_core import core, env  # noqa: F401
 from scigent.platforms.qt import contracts as c
-from scigent.state.sessions import ensure_session_artifact_dir
+from scigent.state.sessions import ensure_session_home
 from scigent.whiteboard import feed
 from scigent.whiteboard.model import Board
 
@@ -31,7 +31,7 @@ def test_load_save_and_reload(core: Any, env: SimpleNamespace) -> None:  # noqa:
     board.add_stroke([(10, 10), (60, 40)], 1.0)
     board.pushed_seq = board.seq
     core.save_whiteboard(SID, board)
-    path = ensure_session_artifact_dir(SID, config=env.cfg) / "whiteboard" / "board.json"
+    path = ensure_session_home(SID, config=env.cfg) / "artifacts" / "whiteboard" / "board.json"
     assert json.loads(path.read_bytes().decode("utf-8"))["version"] == 1
     loaded = core.load_whiteboard(SID)
     assert loaded.to_dict() == board.to_dict() and not loaded.changed()

@@ -1,8 +1,8 @@
-"""Session workspace filesystem helpers, rooted at a session's ``artifact_dir`` (SOFT-1893).
+"""Session workspace filesystem helpers, rooted at a session's artifacts folder (SOFT-1893).
 
-Framework-free reads over the session's local ``artifact_dir`` (plain local FS — no SDK
+Framework-free reads over the session's local artifacts folder (plain local FS — no SDK
 round-trip): a directory listing, a bounded file read and a filename search. The desktop core
-resolves the dir via :func:`scigent.state.sessions.ensure_session_artifact_dir` and calls these;
+resolves the folder via :func:`scigent.state.sessions.ensure_session_home` and calls these;
 keeping the shape + traversal-safety logic here makes it unit-testable on its own.
 
 Security: every path is resolved through :func:`resolve_within`, which realpath-resolves the

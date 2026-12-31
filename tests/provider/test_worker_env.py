@@ -132,13 +132,15 @@ def test_provider_options_use_the_cli_env_strict_mcp_and_mkdir_config_dir(
         model="claude-haiku-4-5",
         effort="low",
         capability=resolve_capability(None, policy="analyst"),
+        artifacts=str(tmp_path / "artifacts"),
     )
     assert opts.strict_mcp_config is True
     assert opts.env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"
     assert opts.env["CLAUDE_CONFIG_DIR"] == str(cfg) and cfg.is_dir()
     assert opts.env["CLAUDE_CODE_SESSION_ID"] == ""
     assert opts.env["ANTHROPIC_API_KEY"] == ""  # subscription only
-    assert opts.env["ARTIFACT_DIR"] == str(tmp_path / "wd")
+    assert opts.env["ARTIFACT_DIR"] == str(tmp_path / "artifacts")
+    assert opts.env["SCRATCHPAD_DIR"] == str(tmp_path / "wd")
     assert "system-prompt-snapshot" not in opts.extra_args
     assert opts.extra_args["disable-slash-commands"] is None
     assert opts.system_prompt["type"] == "file"  # never {type: custom} (argv limit)
@@ -173,7 +175,7 @@ _BENIGN = {
 
 
 def _src(**extra: str) -> dict[str, str]:
-    return {**_DENIED, **_BENIGN, "SCIGENT_ARTIFACTS_ROOT": "/art", **extra}
+    return {**_DENIED, **_BENIGN, **extra}
 
 
 @pytest.mark.parametrize("builder", [build_worker_env, build_claude_worker_env])
@@ -183,7 +185,6 @@ def test_every_unlisted_name_is_shadowed_and_benign_ones_kept(builder) -> None:
         assert name in env and env[name] == "", name
     for name, value in _BENIGN.items():
         assert env[name] == value, name  # SystemRoot matched case-insensitively
-    assert env["SCIGENT_ARTIFACTS_ROOT"] == "/art"
 
 
 @pytest.mark.parametrize("builder", [build_worker_env, build_claude_worker_env])
@@ -227,7 +228,7 @@ def test_overrides_still_win() -> None:
 
 def test_no_scigent_prefix_passthrough_and_allowlist_has_no_denied_shapes() -> None:
     env = build_worker_env({"SCIGENT_FANOUT_MODE": "x", "SCIGENT_DB_HOST": "h", "SCIGENT_ARTIFACTS_ROOT": "/r"})
-    assert env == {"SCIGENT_FANOUT_MODE": "", "SCIGENT_DB_HOST": "", "SCIGENT_ARTIFACTS_ROOT": "/r"}
+    assert env == {"SCIGENT_FANOUT_MODE": "", "SCIGENT_DB_HOST": "", "SCIGENT_ARTIFACTS_ROOT": ""}
     for name in worker_env_mod._ALLOWED_EXACT:
         assert not worker_env_mod._is_denied_shape(name), name
     for name in worker_env_mod._ALLOWED_SCIGENT:  # SCIGENT_ is curated here, so only the generic shapes
@@ -253,19 +254,18 @@ def _fresh_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker_env_mod, "_warned", set())
 
 
-def test_scigent_home_is_forwarded_so_a_child_resolves_the_host_artifacts_root(tmp_path: Path) -> None:
+def test_scigent_home_is_forwarded_so_a_child_resolves_the_host_sessions_root(tmp_path: Path) -> None:
     import subprocess
     import sys
 
     repo = Path(__file__).resolve().parents[2]
     home = tmp_path / "wt_home"
     src = {**os.environ, "SCIGENT_HOME": str(home)}
-    src.pop("SCIGENT_ARTIFACTS_ROOT", None)
     env = build_worker_env(src)
     assert env["SCIGENT_HOME"] == str(home)
     code = (
         "import sys; sys.path.insert(0, sys.argv[1]); "
-        "from scigent.config import _default_artifacts_root as r; print(r())"
+        "from scigent.config import ScigentConfig; print(ScigentConfig().sessions_root)"
     )
     out = subprocess.run(
         [sys.executable, "-c", code, str(repo)], env=env, capture_output=True, text=True, timeout=120, check=True

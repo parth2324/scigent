@@ -44,16 +44,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from scigent.kernel.ansi_strip import strip_ansi
 from scigent.kernel.text_normalize import strip_invisible
 
-# Raised 50_000 -> 65_000: real single-entity JSON tool results were landing just over the old
-# cap (a measured 61,101 chars) and getting hard-truncated, which for a JSON result means the
-# slice lands mid-structure rather than merely costing a tail. 65k clears that class of overflow.
 # `ScigentConfig.max_result_size_chars` mirrors this value (pinned equal by a test).
-DEFAULT_MAX_RESULT_SIZE_CHARS = 65_000
+DEFAULT_MAX_RESULT_SIZE_CHARS = 64_000
 
 # Injection patterns are shared between TWO paths with different semantics:
 #   • scan_untrusted / guard_tool_output (d3, tool output): ANNOTATE-ONLY — matched
@@ -371,12 +369,17 @@ def _cap(text: str, max_chars: int) -> tuple[str, bool]:
     return text[:max_chars] + f"\n…[truncated {len(text) - max_chars} chars by content_guard]", True
 
 
-def cap_tool_output(text: str, max_chars: int) -> tuple[str, bool]:
-    """Retain at most max_chars source characters and disclose any loss."""
+def cap_tool_output(
+    text: str, max_chars: int, *, spill: Callable[[str], str | None] | None = None
+) -> tuple[str, bool]:
+    """The capped text: a pointer to the full copy ``spill`` saved (default-size caps only), else the head and a notice."""
     original = len(text)
     capped, truncated = _cap(text, max_chars)
     if not truncated:
         return capped, False
+    saved = spill(text) if spill is not None and max_chars >= DEFAULT_MAX_RESULT_SIZE_CHARS else None
+    if saved:
+        return f"[SCIGENT result too large to return ({original} chars); saved in full at {saved}]", True
     kept = max_chars
     omitted = original - kept
     notice = (
@@ -466,7 +469,7 @@ def _strip_injections(text: str) -> tuple[str, tuple[Finding, ...]]:
     return text, tuple(findings)
 
 
-def sanitize(text: str, *, max_chars: int = 0) -> GuardResult:
+def sanitize(text: str, *, max_chars: int = 0, spill: Callable[[str], str | None] | None = None) -> GuardResult:
     """Stage 1 (sanitize@ingest) for TOOL OUTPUT: normalize + ANNOTATE injection payloads (keep the
     text) + cap — NO envelope. Exactly the OLD ``guard_tool_output`` minus the Stage-2 envelope.
 
@@ -485,7 +488,7 @@ def sanitize(text: str, *, max_chars: int = 0) -> GuardResult:
     memory is re-read into the prompt later. The two are deliberately different.
     """
     r = scan_untrusted(text)  # normalize + ANNOTATE (findings recorded, text kept)
-    capped, truncated = cap_tool_output(r.cleaned, max_chars)
+    capped, truncated = cap_tool_output(r.cleaned, max_chars, spill=spill)
     return GuardResult(
         cleaned=capped,
         findings=r.findings,

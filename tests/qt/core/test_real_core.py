@@ -415,7 +415,6 @@ class FakeGateway:
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("SCIGENT_ARTIFACTS_ROOT", str(tmp_path / "artifacts"))
     import scigent.state.db as dbmod
     from scigent.config import ScigentConfig
 
@@ -825,9 +824,10 @@ def _ledger_artifact(env: SimpleNamespace, sid: str, title: str, detail: str, so
 
 
 def test_workspace_files_ledger_and_artifacts(core: Any, env: SimpleNamespace) -> None:
-    from scigent.state.sessions import ensure_session_artifact_dir
+    from scigent.artifacts import artifacts_dir
+    from scigent.state.sessions import ensure_session_home
 
-    root = ensure_session_artifact_dir("sess_a", config=env.cfg)
+    root = artifacts_dir(ensure_session_home("sess_a", config=env.cfg))
     (root / "data").mkdir()
     (root / "data" / "results.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     (root / "fit.py").write_bytes(b"print(1)\n")

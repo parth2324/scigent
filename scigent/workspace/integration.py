@@ -222,7 +222,7 @@ def install(state_db: Any, *, config: Any = None, owner_generation: str | None =
     global _config, _unsubscribe_moves
     _config = config
     try:
-        access.install_state_ports(state_db)
+        access.install_state_ports(state_db, config)
         if _unsubscribe_moves is not None:
             _unsubscribe_moves()
         _unsubscribe_moves = on_dir_change(_moved)

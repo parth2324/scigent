@@ -394,7 +394,7 @@ After the writes, if at least one node was written (or a file node was added), t
 
 This runs only when `stage == "turn_end"`.
 
-- **Scan:** `scan_workspace_artifacts(root: Path) -> list[str]` in `kernel/session_ledger.py`, where `root = scigent.state.sessions.ensure_session_artifact_dir(session_id)`. It returns sorted POSIX relpaths of regular files.
+- **Scan:** `scan_workspace_artifacts(root: Path) -> list[str]` in `kernel/session_ledger.py`, where `root` is the session's artifacts folder (`artifacts_dir(ensure_session_home(session_id))`). It returns sorted POSIX relpaths of regular files.
   - Skip any path component starting with `.`, and `__pycache__`.
   - Never follow symlinks.
   - Stop after `FILE_SCAN_MAX_ENTRIES = 5000` entries.
@@ -656,7 +656,7 @@ Change log (owning streams append here):
 - [LD] `render_ledger`: a group sorts among its siblings at its FIRST MEMBER's seq (so leaf groups list before the newer unfolded leaves and era groups before newer roots; also used for the focus root and newest-first ranking). The expanded `root_node_id` group lists its members strictly by seq with no machine-leaf cap; every other group inside the scope stays collapsed. `(+n folded)` counts non-superseded, non-group nodes reachable from the group through members and their subtrees.
 - [LD] `ledger_share_snapshot`: closure follows `parent_id` and `folded_into`; a `folded_into`/`superseded_by` pointing outside the cut is nulled. `total` = nodes in the cut + nodes the view's truncation already dropped; `truncated` mirrors the view.
 - [LD] `ledger` tool: `get` on a group also returns `members` (node ids, seq order); `supersede` on a group is refused in the tool with `invalid_request`; node payloads add `folded_into` (when set) and `title_pinned` (groups only).
-- [LD] Recorder failure keys: `file_scan` (scan or `ledger_existing_source_refs` failed) and `fold`, besides the existing ones. The scan root is resolved through `kernel.session_ledger._workspace_root(session_id)` (a monkeypatchable seam over `ensure_session_artifact_dir`).
+- [LD] Recorder failure keys: `file_scan` (scan or `ledger_existing_source_refs` failed) and `fold`, besides the existing ones. The scan root is resolved through `kernel.session_ledger._workspace_root(session_id)` (a monkeypatchable seam over `ensure_session_home`).
 - [LD] Observation (fixed by the fixer pass below): a delegate's artifact dir nests under its parent's (`resolve_artifact_dir`), so the parent's turn-end scan also recorded files its children wrote. Era folding also applies to goal-less root nodes (e.g. file artifacts recorded before any ask); its title still says "earlier asks".
 - [LD] Request to [MB] (owner of `tests/state/ledger_support.py`): drop `session_artifacts` and `session_artifact_revisions` from `LEDGER_TABLES`; the sqlite harness raises `KeyError` at fixture setup once the models are gone. Verified locally that `tests/state/test_session_ledger.py` (fold store tests included) passes against MB's db.py with that one change.
 - [fixer, 2026-12-22] Planner fixed point (4.3): `plan_ledger_folds` iterates leaf then era until a round adds nothing (era folds could newly trip the leaf trigger, so re-planning was not empty). Store-level property test: `tests/state/test_session_ledger.py::test_store_fold_passes_settle_and_never_delete_or_reparent` (seeds 16, 23, 29 fail with one round).

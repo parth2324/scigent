@@ -1409,7 +1409,7 @@ def get_project_cache(
     #    execution (log + swallow). A failed warm leaves _loaded=False (so a later flush prunes nothing —
     #    finding 02) but the cache is still fully usable.
     try:
-        cache.warm(db.warm_tool_cache(uid, pid, cache._ttl_seconds or cfg.tool_cache_ttl_seconds))
+        cache.warm(db.warm_tool_cache(uid, pid, cfg.tool_cache_ttl_seconds))
     except Exception:  # noqa: BLE001 — best-effort warm; never crash the first tool touch
         logger.warning("tool-cache warm failed for partition %s", partition, exc_info=True)
 

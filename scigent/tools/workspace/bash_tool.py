@@ -26,7 +26,7 @@ Result (a string)::
 
 or a single ``error: <code> — <reason>`` line when nothing was run (or the shell died).
 
-Every command sees ``ARTIFACT_DIR`` (the session artifact dir) in its environment.
+Every command sees ``SCRATCHPAD_DIR`` and ``ARTIFACT_DIR`` (the session's scratchpad and artifacts folders) in its environment.
 
 Model-facing wording: the barrier refusals render through ``workspace.ledger.render_refusal`` (their one
 authored home); every other line the tool writes is authored in
@@ -374,9 +374,8 @@ async def contract_bash_async(
             return refusal or _error(TIMEOUT)
         stale = tuple(dict.fromkeys(f.path for f in outcome.failed))
 
-    pad = view.resolver.scratchpad(sid)
-    if pad:  # the session artifact dir, where analysis outputs go (the scratchpad's parent)
-        extra_env = {**extra_env, "ARTIFACT_DIR": os.path.dirname(pad)}
+    folders = {"SCRATCHPAD_DIR": view.resolver.scratchpad(sid), "ARTIFACT_DIR": view.resolver.artifacts(sid)}
+    extra_env = {**extra_env, **{name: path for name, path in folders.items() if path}}
     timeout_s = _timeout_s(timeout_ms)
     call = ShellCall(
         command=command,

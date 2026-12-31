@@ -362,7 +362,7 @@ def _payload(
         # ``is_error_payload`` (mcp_server.py) recognizes exactly three failure shapes -- an
         # ``{"ok": false}`` envelope, a leading ``ERROR:`` line, or an ``⟨error: …⟩`` marker -- and a
         # payload speaking none of them is cached like a success. That is how a "no such file"
-        # verdict was being re-served by path for the whole 8h TTL: create the file a minute later
+        # verdict was being re-served by path for the whole cache TTL: create the file a minute later
         # and the probe still denied it. Emitted on EVERY payload, not just failures, so the key set
         # stays uniform; ``ok: true`` is inert to the gate, which only excludes ``ok is False``.
         # The model is unaffected either way -- ``wrap.payload_ok`` treats a string result as

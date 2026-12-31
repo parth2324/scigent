@@ -15,7 +15,6 @@ import pytest
 from support.mock_messages_api import MockMessagesAPI
 from support.sdk_env import (
     CREDENTIAL_VARS,
-    PINNED_CLI_VERSION,
     cli_version,
     resolve_cli_path,
     sdk_env,
@@ -41,13 +40,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_report_header(config: pytest.Config) -> list[str]:
-    """Session start: which CLI the CLI-tier tests run, and whether it is the pinned version."""
+    """Session start: which CLI the CLI-tier tests run, and its version."""
     path = resolve_cli_path(DEFAULT_CLAUDE_CLI)
     if path is None or not path.is_file():
         return [f"claude CLI: NOT FOUND (CLI-tier tests {'fail' if _cli_required() else 'skip'})"]
-    version = cli_version(path)
-    note = "pinned" if version == PINNED_CLI_VERSION else f"NOT the pinned {PINNED_CLI_VERSION}"
-    return [f"claude CLI: {path} version={version} ({note})"]
+    return [f"claude CLI: {path} version={cli_version(path)}"]
 
 
 def _cli_required() -> bool:

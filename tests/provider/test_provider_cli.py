@@ -219,12 +219,11 @@ def test_version_logged_entrypoint_kept_and_transcript_in_fixed_config_dir(
     monkeypatch.setattr(cc, "_LOGGED_CLI_VERSIONS", set())
     with caplog.at_level(logging.INFO, logger=cc.__name__):
         r = send("VERSION prompt", "hi")
-    from support.sdk_env import PINNED_CLI_VERSION, cli_version
+    from support.sdk_env import cli_version
 
     version = cli_version(claude_cli)
-    assert version == PINNED_CLI_VERSION, f"suite CLI {version} is not the pinned {PINNED_CLI_VERSION}"
-    assert r.raw["claude_code_version"] == PINNED_CLI_VERSION
-    assert f"claude_code_version={PINNED_CLI_VERSION}" in caplog.text
+    assert version and r.raw["claude_code_version"] == version
+    assert f"claude_code_version={version}" in caplog.text
     (req,) = mock_api.requests()
     assert "cc_entrypoint=sdk-py" in json.dumps(req.body.get("system"))
     # Token auth -> the fixed scigent config dir holds the session transcript.

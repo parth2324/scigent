@@ -1101,7 +1101,7 @@ class StateDB:
         Returns the owning ``users.name`` for ``session_id``, or ``default`` when the id is
         empty/unknown. Callers use this to resolve the artifact-path ``<user>`` segment
         (SOFT-2232 / SOFT-2643); an empty-string default lets
-        :func:`scigent.artifacts.resolve_artifact_dir` fall to its ``"local"`` sentinel.
+        :func:`scigent.artifacts.session_home_rel` fall to its ``"local"`` sentinel.
         """
         return self.get_session_users([session_id]).get(session_id, default)
 
@@ -2111,7 +2111,7 @@ class StateDB:
         project_id_int: int | None = None,
         parent_session_id: str | None = None,
         active_agent_id: str = "scigent_host",
-        artifact_dir: str | None = None,
+        home_dir: str | None = None,
         spawn_kind: str | None = None,
         inherit_context: bool = False,
         worker_effort_pin: str | None = None,
@@ -2168,7 +2168,7 @@ class StateDB:
                 project_id_int=project_id_int,
                 parent_session_id=parent_session_id,
                 active_agent_id=active_agent_id,
-                artifact_dir=artifact_dir,
+                home_dir=home_dir,
                 spawn_kind=spawn_kind,
                 inherit_context=inherit_context,
                 worker_effort_pin=worker_effort_pin,
@@ -2185,7 +2185,7 @@ class StateDB:
         project_id_int: int | None = None,
         parent_session_id: str | None = None,
         active_agent_id: str = "scigent_host",
-        artifact_dir: str | None = None,
+        home_dir: str | None = None,
         spawn_kind: str | None = None,
         inherit_context: bool = False,
         worker_effort_pin: str | None = None,
@@ -2284,7 +2284,7 @@ class StateDB:
             "parent_session_id": parent_session_id,
             "spawn_kind": spawn_kind,
             "active_agent_id": active_agent_id,
-            "artifact_dir": artifact_dir,
+            "home_dir": home_dir,
             "sort_ns": time.time_ns(),
         }
         runtime_values = {
@@ -2324,17 +2324,13 @@ class StateDB:
                 )
         return session_id
 
-    def set_session_artifact_dir(self, session_id: str, artifact_dir: str) -> None:
-        """Record the session's artifact dir after the id is minted.
-
-        The dir path derives from the (post-INSERT) session_id, so the kernel sets it
-        in a second step rather than at ``create_session`` time. Idempotent.
-        """
+    def set_session_home(self, session_id: str, home_dir: str) -> None:
+        """Record the session's home folder, relative to ``sessions_root``, after its id is minted."""
 
         with self._session() as session:
             session.execute(
-                text("UPDATE sessions SET artifact_dir = :artifact_dir WHERE id = :id"),
-                {"artifact_dir": artifact_dir, "id": session_id},
+                text("UPDATE sessions SET home_dir = :home_dir WHERE id = :id"),
+                {"home_dir": home_dir, "id": session_id},
             )
         _reach_changed(session_id)
 
@@ -2415,7 +2411,7 @@ class StateDB:
 
         h3 PR1 (SOFT-1514): the worker's per-call SDK ``session_id`` (``ProviderResponse.raw``) is
         captured by the kernel and persisted here so a later phase can resume/fork the session after
-        a restart. Idempotent; mirrors ``set_session_artifact_dir``.
+        a restart. Idempotent; mirrors ``set_session_home``.
         """
 
         with self._session() as session:

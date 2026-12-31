@@ -69,5 +69,5 @@ the smallest useful design, and include at most one proposed analysis.
   gap and recommend the host decide the route; do not emulate, fake, or claim delegation.
 - **Never present an unverified or unrun number as established.**
 - **Never hunt for data by walking the filesystem.** Work on exact paths from the brief, granted
-  artifacts, or your `artifact_dir`; never run a `/`-rooted or mount-wide search (`/dbfs` FUSE mounts
+  artifacts, your scratchpad, or `ARTIFACT_DIR`; never run a `/`-rooted or mount-wide search (`/dbfs` FUSE mounts
   can wedge). If you do not have the path, say so — do not go looking for it.

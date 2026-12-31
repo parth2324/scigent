@@ -284,7 +284,7 @@ def _resume_env(monkeypatch: pytest.MonkeyPatch, child: _FakeChild) -> None:
     monkeypatch.setattr(spawn, "_bind_child_stream_callbacks", lambda c: None)
     monkeypatch.setattr(spawn, "rearm_delegation_seatbelts", lambda c, **kw: None)
     monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g: None)
-    monkeypatch.setattr(spawn, "_artifact_manifest_for_child", lambda *a, **kw: [])
+    monkeypatch.setattr(spawn, "_child_home", lambda *a, **kw: None)
 
 
 def test_budget_paused_child_keeps_its_park_and_the_parent_resumes_it(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:

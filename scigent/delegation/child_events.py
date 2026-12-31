@@ -24,7 +24,7 @@ caller migrated to ``CHILD_FINISHED.subscribe`` / ``.publish`` — the topic is 
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -65,8 +65,7 @@ class ChildFinishedEvent(BaseModel):
     # SOFT-3331: a background child may finish only after the background rail's join bound.
     # Defaults keep every ordinary/legacy constructor byte-compatible.
     completion_timing: Literal["ordinary", "late"] = "ordinary"
-    # SOFT-3573: bounded, machine-built completion evidence. Defaults preserve old outbox JSON.
-    artifact_manifest: dict[str, Any] | None = None
+    child_home: str | None = None
     event_id: str | None = None  # SOFT-2536: the ``child_finished_events`` outbox row id, stamped on by the
     # gateway subscriber AFTER a successful write (``model_copy``) — the handle the drain's eligibility read
     # and post-delivery ``stamp_child_drained`` CAS key on. None means "no durable row" (a publisher other

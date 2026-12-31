@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -14,7 +13,6 @@ _PROVIDER_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 # Guards SCIGENT_DB_SCHEMA against SQL injection: it is interpolated into DDL unparameterized.
 _PG_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
-_CANONICAL_ASCII_DECIMAL_RE = re.compile(r"(?:0|[1-9][0-9]*)")
 
 
 DEFAULT_CONTEXT_BUDGET_TOKENS = 400_000
@@ -25,109 +23,57 @@ def _default_scigent_home() -> Path:
     return Path(os.environ.get("SCIGENT_HOME", Path.home() / ".scigent"))
 
 
-def _default_artifacts_root() -> Path:
-    explicit = os.environ.get("SCIGENT_ARTIFACTS_ROOT", "").strip()
-    return Path(explicit).expanduser() if explicit else _default_scigent_home() / "sessions"
-
-
 def _default_max_result_size_chars() -> int:
-    raw = os.environ.get("SCIGENT_MAX_RESULT_SIZE_CHARS", "65000").strip()
-    return int(raw) if raw.isdigit() else 65000
+    return _int_env("SCIGENT_MAX_RESULT_SIZE_CHARS", 64000, minimum=0)
 
 
-_DELEGATION_EVIDENCE_MIN_PAGE_BYTES = 512
-_DELEGATION_EVIDENCE_RESULT_RESERVE_CHARS = 4096
-
-
-def _default_delegation_manifest_page_bytes() -> int:
-    return _int_env("SCIGENT_DELEGATION_MANIFEST_PAGE_BYTES", 4096)
-
-
-def _default_delegation_evidence_default_page_bytes() -> int:
-    return _int_env("SCIGENT_DELEGATION_EVIDENCE_DEFAULT_PAGE_BYTES", 8192)
-
-
-def _default_delegation_evidence_max_page_bytes() -> int:
-    return _int_env("SCIGENT_DELEGATION_EVIDENCE_MAX_PAGE_BYTES", 24576)
-
-
-@dataclass(frozen=True, slots=True)
-class DelegationEvidenceByteLimit:
-    """Resolved operator-owned byte ceiling for one evidence-reader page."""
-
-    ok: bool
-    byte_limit: int | None
-    effective_max: int
-    clamped: bool
-    error: str | None = None
-
-
-def resolve_delegation_evidence_byte_limit(
-    config: ScigentConfig,
-    *,
-    requested: int | None,
-) -> DelegationEvidenceByteLimit:
-    """Resolve a caller request without allowing it to raise the server ceiling."""
-    effective_max = min(
-        config.delegation_evidence_max_page_bytes,
-        (config.max_result_size_chars - _DELEGATION_EVIDENCE_RESULT_RESERVE_CHARS) // 2,
-    )
-    if effective_max < _DELEGATION_EVIDENCE_MIN_PAGE_BYTES:
-        return DelegationEvidenceByteLimit(
-            ok=False,
-            byte_limit=None,
-            effective_max=effective_max,
-            clamped=False,
-            error="reader_configuration_invalid",
-        )
-    if requested is None:
-        return DelegationEvidenceByteLimit(
-            ok=True,
-            byte_limit=min(config.delegation_evidence_default_page_bytes, effective_max),
-            effective_max=effective_max,
-            clamped=False,
-        )
-    if isinstance(requested, bool) or not isinstance(requested, int) or requested < _DELEGATION_EVIDENCE_MIN_PAGE_BYTES:
-        return DelegationEvidenceByteLimit(
-            ok=False,
-            byte_limit=None,
-            effective_max=effective_max,
-            clamped=False,
-            error="invalid_parameter",
-        )
-    byte_limit = min(requested, effective_max)
-    return DelegationEvidenceByteLimit(
-        ok=True,
-        byte_limit=byte_limit,
-        effective_max=effective_max,
-        clamped=byte_limit != requested,
-    )
-
-
-def _int_env(name: str, default: int) -> int:
-    """Parse an int env var, falling back to ``default`` on any missing/malformed value."""
+def _int_env(name: str, default: int, *, minimum: int | None = None) -> int:
+    """An int env var, or ``default`` when it is unset, malformed or below ``minimum``."""
     try:
-        return int(os.environ.get(name, str(default)).strip())
+        value = int(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
+    return default if minimum is not None and value < minimum else value
+
+
+def _optional_int_env(name: str) -> int | None:
+    """An int env var, or None when it is unset or malformed."""
+    try:
+        return int(os.environ.get(name, "").strip())
+    except ValueError:
+        return None
+
+
+def _float_env(name: str, default: float) -> float:
+    """A float env var, or ``default`` when it is unset or malformed."""
+    try:
+        return float(os.environ.get(name, "").strip())
     except ValueError:
         return default
 
 
-def _strict_int_env(name: str, default: int) -> int:
-    """Parse an operator-chosen ceiling strictly, raising rather than silently substituting a default."""
-    value = os.environ.get(name, "")
-    raw = value.strip()
-    if not raw:
-        return default
-    if _CANONICAL_ASCII_DECIMAL_RE.fullmatch(raw) is None:
-        raise ValueError(
-            f"{name}={value!r} is not a canonical ASCII decimal (shipped default: {default}). Rejected rather "
-            f"than defaulted: substituting a number the operator did not choose changes the "
-            f"ceiling they configured, silently and possibly downward, on a knob whose whole "
-            f"purpose is that the operator decides the number. Set {name} to a canonical unsigned "
-            f"decimal using ASCII digits with no leading zeros, sign, or separators, or unset it "
-            f"(a blank value counts as unset) to accept {default}."
-        )
-    return int(raw)
+def _optional_float_env(name: str) -> float | None:
+    """A float env var, or None when it is unset or malformed."""
+    try:
+        return float(os.environ.get(name, "").strip())
+    except ValueError:
+        return None
+
+
+_TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
+_FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
+
+
+def _bool_env(name: str, default: bool) -> bool:
+    """A boolean env var, or ``default`` when it is unset or not a recognised boolean word."""
+    raw = os.environ.get(name, "").strip().lower()
+    return True if raw in _TRUE_TOKENS else False if raw in _FALSE_TOKENS else default
+
+
+def _optional_bool_env(name: str) -> bool | None:
+    """A boolean env var, or None when it is unset or not a recognised boolean word."""
+    raw = os.environ.get(name, "").strip().lower()
+    return True if raw in _TRUE_TOKENS else False if raw in _FALSE_TOKENS else None
 
 
 def _default_tool_cache_max_projects() -> int:
@@ -152,7 +98,7 @@ def _default_tool_stub_drill_history() -> bool:
 
 
 def _default_tool_cache_ttl_seconds() -> int:
-    return _int_env("SCIGENT_TOOL_CACHE_TTL_SECONDS", 28800)
+    return _int_env("SCIGENT_TOOL_CACHE_TTL_SECONDS", 14400)
 
 
 def _default_tool_cache_hash_chars() -> int:
@@ -259,62 +205,16 @@ def parse_role_providers(raw: str) -> dict[str, str]:
     return selections
 
 
-def _float_env(name: str, default: float) -> float:
-    """Parse a float env var, falling back to ``default`` on any missing/malformed value."""
-    try:
-        return float(os.environ.get(name, str(default)).strip())
-    except ValueError:
-        return default
-
-
 def _default_reviewer_enabled() -> bool:
     """Return whether LLM review is enabled, off unless explicitly opted in."""
     raw = os.environ.get("SCIGENT_REVIEWER_ENABLED", "").strip().lower()
     return raw in {"1", "true", "yes", "on"}
 
 
-def _strict_positive_int_env(name: str, default: int) -> int:
-    """Read an operator-owned positive integer, raising on any malformed value."""
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    if not raw or not raw.isascii() or not raw.isdecimal():
-        raise ValueError(f"{name} must be a canonical positive ASCII integer; got {raw!r}")
-    value = int(raw)
-    if value < 1:
-        raise ValueError(f"{name} must be >= 1; got {value!r}")
-    return value
-
-
-# Kill switches raise on a malformed value so a typo never silently flips one.
 _FANOUT_MODES = ("legacy", "auto", "fresh", "fork")
 _CAPACITY_PROFILES = ("auto", "desktop", "server")
 #: Hard ceiling on children in one fan-out process, whatever the operator sets.
 MAX_CHILDREN_PER_FANOUT_CEILING = 12
-_TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
-_FALSE_TOKENS = frozenset({"0", "false", "no", "off"})
-
-
-def _strict_bool_env(name: str, default: bool) -> bool:
-    """Read an operator kill switch, raising on anything outside the boolean vocabulary."""
-    raw = os.environ.get(name, "").strip().lower()
-    if not raw:
-        return default
-    if raw in _TRUE_TOKENS:
-        return True
-    if raw in _FALSE_TOKENS:
-        return False
-    raise ValueError(
-        f"{name}={os.environ.get(name)!r} is not a boolean; use one of "
-        f"{sorted(_TRUE_TOKENS | _FALSE_TOKENS)} or unset it (shipped default: {int(default)})."
-    )
-
-
-def _strict_optional_int_env(name: str) -> int | None:
-    """Read an optional strict integer, returning None when unset."""
-    if not os.environ.get(name, "").strip():
-        return None
-    return _strict_int_env(name, 0)
 
 
 def _default_claude_worker_config_dir() -> Path:
@@ -329,35 +229,6 @@ def _choice_env(name: str, default: str) -> str:
     return os.environ.get(name, default).strip().lower() or default
 
 
-def _strict_float_env(name: str, default: float) -> float:
-    """Read an operator float knob, raising on a malformed value."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        raise ValueError(f"{name}={raw!r} is not a number (shipped default: {default}).") from None
-
-
-def _strict_optional_float_env(name: str) -> float | None:
-    """Read an optional float, returning None when unset."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return None
-    try:
-        return float(raw)
-    except ValueError:
-        raise ValueError(f"{name}={raw!r} is not a number (unset it for the default).") from None
-
-
-def _strict_optional_bool_env(name: str) -> bool | None:
-    """Read an optional strict boolean, returning None when unset."""
-    if not os.environ.get(name, "").strip():
-        return None
-    return _strict_bool_env(name, False)
-
-
 _WORKSPACE_RAM_POLICY = {"high": "HIGH_FANOUT", "custom": "CUSTOM_FANOUT", "none": "NO_FANOUT"}
 
 
@@ -367,7 +238,6 @@ class ScigentConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     scigent_home: Path = Field(default_factory=_default_scigent_home)
-    artifacts_root: Path = Field(default_factory=_default_artifacts_root)
     # Only the router may branch on the provider name.
     worker_provider: str = Field(default_factory=_default_worker_provider)
     role_providers: dict[str, str] = Field(default_factory=_default_role_providers)
@@ -384,7 +254,7 @@ class ScigentConfig(BaseModel):
     fallback_model: str = "claude-opus-5"
     enable_1m_context: bool = True
     context_budget_tokens: int = Field(
-        default_factory=lambda: _strict_positive_int_env("SCIGENT_CONTEXT_BUDGET_TOKENS", DEFAULT_CONTEXT_BUDGET_TOKENS)
+        default_factory=lambda: _int_env("SCIGENT_CONTEXT_BUDGET_TOKENS", DEFAULT_CONTEXT_BUDGET_TOKENS, minimum=1)
     )
     max_iterations: int = 90
     max_tokens_per_call: int = 8192
@@ -437,9 +307,6 @@ class ScigentConfig(BaseModel):
     vault_path: Path | None = Field(default_factory=_default_vault_path)
     max_result_size_chars: int = Field(default_factory=_default_max_result_size_chars)
     # Callers may request less than these byte bounds, never more.
-    delegation_manifest_page_bytes: int = Field(default_factory=_default_delegation_manifest_page_bytes)
-    delegation_evidence_default_page_bytes: int = Field(default_factory=_default_delegation_evidence_default_page_bytes)
-    delegation_evidence_max_page_bytes: int = Field(default_factory=_default_delegation_evidence_max_page_bytes)
     tool_cache_max_projects: int = Field(
         default_factory=_default_tool_cache_max_projects
     )  # process-wide registry cap (mirrors the agent LRU)
@@ -471,89 +338,89 @@ class ScigentConfig(BaseModel):
         }
     )
 
-    persistent_sessions: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_PERSISTENT_SESSIONS", False))
-    capacity_manager: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_CAPACITY_MANAGER", False))
+    persistent_sessions: bool = Field(default_factory=lambda: _bool_env("SCIGENT_PERSISTENT_SESSIONS", False))
+    capacity_manager: bool = Field(default_factory=lambda: _bool_env("SCIGENT_CAPACITY_MANAGER", False))
     capacity_profile: str = Field(default_factory=lambda: _choice_env("SCIGENT_CAPACITY_PROFILE", "auto"))
     fanout_policy: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_POLICY", ""))
-    fanout_reserve_gb: float = Field(default_factory=lambda: _strict_float_env("SCIGENT_FANOUT_RESERVE_GB", 2.0))
+    fanout_reserve_gb: float = Field(default_factory=lambda: _float_env("SCIGENT_FANOUT_RESERVE_GB", 2.0))
     fanout_mode: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_MODE", "legacy"))
-    fanout_review: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_FANOUT_REVIEW", False))
-    fanout_single: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_FANOUT_SINGLE", False))
-    session_fork: bool = Field(default_factory=lambda: _strict_bool_env("SCIGENT_SESSION_FORK", False))
+    fanout_review: bool = Field(default_factory=lambda: _bool_env("SCIGENT_FANOUT_REVIEW", False))
+    fanout_single: bool = Field(default_factory=lambda: _bool_env("SCIGENT_FANOUT_SINGLE", False))
+    session_fork: bool = Field(default_factory=lambda: _bool_env("SCIGENT_SESSION_FORK", False))
     session_resume_after_restart: bool = Field(
-        default_factory=lambda: _strict_bool_env("SCIGENT_SESSION_RESUME_AFTER_RESTART", False)
+        default_factory=lambda: _bool_env("SCIGENT_SESSION_RESUME_AFTER_RESTART", False)
     )
     # None means derive from the system profile.
-    max_live_sessions: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_MAX_LIVE_SESSIONS"))
+    max_live_sessions: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_MAX_LIVE_SESSIONS"))
     max_fanout_processes: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_MAX_FANOUT_PROCESSES")
+        default_factory=lambda: _optional_int_env("SCIGENT_MAX_FANOUT_PROCESSES")
     )
     max_children_per_fanout: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_MAX_CHILDREN_PER_FANOUT")
+        default_factory=lambda: _optional_int_env("SCIGENT_MAX_CHILDREN_PER_FANOUT")
     )
     cli_memory_budget_mb: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_CLI_MEMORY_BUDGET_MB")
+        default_factory=lambda: _optional_int_env("SCIGENT_CLI_MEMORY_BUDGET_MB")
     )
-    memory_reserve_mb: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_MEMORY_RESERVE_MB"))
+    memory_reserve_mb: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_MEMORY_RESERVE_MB"))
     capacity_appetite_pct: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_CAPACITY_APPETITE_PCT")
+        default_factory=lambda: _optional_int_env("SCIGENT_CAPACITY_APPETITE_PCT")
     )
     session_idle_ttl_s: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_SESSION_IDLE_TTL_S")
+        default_factory=lambda: _optional_int_env("SCIGENT_SESSION_IDLE_TTL_S")
     )
-    session_recycle_turns: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_SESSION_RECYCLE_TURNS", 150))
-    session_recycle_mb: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_SESSION_RECYCLE_MB", 200))
-    turn_stall_s: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_TURN_STALL_S", 300))
-    child_stall_s: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_CHILD_STALL_S", 900))
-    host_loop_shards: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_HOST_LOOP_SHARDS", 1))
-    max_resident_agents: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_MAX_RESIDENT_AGENTS", 64))
+    session_recycle_turns: int = Field(default_factory=lambda: _int_env("SCIGENT_SESSION_RECYCLE_TURNS", 150))
+    session_recycle_mb: int = Field(default_factory=lambda: _int_env("SCIGENT_SESSION_RECYCLE_MB", 200))
+    turn_stall_s: int = Field(default_factory=lambda: _int_env("SCIGENT_TURN_STALL_S", 300))
+    child_stall_s: int = Field(default_factory=lambda: _int_env("SCIGENT_CHILD_STALL_S", 900))
+    host_loop_shards: int = Field(default_factory=lambda: _int_env("SCIGENT_HOST_LOOP_SHARDS", 1))
+    max_resident_agents: int = Field(default_factory=lambda: _int_env("SCIGENT_MAX_RESIDENT_AGENTS", 64))
     capacity_admission_wait_s: int = Field(
-        default_factory=lambda: _strict_int_env("SCIGENT_CAPACITY_ADMISSION_WAIT_S", 120)
+        default_factory=lambda: _int_env("SCIGENT_CAPACITY_ADMISSION_WAIT_S", 120)
     )
     fanout_queue_per_session: int = Field(
-        default_factory=lambda: _strict_int_env("SCIGENT_FANOUT_QUEUE_PER_SESSION", 4)
+        default_factory=lambda: _int_env("SCIGENT_FANOUT_QUEUE_PER_SESSION", 4)
     )
-    fanout_queue_global: int = Field(default_factory=lambda: _strict_int_env("SCIGENT_FANOUT_QUEUE_GLOBAL", 16))
+    fanout_queue_global: int = Field(default_factory=lambda: _int_env("SCIGENT_FANOUT_QUEUE_GLOBAL", 16))
     claude_worker_config_dir: Path = Field(default_factory=_default_claude_worker_config_dir)
 
     # None keeps the default owned by the consumer.
     workspace_tick_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_TICK_S")
+        default_factory=lambda: _optional_float_env("SCIGENT_WORKSPACE_TICK_S")
     )
     workspace_group_idle_ttl_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_GROUP_IDLE_TTL_S")
+        default_factory=lambda: _optional_float_env("SCIGENT_WORKSPACE_GROUP_IDLE_TTL_S")
     )
     workspace_io_max_workers: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_IO_MAX_WORKERS")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_IO_MAX_WORKERS")
     )
     workspace_shutdown_drain_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_SHUTDOWN_DRAIN_S")
+        default_factory=lambda: _optional_float_env("SCIGENT_WORKSPACE_SHUTDOWN_DRAIN_S")
     )
     workspace_barrier_timeout_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_BARRIER_TIMEOUT_S")
+        default_factory=lambda: _optional_float_env("SCIGENT_WORKSPACE_BARRIER_TIMEOUT_S")
     )
     workspace_bash_output_chars: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_OUTPUT_CHARS")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_BASH_OUTPUT_CHARS")
     )
     workspace_bash_recycle_calls: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_RECYCLE_CALLS")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_BASH_RECYCLE_CALLS")
     )
     workspace_flush_fsync: bool | None = Field(
-        default_factory=lambda: _strict_optional_bool_env("SCIGENT_WORKSPACE_FLUSH_FSYNC")
+        default_factory=lambda: _optional_bool_env("SCIGENT_WORKSPACE_FLUSH_FSYNC")
     )
-    workspace_cores: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_CORES"))
+    workspace_cores: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_CORES"))
     workspace_reader_max: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_READER_MAX")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_READER_MAX")
     )
     workspace_writer_max: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_WRITER_MAX")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_WRITER_MAX")
     )
     workspace_bash_max: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_MAX")
+        default_factory=lambda: _optional_int_env("SCIGENT_WORKSPACE_BASH_MAX")
     )
-    step_files: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_FILES"))
-    step_writes: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_WRITES"))
-    step_bash_pool: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_BASH_POOL"))
+    step_files: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_STEP_FILES"))
+    step_writes: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_STEP_WRITES"))
+    step_bash_pool: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_STEP_BASH_POOL"))
 
     @model_validator(mode="after")
     def _validate_workspace_knobs(self) -> ScigentConfig:
@@ -598,20 +465,6 @@ class ScigentConfig(BaseModel):
     @model_validator(mode="after")
     def _validate_resource_limits(self) -> ScigentConfig:
         """Reject invalid resource limits rather than silently weakening their behavior."""
-        delegation_limits = {
-            "delegation_manifest_page_bytes": self.delegation_manifest_page_bytes,
-            "delegation_evidence_default_page_bytes": self.delegation_evidence_default_page_bytes,
-            "delegation_evidence_max_page_bytes": self.delegation_evidence_max_page_bytes,
-        }
-        for name, value in delegation_limits.items():
-            if value < _DELEGATION_EVIDENCE_MIN_PAGE_BYTES:
-                raise ValueError(f"{name}={value!r} must be >= {_DELEGATION_EVIDENCE_MIN_PAGE_BYTES}")
-        if self.delegation_manifest_page_bytes > self.delegation_evidence_max_page_bytes:
-            raise ValueError("delegation_manifest_page_bytes must not exceed delegation_evidence_max_page_bytes")
-        if self.delegation_evidence_default_page_bytes > self.delegation_evidence_max_page_bytes:
-            raise ValueError(
-                "delegation_evidence_default_page_bytes must not exceed delegation_evidence_max_page_bytes"
-            )
         if self.paperclip_timeout_s < 1:
             raise ValueError(
                 f"paperclip_timeout_s={self.paperclip_timeout_s!r} must be >= 1 "
@@ -1003,10 +856,20 @@ class ScigentConfig(BaseModel):
         self.scigent_home.mkdir(parents=True, exist_ok=True)
         return self.scigent_home
 
-    def ensure_artifacts_root(self) -> Path:
-        """Create and return the durable artifacts root."""
-        self.artifacts_root.mkdir(parents=True, exist_ok=True)
-        return self.artifacts_root
+    @property
+    def sessions_root(self) -> Path:
+        """Where every session home lives: ``<scigent_home>/sessions``."""
+        return self.scigent_home / "sessions"
+
+    @property
+    def library_root(self) -> Path:
+        """The durable document library: ``<scigent_home>/library``."""
+        return self.scigent_home / "library"
+
+    @property
+    def gather_root(self) -> Path:
+        """The durable gather corpora: ``<scigent_home>/gather``."""
+        return self.scigent_home / "gather"
 
 
 # Replaced atomically; never mutated in place.

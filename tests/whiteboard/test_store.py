@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from scigent.artifacts import artifacts_dir
 from scigent.whiteboard.model import Board
 from scigent.whiteboard.store import board_path, load_board, save_board
 
 
-def test_board_path_is_inside_the_artifact_dir(tmp_path: Path) -> None:
-    assert board_path(tmp_path) == tmp_path / "whiteboard" / "board.json"
+def test_board_path_is_inside_the_artifacts_folder(tmp_path: Path) -> None:
+    assert board_path(artifacts_dir(tmp_path)) == tmp_path / "artifacts" / "whiteboard" / "board.json"
 
 
 def test_missing_file_gives_a_new_board(tmp_path: Path) -> None:

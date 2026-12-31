@@ -98,16 +98,12 @@ def test_all_fanout_modes_accepted(monkeypatch: pytest.MonkeyPatch, mode: str) -
     [
         ("SCIGENT_FANOUT_MODE", "forked"),
         ("SCIGENT_CAPACITY_PROFILE", "laptop"),
-        ("SCIGENT_PERSISTENT_SESSIONS", "ture"),
-        ("SCIGENT_CAPACITY_MANAGER", "2"),
         ("SCIGENT_MAX_LIVE_SESSIONS", "0"),
-        ("SCIGENT_MAX_LIVE_SESSIONS", "four"),
         ("SCIGENT_MAX_CHILDREN_PER_FANOUT", "13"),
         ("SCIGENT_MAX_FANOUT_PROCESSES", "-1"),
         ("SCIGENT_CLI_MEMORY_BUDGET_MB", "0"),
         ("SCIGENT_CAPACITY_APPETITE_PCT", "101"),
         ("SCIGENT_SESSION_RECYCLE_TURNS", "0"),
-        ("SCIGENT_SESSION_RECYCLE_MB", "1.5"),
         ("SCIGENT_HOST_LOOP_SHARDS", "0"),
         ("SCIGENT_FANOUT_QUEUE_PER_SESSION", "20"),
         ("SCIGENT_CAPACITY_ADMISSION_WAIT_S", "0"),
@@ -117,6 +113,24 @@ def test_invalid_values_raise(monkeypatch: pytest.MonkeyPatch, env: str, value: 
     monkeypatch.setenv(env, value)
     with pytest.raises((ValueError, ValidationError)):
         ScigentConfig.from_env()
+
+
+@pytest.mark.parametrize(
+    ("env", "value", "field"),
+    [
+        ("SCIGENT_PERSISTENT_SESSIONS", "ture", "persistent_sessions"),
+        ("SCIGENT_CAPACITY_MANAGER", "2", "capacity_manager"),
+        ("SCIGENT_MAX_LIVE_SESSIONS", "four", "max_live_sessions"),
+        ("SCIGENT_SESSION_RECYCLE_MB", "1.5", "session_recycle_mb"),
+    ],
+)
+def test_unreadable_values_fall_back_to_the_default(
+    monkeypatch: pytest.MonkeyPatch, env: str, value: str, field: str
+) -> None:
+    monkeypatch.delenv(env, raising=False)
+    default = getattr(ScigentConfig.from_env(), field)
+    monkeypatch.setenv(env, value)
+    assert getattr(ScigentConfig.from_env(), field) == default
 
 
 def test_programmatic_invalid_raises() -> None:

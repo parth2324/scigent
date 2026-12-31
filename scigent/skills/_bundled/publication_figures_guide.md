@@ -401,10 +401,10 @@ An optional run-level `figure_manifest.tsv` is an index only and MUST NOT replac
 
 ### Verification and promotion
 
-- Render every candidate file under `ARTIFACT_DIR/_incomplete/<figure_id>/` with temporary names, then close all writers before verification.
+- Render every candidate file under `SCRATCHPAD_DIR/_incomplete/<figure_id>/` with temporary names, then close all writers before verification.
 - Reopen both the PDF and PNG, check that each is readable, and verify required labels, expected page/pixel dimensions, white PNG background, and 300 dpi metadata.
 - Record every verified output role, relative path, byte size, and render dimensions in the manifest; verify the poster too when required.
-- Promote the complete directory with one atomic directory rename only after every required file and check succeeds.
+- Promote the complete directory to `ARTIFACT_DIR/<figure_id>/` with one atomic directory rename only after every required file and check succeeds.
 - If rendering, panel assembly, validation, or promotion fails, leave the candidate in `_incomplete/`; no missing or half-written file is a final figure.
 
 ## Saving Figures
@@ -415,14 +415,14 @@ from pathlib import Path
 from scigent.figure_quality import inspect_png_path
 import scigent.plotting as plotting
 
-candidate_stem = Path(ARTIFACT_DIR) / "_incomplete" / figure_id / figure_id
+candidate_stem = Path(SCRATCHPAD_DIR) / "_incomplete" / figure_id / figure_id
 png_path, pdf_path = plotting.save_figure_pair(fig, candidate_stem)
 inspect_png_path(png_path)
 # Reopen and verify pdf_path, then promote the complete bundle per the contract above.
 plt.close(fig)
 ```
 
-- Save candidates beneath `ARTIFACT_DIR` (set by SCIGENT per experiment; never hardcode `/tmp/...`).
+- Save candidates beneath `SCRATCHPAD_DIR` and final figures beneath `ARTIFACT_DIR` (both set by SCIGENT; never hardcode `/tmp/...`).
 - PDF for journal submission / editing in Illustrator.
 - PNG at 300 DPI for quick inspection.
 - Always `plt.close(fig)` to free memory.

@@ -6,10 +6,11 @@ semantic_description: >
   Run a shell command (bash; Git Bash on Windows) and get its exit code and combined
   stdout+stderr.
 
-  Runs in your active directory unless `cwd` is given (relative to it; `..` allowed). Each call
-  starts fresh: `cd`, `export` and shell variables do not carry over to the next call, and stdin is
-  empty, so interactive programs get end-of-input instead of waiting. `ARTIFACT_DIR` is set to the
-  session's artifact folder; `env` adds variables for this call only. `timeout_ms` defaults to 120000 (max 600000); on timeout the command is killed (exit
+  Runs in your active directory (your scratchpad when none is set) unless `cwd` is given (relative
+  to it; `..` allowed). Each call starts fresh: `cd`, `export` and shell variables do not carry over
+  to the next call, and stdin is empty, so interactive programs get end-of-input instead of waiting.
+  Work in your scratchpad (`SCRATCHPAD_DIR`); `ARTIFACT_DIR` is the session's artifacts folder, for polished deliverables
+  the user should keep. `env` adds variables for this call only. `timeout_ms` defaults to 120000 (max 600000); on timeout the command is killed (exit
   124). Before the command starts, your buffered edits are written to disk. If one of them could not
   be written, the call is refused; pass `allow_stale: true` only to run against the files on disk as
   they are. Long output keeps its head and tail; the header then names a file with the full output.

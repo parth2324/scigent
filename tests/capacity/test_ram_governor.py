@@ -112,9 +112,10 @@ def test_config_rejects_bad_policy_and_reserve(monkeypatch: pytest.MonkeyPatch) 
         ScigentConfig(fanout_policy="lots")
     with pytest.raises(ValidationError, match="fanout_reserve_gb"):
         ScigentConfig(fanout_reserve_gb=-1)
+    monkeypatch.delenv("SCIGENT_FANOUT_RESERVE_GB", raising=False)
+    default = ScigentConfig.from_env().fanout_reserve_gb
     monkeypatch.setenv("SCIGENT_FANOUT_RESERVE_GB", "two")
-    with pytest.raises(ValueError, match="SCIGENT_FANOUT_RESERVE_GB"):
-        ScigentConfig.from_env()
+    assert ScigentConfig.from_env().fanout_reserve_gb == default
 
 
 # ---------- pure caps ----------

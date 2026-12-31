@@ -26,6 +26,10 @@ from scigent.kernel.agent import ScigentAgent
 SCHEMA = {"type": "object", "properties": {"kind": {}, "msg": {}, "info": {}}}
 
 
+def _home_roots(tmp_path: Path) -> list[Path]:
+    return [tmp_path / "home" / "scratchpad", tmp_path / "home" / "artifacts"]
+
+
 def _install(monkeypatch: pytest.MonkeyPatch, package: Any, dotted: str, module: types.ModuleType) -> None:
     monkeypatch.setitem(sys.modules, dotted, module)
     monkeypatch.setattr(package, dotted.rsplit(".", 1)[1], module, raising=False)
@@ -79,7 +83,7 @@ def _agent(
     agent._session_is_delegate = delegate
     agent.state_db = _DB(row)
     agent.router = object()
-    agent.session_artifact_dir = tmp_path / "artifacts"
+    agent.session_home = tmp_path / "home"
     agent._turn_id = 4
     agent._turn_user_message_id = 42
     agent._turn_unattended = unattended
@@ -246,7 +250,7 @@ def test_apply_with_the_real_parser_when_b2_has_landed(tmp_path: Path, monkeypat
 # ---------------------------------------------------------------- scheduling the contract check
 
 
-def test_schedule_contract_check_passes_active_dir_then_artifact_dir(
+def test_schedule_contract_check_passes_active_dir_then_scratchpad_and_artifacts(
     tmp_path: Path, checker_mod: types.ModuleType
 ) -> None:
     agent = _agent(tmp_path, row={"active_dir": str(tmp_path / "repo")})
@@ -254,12 +258,12 @@ def test_schedule_contract_check_passes_active_dir_then_artifact_dir(
     [call] = checker_mod.calls
     assert call["state_db"] is agent.state_db and call["router"] is agent.router
     assert (call["session_id"], call["unit_id"]) == ("S1", "u1")
-    assert call["evidence_roots"] == [tmp_path / "repo", tmp_path / "artifacts"]
+    assert call["evidence_roots"] == [tmp_path / "repo", *_home_roots(tmp_path)]
 
 
 def test_evidence_roots_without_active_dir_or_row(tmp_path: Path) -> None:
-    assert _agent(tmp_path, row={"active_dir": None})._evidence_roots() == [tmp_path / "artifacts"]
-    assert _agent(tmp_path, row=None)._evidence_roots() == [tmp_path / "artifacts"]
+    assert _agent(tmp_path, row={"active_dir": None})._evidence_roots() == _home_roots(tmp_path)
+    assert _agent(tmp_path, row=None)._evidence_roots() == _home_roots(tmp_path)
 
     class Broken(_DB):
         def get_session(self, session_id: str) -> dict[str, Any] | None:
@@ -267,7 +271,7 @@ def test_evidence_roots_without_active_dir_or_row(tmp_path: Path) -> None:
 
     agent = _agent(tmp_path)
     agent.state_db = Broken()
-    assert agent._evidence_roots() == [tmp_path / "artifacts"]
+    assert agent._evidence_roots() == _home_roots(tmp_path)
 
 
 def test_schedule_and_sweep_never_raise(tmp_path: Path, checker_mod: types.ModuleType) -> None:
@@ -285,7 +289,7 @@ def test_sweep_passes_the_session_and_roots(tmp_path: Path, checker_mod: types.M
     agent = _agent(tmp_path)
     agent._sweep_contract_checks()
     [call] = checker_mod.sweeps
-    assert call["session_id"] == "S1" and call["evidence_roots"] == [tmp_path / "artifacts"]
+    assert call["session_id"] == "S1" and call["evidence_roots"] == _home_roots(tmp_path)
 
 
 def test_construction_sweeps_root_sessions_only() -> None:

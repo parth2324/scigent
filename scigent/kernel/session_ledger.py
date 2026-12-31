@@ -244,10 +244,11 @@ def _needs_walk(seen: list[changes.FileChange] | None, root: Path) -> bool:
 
 
 def _workspace_root(session_id: str) -> Path:
-    """The session's workspace (artifact dir). A seam so tests never touch the real config."""
-    from scigent.state.sessions import ensure_session_artifact_dir
+    """The session's artifacts folder, a seam so tests never touch the real config."""
+    from scigent.artifacts import artifacts_dir
+    from scigent.state.sessions import ensure_session_home
 
-    return ensure_session_artifact_dir(session_id)
+    return artifacts_dir(ensure_session_home(session_id))
 
 
 def _child_session_ids(db: Any, session_id: str) -> frozenset[str]:

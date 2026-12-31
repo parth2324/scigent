@@ -8,29 +8,26 @@ semantic_description: >
 
   Sections:
   Research Goal, Active Hypothesis, Verified Facts, Key Decisions,
-  Experiment History, Conversation Insights. `artifact_dir` MUST be the
-  current session's artifact directory; a wrong or invented path writes
-  memory that is never read back.
+  Experiment History, Conversation Insights. The memory file lives in the
+  current session's scratchpad.
 used_for:
   - Recording confirmed gene hits, p-values, or drug responses as Verified Facts
     so they survive across LLM context windows
   - Logging completed experiment results to Experiment History for audit trails
   - Updating the active research hypothesis after a significant finding
 not_used_for:
-  - Storing large data tables or AnnData objects — write them as files in the
-    artifact directory instead
+  - Storing large data tables or AnnData objects — write them as files in your
+    scratchpad instead
 examples:
   - input:
       section: "Verified Facts"
       content: "KRAS G12C inhibitor Adagrasib shows significant G2M arrest in PANC-1 (p=0.003)"
-      artifact_dir: "<the current session artifact directory>"
       mode: "append"
     output: "Memory updated: Verified Facts (append)"
     context: "Record a confirmed phenotype finding after running an analysis"
   - input:
       section: "Active Hypothesis"
       content: "KRAS G12C drives G2M arrest via CDC25C downregulation"
-      artifact_dir: "<the current session artifact directory>"
       mode: "replace"
     output: "Memory updated: Active Hypothesis (replace)"
     context: "Replace the working hypothesis after new DE evidence"

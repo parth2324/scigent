@@ -386,7 +386,7 @@ def _project_slug(project_id: int, project_name: str) -> str:
 def library_dir(project_id: int, project_name: str) -> Path:
     """Resolve (and create) the project-scoped durable library directory.
 
-    Anchored on ``ScigentConfig.artifacts_root`` (durable, session-independent) with a
+    Anchored on ``ScigentConfig.library_root`` (durable, session-independent) with a
     per-project subdir so cached conversions don't cross project boundaries.
 
     Args:
@@ -396,12 +396,11 @@ def library_dir(project_id: int, project_name: str) -> Path:
 
     Returns:
         Path of the created library directory
-        ``<ScigentConfig.artifacts_root>/library/<id>-<slug>/``.
+        ``<ScigentConfig.library_root>/<id>-<slug>/``.
     """
     from scigent.config import ScigentConfig
 
-    base = ScigentConfig.from_env().artifacts_root
-    lib = base / "library" / _project_slug(project_id, project_name)
+    lib = ScigentConfig.from_env().library_root / _project_slug(project_id, project_name)
     lib.mkdir(parents=True, exist_ok=True)
     return lib
 

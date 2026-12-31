@@ -16,9 +16,9 @@ BOARD_FILE = "board.json"
 _log = logging.getLogger(__name__)
 
 
-def board_path(artifact_dir: Path) -> Path:
-    """The board file inside a session's artifact folder."""
-    return Path(artifact_dir) / BOARD_DIR / BOARD_FILE
+def board_path(artifacts: Path) -> Path:
+    """The board file inside a session's artifacts folder."""
+    return Path(artifacts) / BOARD_DIR / BOARD_FILE
 
 
 def load_board(path: Path) -> Board:

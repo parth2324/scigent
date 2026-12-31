@@ -155,13 +155,9 @@ _ALLOWED_PREFIXES: tuple[str, ...] = ("LC_",)
 #   FORWARDED, not shadowed: a present-but-empty value defeats ``os.environ.get(name, default)``
 #   and scigent code in the worker's Bash would resolve a cwd-relative ``./sessions`` root.
 #   A path, not a secret.
-# - SCIGENT_ARTIFACTS_ROOT (SOFT-2643/2837): the per-user artifact ROOT. ``ARTIFACT_DIR`` (an
-#   override) is the resolved leaf; scigent code run from the worker's Bash re-resolves a
-#   session dir via ``ScigentConfig.from_env()`` -> ``resolve_artifact_dir`` and must land under
-#   the same root as the host. A path, not a secret.
 # Everything else SCIGENT_* (DB URL/password/host, vault, SSM, OTEL endpoint, provider keys,
 # UI knobs) is host-side configuration the CLI never reads, and is shadowed.
-_ALLOWED_SCIGENT: frozenset[str] = frozenset({"SCIGENT_HOME", "SCIGENT_ARTIFACTS_ROOT"})
+_ALLOWED_SCIGENT: frozenset[str] = frozenset({"SCIGENT_HOME"})
 
 #: Operator escape hatch: comma-separated extra names forwarded verbatim (credential shapes refused).
 PASSTHROUGH_ENV_NAME = "SCIGENT_WORKER_ENV_PASSTHROUGH"

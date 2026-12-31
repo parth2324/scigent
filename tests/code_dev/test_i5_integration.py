@@ -198,12 +198,11 @@ def test_config_rejects_bad_workspace_knobs(kw: dict[str, Any]) -> None:
         ScigentConfig(**kw)
 
 
-def test_config_rejects_malformed_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_config_ignores_malformed_env(monkeypatch: pytest.MonkeyPatch) -> None:
     from scigent.config import ScigentConfig
 
     monkeypatch.setenv("SCIGENT_WORKSPACE_TICK_S", "fast")
-    with pytest.raises(ValueError):
-        ScigentConfig()
+    assert ScigentConfig().workspace_tick_s is None
 
 
 # --------------------------------------------------------------------------------------------

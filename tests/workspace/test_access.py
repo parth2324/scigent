@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from scigent.artifacts import artifacts_dir, child_sessions_dir, scratchpad_dir
 from scigent.permissions.state import PermissionState
 from scigent.workspace import access
 from scigent.workspace.access import AccessError, AccessResolver, clip, is_system_path, protected_prefixes
@@ -187,7 +188,7 @@ def test_a_failed_lineage_lookup_is_not_cached(tmp_path: Path) -> None:
     assert res.is_child("child")
 
 
-def test_the_artifact_dir_is_reachable_and_a_child_s_is_clipped(tree, tmp_path: Path) -> None:
+def test_the_artifacts_folder_is_reachable_and_a_child_s_is_clipped(tree, tmp_path: Path) -> None:
     res, dirs, active, pads = tree
     arts = {"root": tmp_path / "art" / "root", "child": tmp_path / "art" / "root" / "child"}
     arts["stray"] = tmp_path / "elsewhere"
@@ -196,9 +197,58 @@ def test_the_artifact_dir_is_reachable_and_a_child_s_is_clipped(tree, tmp_path: 
         ancestors=_ancestors,
         active_dir_of=active.get,
         scratchpad_of=pads.get,
-        artifact_dir_of=lambda sid: str(arts["stray" if sid == "grand" else sid]) if sid in ("root", "child", "grand") else None,
+        artifacts_of=lambda sid: str(arts["stray" if sid == "grand" else sid]) if sid in ("root", "child", "grand") else None,
     )
     assert res.may_write("root", str(arts["root"] / "fig.png"))
     assert res.may_write("child", str(arts["child"] / "out.csv"))
     assert not res.may_write("child", str(arts["root"] / "fig.png"))
     assert not res.may_read("grand", str(arts["stray"] / "x"))
+
+
+def _home_resolver(homes: dict[str, Path], parents: dict[str, str] | None = None) -> AccessResolver:
+    def ancestors(sid: str):
+        yield sid
+        while sid in (parents or {}):
+            sid = (parents or {})[sid]
+            yield sid
+
+    def port(folder):
+        return lambda sid: str(folder(homes[sid])) if sid in homes else None
+
+    return AccessResolver(
+        PermissionState.memory(),
+        ancestors=ancestors,
+        active_dir_of=lambda _sid: None,
+        scratchpad_of=port(scratchpad_dir),
+        artifacts_of=port(artifacts_dir),
+        child_sessions_of=port(child_sessions_dir),
+    )
+
+
+def test_a_session_s_three_folders_are_its_own_read_write_roots(tmp_path: Path) -> None:
+    home = tmp_path / "sessions" / "local" / "root"
+    res = _home_resolver({"root": home})
+    assert _writable(res, "root") == tuple(
+        _n(folder(home)) for folder in (scratchpad_dir, artifacts_dir, child_sessions_dir)
+    )
+    assert res.base_dir("root") == str(scratchpad_dir(home))
+    assert res.check("root", str(home / "elsewhere.txt"), write=False).verdict == "ask"
+
+
+def test_a_parent_reaches_every_descendant_s_folders_but_never_the_reverse(tmp_path: Path) -> None:
+    root = tmp_path / "sessions" / "local" / "root"
+    child = child_sessions_dir(root) / "child"
+    grand = child_sessions_dir(child) / "grand"
+    sibling = child_sessions_dir(root) / "sibling"
+    res = _home_resolver(
+        {"root": root, "child": child, "grand": grand, "sibling": sibling},
+        {"child": "root", "grand": "child", "sibling": "root"},
+    )
+    for home in (child, grand):
+        for folder in (scratchpad_dir, artifacts_dir, child_sessions_dir):
+            assert res.may_write("root", str(folder(home) / "x.txt"))
+    assert res.may_write("child", str(artifacts_dir(grand) / "out.csv"))
+    assert not res.may_read("child", str(scratchpad_dir(root) / "notes.md"))
+    assert not res.may_read("child", str(artifacts_dir(sibling) / "out.csv"))
+    assert not res.may_read("grand", str(artifacts_dir(child) / "out.csv"))
+    assert not res.may_read("sibling", str(scratchpad_dir(child) / "x.txt"))

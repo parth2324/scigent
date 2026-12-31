@@ -1,4 +1,4 @@
-"""Session memory: the structured ``memory.md`` in a session's artifact directory and its ``update_memory`` tool."""
+"""Session memory: the structured ``memory.md`` in a session's scratchpad and its ``update_memory`` tool."""
 
 from __future__ import annotations
 
@@ -92,14 +92,14 @@ class SessionMemory:
     """Persistent structured memory for a SCIGENT interactive session.
 
     Backed by an in-memory ``(preamble, {section: content})`` model parsed from and
-    serialized to ``<artifact_dir>/memory.md``. Section content is stored verbatim;
+    serialized to ``<folder>/memory.md``. Section content is stored verbatim;
     a fresh instance is read from disk on every tool call.
     """
 
-    def __init__(self, artifact_dir: str) -> None:
-        if not artifact_dir or not str(artifact_dir).strip():
-            raise ValueError("artifact_dir is required and must be a non-empty directory path")
-        self._path = Path(artifact_dir) / "memory.md"
+    def __init__(self, folder: str) -> None:
+        if not folder or not str(folder).strip():
+            raise ValueError("folder is required and must be a non-empty directory path")
+        self._path = Path(folder) / "memory.md"
         existed = self._path.exists()
         source = self._path.read_text() if existed else _MEMORY_TEMPLATE
         self._preamble, self._sections = _parse_memory(source)
@@ -130,7 +130,6 @@ class SessionMemory:
 def _update_memory_tool(
     section: str,
     content: str,
-    artifact_dir: str,
     mode: str = "append",
 ) -> str | dict:
     """``str`` on success, ``_unavailable(...)`` dict on any precondition/write
@@ -145,10 +144,15 @@ def _update_memory_tool(
     PRs converted."""
     if section not in _MEMORY_SECTIONS:
         return _unavailable("update_memory", f"Unknown section '{section}'. Valid: {_MEMORY_SECTIONS}")
-    if not artifact_dir or not str(artifact_dir).strip():
-        return _unavailable("update_memory", "artifact_dir is required and must be a non-empty directory path")
+    from scigent.kernel.session_context import get_active_session_id
+    from scigent.workspace.access import resolver
+
+    session_id = get_active_session_id()
+    scratchpad = resolver().scratchpad(session_id) if session_id else None
+    if not scratchpad:
+        return _unavailable("update_memory", "no session scratchpad to hold memory.md")
     try:
-        mem = SessionMemory(artifact_dir=artifact_dir)
+        mem = SessionMemory(scratchpad)
         if mode == "replace":
             mem.update_section(section, content)
         else:
@@ -160,11 +164,10 @@ def _update_memory_tool(
 
 
 @wrap_tool()
-def update_memory(section: str, content: str, artifact_dir: str, mode: str = "append") -> str | dict:
-    """Update a section of the session memory.md file."""
+def update_memory(section: str, content: str, mode: str = "append") -> str | dict:
+    """Update a section of the memory.md file in the session's scratchpad."""
     return _update_memory_tool(
         section=section,
         content=content,
-        artifact_dir=artifact_dir,
         mode=mode,
     )

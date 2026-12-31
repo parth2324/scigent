@@ -171,9 +171,9 @@ def test_flag_matrix_cell(
     h = Harness(monkeypatch, host=HOST)
     monkeypatch.setattr(h.spawn, "_fanout_child_parts", _parts)
     h.scopes[""] = {"tools": []}  # text-only children: no scigent MCP tools to serve
-    host_cwd = tmp_path / "host_artifacts"
-    host_cwd.mkdir()
-    monkeypatch.setattr("scigent.artifacts.resolve_artifact_dir", lambda **_: host_cwd)
+    host_cwd = tmp_path / "sessions" / "host_home" / "scratchpad"
+    host_cwd.mkdir(parents=True)
+    monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
 
     legacy_finals: list[str] = []
     legacy_envelopes: list[dict[str, Any]] = []
@@ -263,7 +263,13 @@ def test_flag_matrix_cell(
         assert "HELLO" in r1.text, r1.text
         sdk_sid = r1.raw["session_id"]
         # The kernel persists the CLI session id on the host row; fork mode reads it from there.
-        h.db.rows[HOST] = {"id": HOST, "worker_sdk_session_id": sdk_sid, "spawn_kind": None, "status": "active"}
+        h.db.rows[HOST] = {
+            "id": HOST,
+            "worker_sdk_session_id": sdk_sid,
+            "spawn_kind": None,
+            "status": "active",
+            "home_dir": host_cwd.parent.name,
+        }
         live = wp.current_manager().get(HOST) if wp.current_manager() is not None else None
         assert (live is not None) == (persistent == "1")
 

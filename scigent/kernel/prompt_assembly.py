@@ -109,23 +109,23 @@ def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str,
 
 
 def render_access_paths(session_id: str) -> str:
-    """The session's reach without its scratchpad (its active directory, then its effective contracts), one
-    ``- <path> (read|read-write)`` line each, the active directory marked; ``""`` when none."""
+    """The session's reach without its scratchpad and child_sessions folders, one ``- <path> (read|read-write)``
+    line each, the active directory marked; ``""`` when none."""
     try:
         from scigent.workspace.access import resolver
 
         res = resolver()
         rows = res.reach(session_id)
-        pad, active = res.scratchpad(session_id), res.active_dir(session_id)
+        hidden = {os.path.normpath(p) for p in (res.scratchpad(session_id), res.child_sessions(session_id)) if p}
+        active = res.active_dir(session_id)
     except Exception:  # noqa: BLE001 — never let the permission store break prompt assembly
         logger.warning("L10 access paths unavailable; omitting", exc_info=True)
         return ""
-    pad = os.path.normpath(pad) if pad else None
     active = os.path.normpath(active) if active else None
     lines = (
         f"- {c.logical} ({'read-write' if c.write else 'read'}{', active directory' if c.logical == active else ''})"
         for c in rows
-        if c.logical != pad
+        if c.logical not in hidden
     )
     return "\n".join(dict.fromkeys(lines))
 

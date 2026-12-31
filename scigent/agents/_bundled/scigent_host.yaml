@@ -15,7 +15,6 @@ tool_scope:
   - delegate_parallel          # h4: fan out several independent sub-tasks at once (host-only)
   - check_delegations          # SOFT-1514: poll your delegated sub-tasks (status/cost/outcome)
   - get_delegation_result      # SOFT-1514: retrieve a finished delegation's FULL result text
-  - read_delegation_evidence   # SOFT-3573: page a descendant's transcript, tool audit, or artifact metadata
   - resume_delegation          # SOFT-2139: continue an INTERRUPTED delegate from its partial work
   - stop_delegation            # SOFT-3071: ask a delegate to stop (cooperative — reports stopping vs stopped)
   - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)

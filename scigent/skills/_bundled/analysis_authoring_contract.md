@@ -20,7 +20,7 @@ Select the tier before authoring. The claim boundaryâ€”not the execution venueâ€
 LITE has exactly four requirements:
 1. **One `CONFIG` block.** Put every input, analysis parameter, filter, threshold, and any stochastic seed in one `CONFIG` block; use no unexplained analysis literals.
 2. **Fail loudly.** Surface every failed input, computation, table write, or plot write as a run failure; never swallow a failure or substitute a silent fallback.
-3. **Keep outputs together.** Write every table, plot, and other output under `ARTIFACT_DIR`.
+3. **Keep outputs together.** Write every result table, plot, and other deliverable under `ARTIFACT_DIR`.
 4. **Keep tables complete.** Save complete tables, never only selected hits.
 
 LITE requires none of FULL's `verdict.txt`, `items.jsonl`, atomic write-then-verify/promotion, five required global gates, or run-completion checklist.

@@ -136,7 +136,7 @@ class FakeChild:
 
     def __init__(self, db: FakeDB, parent_session_id: str, persona: str, system_prompt_extras: str) -> None:
         self.session_id = f"child-{next(_ids)}"
-        self.session_artifact_dir = None
+        self.session_home = None
         self._system_prompt_extras = system_prompt_extras
         self.profile = types.SimpleNamespace(user_id_int=7)
         db.insert_child(self.session_id, parent_session_id, persona)

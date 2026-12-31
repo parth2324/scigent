@@ -533,7 +533,7 @@ FUSE_SCOPE_REFUSAL = (
     "unkillable D-state for every process on this host (recovery is an operator remount; a timeout "
     "does NOT rescue it, because D-state ignores every signal). Do not retry this shape from the shell "
     "or a search tool. Instead: scope filesystem searches to the checkout, /tmp, "
-    "or your session artifact_dir; read ONE named file under a mount "
+    "your scratchpad, or ARTIFACT_DIR; read ONE named file under a mount "
     "directly (cat / open / pandas of a specific path is allowed, as is listing one named "
     "subdirectory such as /dbfs/<dir>/<subdir>/, including find/tree with an explicit "
     "-maxdepth 1); for a single known file use cat/grep/wc rather than rg or du, which are treated "

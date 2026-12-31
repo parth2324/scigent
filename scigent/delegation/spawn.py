@@ -30,11 +30,11 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from scigent.agents.capability_policy import HOST_ONLY_TOOL_NAMES
+from scigent.artifacts import home_of_row, scratchpad_dir
 from scigent.delegation import depth as _depth
 from scigent.delegation import stop_registry
 from scigent.delegation.child_contract import ChildContract, ChildContractError
 from scigent.delegation.query import (
-    build_artifact_manifest,
     classify_exit,
     is_stopped_exit_reason,
     partial_result_descriptor,
@@ -767,58 +767,14 @@ _FROZEN_STATUS = "frozen"
 # be a cross-account financial read with no reader at all.
 
 
-def _artifact_manifest_for_child(
-    db: Any,
-    child_session_id: str,
-    row: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Build the bounded completion manifest from the already-recorded artifact root."""
+def _child_home(db: Any, child_session_id: str, row: Mapping[str, Any] | None = None) -> str | None:
+    """The child's home folder (its scratchpad, artifacts and child_sessions), or None when it has none."""
     try:
-        from scigent.config import ScigentConfig
-
-        config = ScigentConfig.from_env()
-        effective_max = min(
-            config.delegation_evidence_max_page_bytes,
-            (config.max_result_size_chars - 4096) // 2,
-        )
-        byte_limit = min(config.delegation_manifest_page_bytes, effective_max)
-        if byte_limit < 0:
-            byte_limit = 0
         child_row = row if row is not None else db.get_session(child_session_id)
-        artifact_dir = child_row.get("artifact_dir") if isinstance(child_row, Mapping) else None
-        if byte_limit < 512:
-            artifact_dir = None
-        return build_artifact_manifest(
-            child_session_id=child_session_id,
-            artifact_dir=str(artifact_dir) if artifact_dir else None,
-            byte_limit=byte_limit,
-        )
-    except Exception:  # noqa: BLE001 — artifact discovery must never void completed work
-        empty_body = json.dumps(
-            {"fragment": None, "records": []},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        return {
-            "version": 1,
-            "child_session_id": child_session_id,
-            "entries": [],
-            "has_more": False,
-            "next_cursor": None,
-            "page_bytes": len(empty_body.encode("utf-8")),
-            "byte_limit": 4096,
-            "skipped_entries": 0,
-            "degradation": {
-                "code": "artifact_manifest_scan_failed",
-                "detail": "Artifact root could not be scanned.",
-            },
-            "reader": {
-                "tool": "read_delegation_evidence",
-                "view": "artifacts",
-                "child_session_id": child_session_id,
-            },
-        }
+        home = home_of_row(child_row) if isinstance(child_row, Mapping) else None
+    except Exception:  # noqa: BLE001
+        return None
+    return str(home) if home is not None else None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2308,7 +2264,7 @@ def _resume_delegation_claimed(
         "iterations_used": result.iterations_used,
         "cost_usd": result.cost_usd,
         "exit_reason": result.exit_reason,
-        "artifact_manifest": _artifact_manifest_for_child(db, result.session_id),
+        "child_home": _child_home(db, result.session_id),
         **_stopped_result_metadata(result.exit_reason, result.session_id),
         **_paused_result_metadata(result.session_id),
     }
@@ -3812,7 +3768,7 @@ def _run_one_brief(
         "iterations_used": result.iterations_used,
         "cost_usd": result.cost_usd,
         "exit_reason": result.exit_reason,
-        "artifact_manifest": _artifact_manifest_for_child(runtime_db, result.session_id),
+        "child_home": _child_home(runtime_db, result.session_id),
         **_stopped_result_metadata(result.exit_reason, result.session_id),
         **_paused_result_metadata(result.session_id),
         "tool_availability": tool_availability,
@@ -4072,13 +4028,13 @@ def _emit_child_finished(
                 db,
             )
         )
-        artifact_manifest = result.get("artifact_manifest")
-        if not isinstance(artifact_manifest, Mapping) and child_sid:
+        child_home = result.get("child_home")
+        if not isinstance(child_home, str) and child_sid:
             if db is None:
                 from scigent.state.db import get_state_db
 
                 db = get_state_db()
-            artifact_manifest = _artifact_manifest_for_child(db, child_sid)
+            child_home = _child_home(db, child_sid)
         CHILD_FINISHED.publish_with_adoption_receipt(
             ChildFinishedEvent(
                 background_task_id=task_id,
@@ -4096,7 +4052,7 @@ def _emit_child_finished(
                 stop_reason=result.get("exit_reason") if partial_result is not None else None,
                 partial_result_retrievable=partial_result is not None,
                 completion_timing=completion_timing,
-                artifact_manifest=dict(artifact_manifest) if isinstance(artifact_manifest, Mapping) else None,
+                child_home=child_home if isinstance(child_home, str) else None,
             )
         )
     except Exception:  # noqa: BLE001 — slot already freed; never crash the bg thread on emit
@@ -5216,12 +5172,13 @@ def _mint_fanout_child(
 def _host_fork_inputs(parent_session_id: str) -> tuple[str | None, str | None, str]:
     """``(host_sdk_session_id, host_tool_use_id P_A, cwd)`` for a ``FanoutRequest``.
 
-    ``cwd`` is A's worker cwd (the host's session artifact dir, ``ScigentAgent._call_llm``'s
+    ``cwd`` is A's worker cwd (the host's session scratchpad, ``ScigentAgent._call_llm``'s
     ``extra["cwd"]``), which a forked resume requires equal. P_A comes from the in-flight MCP call
     (workstream C's ``current_tool_use_id``). Either id may be None; B then picks its non-fork path."""
     sdk_sid: str | None = None
     tool_use_id: str | None = None
     cwd = "."
+    row: Mapping[str, Any] = {}
     try:
         row = _state_db().get_session(parent_session_id) or {}
         sdk_sid = row.get("worker_sdk_session_id") or None
@@ -5234,9 +5191,9 @@ def _host_fork_inputs(parent_session_id: str) -> tuple[str | None, str | None, s
     except Exception:  # noqa: BLE001
         tool_use_id = None
     try:
-        from scigent.artifacts import resolve_artifact_dir
-
-        cwd = str(resolve_artifact_dir(session_id=parent_session_id))
+        home = home_of_row(row)
+        if home is not None:
+            cwd = str(scratchpad_dir(home))
     except Exception:  # noqa: BLE001
         logger.debug("host cwd resolution failed for %s", parent_session_id, exc_info=True)
     return sdk_sid, tool_use_id, cwd
@@ -6092,7 +6049,7 @@ def delegation_result(child_session_id: str) -> dict[str, Any]:
         "text": text_result,
     }
     if ready:
-        authorized_result["artifact_manifest"] = _artifact_manifest_for_child(db, child_session_id, row)
+        authorized_result["child_home"] = _child_home(db, child_session_id, row)
     if interrupted and fanout_child:
         authorized_result["note"] = (
             "child's fan-out process was lost mid-run; the text above is its PARTIAL work. "

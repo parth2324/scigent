@@ -218,7 +218,7 @@ def upgrade() -> None:
         sa.Column('started_at', sa.String(), server_default=sa.text('CURRENT_TIMESTAMP'), nullable=False),
         sa.Column('ended_at', sa.String(), nullable=True),
         sa.Column('status', sa.String(), server_default=sa.text("'active'"), nullable=False),
-        sa.Column('artifact_dir', sa.String(), nullable=True),
+        sa.Column('home_dir', sa.String(), nullable=True),
         sa.Column('title', sa.String(), nullable=True),
         sa.Column('archived', sa.Boolean(), server_default=sa.text('false'), nullable=False),
         sa.Column('worker_sdk_session_id', sa.String(), nullable=True),

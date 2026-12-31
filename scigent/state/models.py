@@ -275,7 +275,7 @@ class Session_(Base):
     started_at: Mapped[str] = mapped_column(nullable=False, server_default=text("CURRENT_TIMESTAMP"))
     ended_at: Mapped[str | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(nullable=False, server_default=text("'active'"))
-    artifact_dir: Mapped[str | None] = mapped_column(nullable=True)
+    home_dir: Mapped[str | None] = mapped_column(nullable=True)
     # SOFT-2824: the session's DISPLAY NAME (web sidebar / session listings), seeded from the first
     # user message at post time via StateDB.seed_session_title — a later message never renames the
     # session, though an out-of-band upgrade (background semantic title, user rename) legitimately

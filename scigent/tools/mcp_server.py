@@ -508,8 +508,13 @@ def _execute_and_stub_unfenced(
     # serve is envelope-ONLY (Stage 2, no re-sanitize). Cacheability below only gates whether we STORE it, not
     # whether we sanitize. ``max_chars <= 0`` / None disables the cap.
     from scigent.kernel.content_guard import sanitize
+    from scigent.tool_cache.spill import spill_result
 
-    _g = sanitize(text, max_chars=max_chars if max_chars is not None else 0)
+    _g = sanitize(
+        text,
+        max_chars=max_chars if max_chars is not None else 0,
+        spill=lambda full: spill_result(session_id, name, full),
+    )
     # d3 audit hook (SOFT-1308): fire ONCE here, at the sanitize (guard) operation, with the real
     # GuardResult (``original_len`` = pre-sanitize raw length, ``findings`` = annotated injections). This is
     # the single guard op per tool execution; a later cache HIT re-serves pre-sanitized bytes (no new guard

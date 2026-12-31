@@ -60,6 +60,7 @@ from scigent.agents.registry import (
     apply_tool_scope,
     get_agents_registry,
 )
+from scigent.artifacts import artifacts_dir, scratchpad_dir
 from scigent.config import ScigentConfig
 from scigent.inflight_runs import session_run_registered
 from scigent.kernel import compression
@@ -158,7 +159,7 @@ from scigent.skills.index import SkillsIndex, consult_skill_for, get_skills_inde
 from scigent.skills.scope import SkillScope, UnscopedPolicy
 from scigent.skills.scope_sink import skill_scope_bound
 from scigent.state.db import StateDB, get_state_db
-from scigent.state.sessions import ensure_session_artifact_dir
+from scigent.state.sessions import ensure_session_home
 from scigent.state.transcript import (
     SKILL_MANUAL_OPEN,
     append_skill_manual,
@@ -1684,11 +1685,10 @@ class ScigentAgent:
         # Size construction-time rehydration from the durable route too. run_conversation refreshes
         # the same snapshot on every turn, so a later PATCH never mutates this object in flight.
         self._snapshot_worker_runtime(activate=False)
-        # Per-session artifact dir (Plan 02): the Claude Code worker cwd's here, so its
-        # plan.md / figures / data / code land in ~/.scigent/sessions/<id>/. Created and
-        # recorded now so every session row resolves to its dir (e.g. for `scigent report`).
-        self.session_artifact_dir = ensure_session_artifact_dir(self.session_id, config=self.config)
-        self.state_db.set_session_artifact_dir(self.session_id, str(self.session_artifact_dir))
+        self.session_home = ensure_session_home(self.session_id, config=self.config)
+        self.state_db.set_session_home(
+            self.session_id, self.session_home.relative_to(self.config.sessions_root).as_posix()
+        )
 
         # SOFT-2519 (B2): initialize the turn counter up front. It is normally (re)set at the top of
         # each turn, but the tool gate's budget policy reads ``self._turn_id`` and a gate invoked
@@ -1734,10 +1734,9 @@ class ScigentAgent:
 
         # `self._role` is the value the tool-cache authority key and telemetry record; nothing branches on it.
         self._role = self._access.role
-        # Containment (d7, SOFT-1361): the disk governor is scoped to this session's artifact directory.
         self._governor = ResourceGovernor(
             config=self.config,
-            artifact_dir=self.session_artifact_dir,
+            session_home=self.session_home,
         )
 
         self._cached_system_prompt: str | None = None
@@ -2741,9 +2740,10 @@ class ScigentAgent:
             return ""
 
     def _worker_extra(self) -> dict[str, Any]:
-        """A fresh per-send ``extra``: the session artifact dir as the workdir when the worker provider
-        accepts one (X1), else empty — the router forwards ``extra`` to the provider as-is."""
-        return {"cwd": str(self.session_artifact_dir)} if self._worker_contract.accepts_workdir else {}
+        """Per-send ``extra``: scratchpad as workdir plus the artifacts folder, when the provider takes a workdir."""
+        if not self._worker_contract.accepts_workdir:
+            return {}
+        return {"cwd": str(scratchpad_dir(self.session_home)), "artifacts_dir": str(artifacts_dir(self.session_home))}
 
     def _wants_reply_envelope(self, role: str) -> bool:
         """Ledger v2: does this send ask for a structured reply envelope? Every root worker send.
@@ -4992,7 +4992,11 @@ class ScigentAgent:
                 # itself discloses the exact retained and omitted character counts to the model.
                 logger.warning("tool result for %r exceeded cap: %d > %d chars", name, len(text), max_chars)
                 _result_chars_original = len(text)
-                text, _cache_truncated = cap_tool_output(text, max_chars)
+                from scigent.tool_cache.spill import spill_result
+
+                text, _cache_truncated = cap_tool_output(
+                    text, max_chars, spill=lambda full: spill_result(self.session_id, name, full)
+                )
             served = text  # the cache path serves the capped body even if the put below degrades
             # k4: carry the ingest-time guard attributes into the cache so a later HIT / k8 drill re-attaches
             # them at its own serve-time envelope. ``guard_truncated`` folds the F8 cap here with any
@@ -5577,8 +5581,7 @@ class ScigentAgent:
             )
 
     def _evidence_roots(self) -> list[Path]:
-        """Roots that evidence pointers resolve against: the session's ``active_dir`` (when set),
-        then the session artifact dir. Best-effort: a failed row read leaves just the artifact dir."""
+        """Roots evidence pointers resolve against: the ``active_dir`` (when set), then scratchpad and artifacts."""
         roots: list[Path] = []
         try:
             row = self.state_db.get_session(self.session_id)
@@ -5587,9 +5590,9 @@ class ScigentAgent:
                 roots.append(Path(str(active_dir)))
         except Exception:  # noqa: BLE001 - a missing row only narrows the roots
             logger.debug("active_dir read failed for %s", self.session_id, exc_info=True)
-        artifact_dir = getattr(self, "session_artifact_dir", None)
-        if artifact_dir is not None and Path(artifact_dir) not in roots:
-            roots.append(Path(artifact_dir))
+        home = getattr(self, "session_home", None)
+        if home is not None:
+            roots += [folder for folder in (scratchpad_dir(home), artifacts_dir(home)) if folder not in roots]
         return roots
 
     def _schedule_contract_check(self, unit_id: str) -> None:
@@ -8083,7 +8086,9 @@ class ScigentAgent:
         try:
             from scigent.state.vault import export_session_to_vault
 
-            export_session_to_vault(self.state_db, self.session_id, vault_path=self.config.vault_path)
+            export_session_to_vault(
+                self.state_db, self.session_id, vault_path=self.config.vault_path, config=self.config
+            )
         except Exception:  # noqa: BLE001
             logger.debug("vault export call failed for %s", self.session_id, exc_info=True)
 

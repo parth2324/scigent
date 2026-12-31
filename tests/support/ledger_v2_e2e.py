@@ -33,6 +33,7 @@ from claude_agent_sdk import (
 )
 from state.ledger_support import add_message, add_session, make_sqlite_state_db
 
+from scigent.artifacts import scratchpad_dir
 from scigent.config import ScigentConfig
 from scigent.kernel import contract_checker
 from scigent.kernel.agent import ScigentAgent
@@ -198,7 +199,7 @@ class Harness:
             agent._turn_unattended = False  # noqa: SLF001
             agent.state_db = self.db
             agent.router = self.router
-            agent.session_artifact_dir = self.root
+            agent.session_home = self.root
             self.agents[session_id] = agent
         return agent
 
@@ -287,9 +288,10 @@ UNIT_ONE = (CRIT_V1, CRIT_V2, RESULT_1, RESULT_2)
 
 
 def make_tree(root: Path) -> Path:
-    """The evidence root: ``analysis/fit_model.py`` exists, ``analysis/report.md`` does not."""
-    (root / "analysis").mkdir(exist_ok=True)
-    (root / "analysis" / "fit_model.py").write_text("def fit():\n    return 1.1\n", encoding="utf-8")
+    """The session home: its scratchpad's ``analysis/fit_model.py`` exists, ``analysis/report.md`` does not."""
+    analysis = scratchpad_dir(root) / "analysis"
+    analysis.mkdir(parents=True, exist_ok=True)
+    (analysis / "fit_model.py").write_text("def fit():\n    return 1.1\n", encoding="utf-8")
     return root
 
 

@@ -181,12 +181,11 @@ def _share_created_at(started_at: object) -> str:
 def _share_path_roots(config: ScigentConfig) -> tuple[str, ...]:
     """Absolute prefixes the path pass rewrites to ``<workspace>/…``.
 
-    ``scigent_home`` (session state, skills, role files), ``artifacts_root`` (every file a run
-    writes — the paths that appear in tool arguments and ledger file nodes) and the OS home dir,
-    which catches ``/Users/<name>/…`` even when neither root is under it. Duplicates dropped.
+    ``scigent_home`` (sessions, library, skills, role files) and the OS home dir, which catches ``/Users/<name>/…``
+    even when ``scigent_home`` is not under it. Duplicates dropped.
     """
     roots: list[str] = []
-    for root in (config.scigent_home, config.artifacts_root, Path.home()):
+    for root in (config.scigent_home, Path.home()):
         text_root = str(root).rstrip("/")
         if text_root and text_root not in roots:
             roots.append(text_root)

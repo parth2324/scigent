@@ -394,26 +394,7 @@ class BranchAdmissionError(Exception):
 
 
 def _child_dedup_key(event: ChildFinishedEvent) -> str:
-    """The child rail's same-batch equality key — a HASHABLE stand-in for the event model.
-
-    ``_first_new`` puts its keys in a ``set``, so the key must be hashable, and the event is not:
-    SOFT-3573 gave the FROZEN ``ChildFinishedEvent`` two ``dict`` fields (``artifact_manifest``,
-    ``return_degradation``), and a frozen pydantic model hashes the tuple of its field values, so
-    passing the model itself raised ``TypeError: unhashable type: 'dict'`` from inside the drain —
-    before the fold and so before ``drained_at``, wedging the row and every later turn on that
-    session. ``_artifact_manifest_for_child`` never returns None, so that was every background
-    child completion, not an edge case.
-
-    A canonical JSON dump preserves the SEMANTICS the model comparison had, which is what the
-    dedup contract is written against: every field participates except ``event_id`` (excluded for
-    the reason documented at the call site and on the model), and ``sort_keys`` keeps the key
-    insensitive to dict ordering exactly as ``BaseModel.__eq__`` was — so two field-equal events
-    still collapse, and two events differing only in their evidence still do not.
-
-    The payload is JSON-renderable by construction: the same event is dumped to JSON for its
-    outbox row (``_persistable_child_event_json``) and its evidence is dumped again to compose the
-    notice (``_append_delegation_evidence_lines``). This adds no new serialisability requirement.
-    """
+    """A hashable equality key for a child event: its canonical JSON without ``event_id``."""
     return json.dumps(
         event.model_dump(mode="json", exclude={"event_id"}),
         ensure_ascii=False,
@@ -517,30 +498,10 @@ def _child_age_seconds(published_at: str, *, now: datetime | None = None) -> flo
     return ((now or datetime.now(UTC)) - parsed).total_seconds()
 
 
-def _append_delegation_evidence_lines(lines: list[str], event: ChildFinishedEvent) -> None:
-    """Append bounded child evidence with every child-controlled byte explicitly enveloped."""
-    if event.artifact_manifest is None:
-        return
-    from scigent.kernel.content_guard import envelope
-
-    payload = json.dumps(
-        {"artifact_manifest": event.artifact_manifest},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    lines.append(
-        envelope(
-            payload,
-            source="delegation_artifact_manifest",
-            truncated=bool((event.artifact_manifest or {}).get("has_more")),
-        )
-    )
-    if event.child_session_id:
-        lines.append(
-            "  instruction: inspect additional transcript, tool, or artifact pages with "
-            "read_delegation_evidence for this child_session_id."
-        )
+def _append_child_home_line(lines: list[str], event: ChildFinishedEvent) -> None:
+    """Append where the finished child's home folder is, when it has one."""
+    if event.child_home:
+        lines.append(f"  child home: {event.child_home}")
 
 
 def _prepend_background_block(
@@ -600,7 +561,7 @@ def _prepend_background_block(
             if gist:
                 instruction += " Its full partial output is retrievable with get_delegation_result."
             lines.append(instruction)
-            _append_delegation_evidence_lines(lines, evt)
+            _append_child_home_line(lines, evt)
             lines[-1] += "]"
             blocks.append("\n".join(lines))
             continue
@@ -612,7 +573,7 @@ def _prepend_background_block(
             lines.append(
                 "  call get_delegation_result with this child_session_id before deciding whether to re-delegate."
             )
-            _append_delegation_evidence_lines(lines, evt)
+            _append_child_home_line(lines, evt)
             lines[-1] += "]"
             blocks.append("\n".join(lines))
             continue
@@ -668,7 +629,7 @@ def _prepend_background_block(
                     "  instruction: no child session was recorded, so there is nothing to retrieve. "
                     "Ask the user before re-dispatching this step."
                 )
-            _append_delegation_evidence_lines(lines, evt)
+            _append_child_home_line(lines, evt)
             lines[-1] += "]"
             blocks.append("\n".join(lines))
             continue
@@ -702,7 +663,7 @@ def _prepend_background_block(
                     lines.append(f"  finished {_humanize_age(age)}")
         if evt.child_session_id:  # always emit the retrieval handle when present
             lines.append(f"  child_session_id: {evt.child_session_id[:_BG_NOTICE_ID_CHARS]}")
-        _append_delegation_evidence_lines(lines, evt)
+        _append_child_home_line(lines, evt)
         lines[-1] += "]"
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) + "\n\n" + user_text
