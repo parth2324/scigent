@@ -265,8 +265,7 @@ class AgentsRegistry:
         path = Path(os.path.realpath(root / rel))
         if root not in path.parents:
             logger.error(
-                "agents_registry: persona %r prompt file %r resolves outside its own root (%s) — "
-                "refusing to read it.",
+                "agents_registry: persona %r prompt file %r resolves outside its own root (%s) - refusing to read it.",
                 name,
                 rel,
                 root,
@@ -299,7 +298,7 @@ def validate_persona(name: str | None, *, config: ScigentConfig | None = None) -
     if name is None:
         return None
     if get_agents_registry(config).get(name) is None:
-        raise ValueError(f"unknown persona {name!r} — not a registered agent")
+        raise ValueError(f"unknown persona {name!r} - not a registered agent")
     return name
 
 
@@ -325,11 +324,6 @@ def effective_tool_scope(manifest: AgentManifest) -> list[str]:
     if profile == "orchestrator":
         extra = sorted(m.name for m in get_tools_registry().list_all() if m.always_available and m.name not in declared)
         return [*scope, *extra]
-    if profile == "inert":
-        return scope
-    known = {m.name for m in get_tools_registry().list_all()}
-    if "ledger" in known and "ledger" not in declared:
-        return [*scope, "ledger"]
     return scope
 
 
