@@ -1,11 +1,9 @@
 """Protected secret locations: the ONE authoritative home (TL-1).
 
 Every agent-facing read door consults this module to decide whether a path is a secret the agent
-may never read: a worker provider's own ``Read``/``Glob``/``Grep`` builtins through
-:func:`secret_read_denial` (the worker's PreToolUse hook in
-:mod:`scigent.model.providers.claude_code`, which runs even for auto-allowed tools, and the gate's
-Layer 0s in :mod:`scigent.kernel.gates`), and the Bash command floor
-(:mod:`scigent.kernel.command_policy`, via :data:`SECRET_FILE_TOKEN` / :data:`SECRET_DOTGLOB_TOKEN`).
+may never read: the workspace tools (:mod:`scigent.tools.workspace.file_tools`), the session reach
+(:mod:`scigent.workspace.access`), and the shell command floor (:mod:`scigent.kernel.command_policy`,
+via :data:`SECRET_FILE_TOKEN` / :data:`SECRET_DOTGLOB_TOKEN`).
 No caller keeps its own list; add a location here and every door picks it up. The model-facing
 refusal (:data:`SECRET_DENIED`) lives here too, so every door says the same thing.
 
@@ -35,12 +33,10 @@ still open a file by a name no rule here sees. It raises the floor for the agent
 
 from __future__ import annotations
 
-import fnmatch
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 _WINDOWS = os.name == "nt"
 
@@ -126,8 +122,9 @@ class SecretPaths:
                 return True
         return False
 
-    def matches(self, path: str | os.PathLike[str]) -> bool:
-        """True if ``path`` — lexically OR after symlink resolution — is a protected location."""
+    def matches(self, path: str | os.PathLike[str], *, real: str | None = None) -> bool:
+        """True if ``path`` — lexically OR after symlink resolution — is a protected location; ``real`` is
+        the caller's ``realpath`` of an absolute ``path`` when it has one."""
         try:
             raw = os.path.expanduser(os.fspath(path))
         except TypeError:
@@ -136,35 +133,29 @@ class SecretPaths:
             return False
         if self._one(_norm(raw)):
             return True
-        try:
-            real = os.path.realpath(raw)
-        except (OSError, ValueError):
-            return True  # cannot resolve: fail closed
+        if real is None:
+            try:
+                real = os.path.realpath(raw)
+            except (OSError, ValueError):
+                return True  # cannot resolve: fail closed
         return self._one(_norm(real))
 
-    def is_ancestor_of_secret_file(self, path: str | os.PathLike[str]) -> bool:
-        """True if ``path`` is a directory that (recursively) contains a fixed secret file.
 
-        Used to refuse a recursive search rooted above the env file / credential stores when the
-        searcher cannot filter per file (the Claude Code CLI's own Grep).
-        """
-        try:
-            raw = os.path.expanduser(os.fspath(path))
-        except TypeError:
-            return False
-        if not raw:
-            return False
-        cands = {_norm(raw)}
-        try:
-            cands.add(_norm(os.path.realpath(raw)))
-        except (OSError, ValueError):
-            pass
-        for c in cands:
-            prefix = c.rstrip(os.sep) + os.sep
-            for f in self.files + self.dirs:
-                if f.startswith(prefix):
-                    return True
-        return False
+# The environment a snapshot is built from; :func:`snapshot` rebuilds only when one of these changes.
+_SNAPSHOT_ENV = ("SCIGENT_HOME", "SCIGENT_CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
+_snapshot: tuple[tuple[str | None, ...], SecretPaths] | None = None
+
+
+def snapshot() -> SecretPaths:
+    """:meth:`SecretPaths.current`, cached until the environment it reads changes (hot per-call checks)."""
+    global _snapshot
+    env = tuple(os.environ.get(k) for k in _SNAPSHOT_ENV)
+    hit = _snapshot
+    if hit is not None and hit[0] == env:
+        return hit[1]
+    snap = SecretPaths.current()
+    _snapshot = (env, snap)
+    return snap
 
 
 def is_secret_path(path: str | os.PathLike[str]) -> bool:
@@ -212,129 +203,16 @@ def command_mentions_secret_file(command: str) -> bool:
     return bool(SECRET_FILE_TOKEN_RE.search(command or ""))
 
 
-# ---------------------------------------------------------------- builtin read tools
+# ---------------------------------------------------------------- the refusal
 #
 # The ONE model-facing refusal for a protected secret location (TL-1). Every door formats it with a
 # short ``what`` (the path or the search); none keeps its own wording.
 SECRET_DENIED = (
     "PERMISSION DENIED — {what} targets a protected secret location (an env file, a credential "
     "store, or the extension quarantine). No agent tool may read it, and its contents will not be "
-    "returned. Do not try to reach it another way (Bash, a copy, a glob, or a symlink); if a task "
+    "returned. Do not try to reach it another way (the shell, a copy, a glob, or a symlink); if a task "
     "truly needs a credential, say so to the user."
 )
-
-_SECRET_READ_TOOLS = frozenset({"Read", "Glob", "Grep"})
-# Representative secret basenames a filename glob is tested against (fnmatch), so ``.env*``,
-# ``.e*``, ``{.env,x}``, ``[.]env`` and ``.credentials.*`` are caught, not just a literal ``.env``.
-_SECRET_PROBE_NAMES = (_ENV_BASENAME, _ENV_BASENAME + ".local", _CREDENTIALS_BASENAME)
-_WILDCARD_CHARS = frozenset("*?[]")
-
-
-def _expand_braces(pattern: str, _depth: int = 0) -> list[str]:
-    """``a{b,c}d`` → ``[abd, acd]`` (ripgrep / CLI glob syntax; fnmatch has no braces). Bounded."""
-    m = re.search(r"\{([^{}]*)\}", pattern)
-    if m is None or _depth > 4:
-        return [pattern]
-    out: list[str] = []
-    for alt in m.group(1).split(","):
-        out.extend(_expand_braces(pattern[: m.start()] + alt + pattern[m.end() :], _depth + 1))
-    return out[:64]
-
-
-def _glob_targets_secret(pattern: str) -> bool:
-    """True if a filename glob's last component can name a secret basename.
-
-    A bare wildcard (``*``, ``**``, ``*.*``) is not "aimed" at a secret: it is the same as no filter,
-    which the root checks already judge. A component that starts with ``.`` / ``[`` or spells
-    ``env`` / ``cred`` and still matches a secret name is aimed at one (``.env*``, ``*.env``).
-    """
-    for alt in _expand_braces(pattern or ""):
-        comp = alt.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        if not comp or set(comp) <= _WILDCARD_CHARS:
-            continue
-        low = comp.lower()
-        if not (low.startswith((".", "[")) or "env" in low or "cred" in low):
-            continue
-        if any(fnmatch.fnmatchcase(name, low) for name in _SECRET_PROBE_NAMES):
-            return True
-    return False
-
-
-def _literal_prefix(pattern: str) -> str:
-    """The leading wildcard-free directory components of a glob (``quarantine/*`` → ``quarantine``)."""
-    parts = (pattern or "").replace("\\", "/").split("/")
-    keep: list[str] = []
-    for part in parts[:-1]:
-        if any(c in part for c in "*?[{"):
-            break
-        keep.append(part)
-    return "/".join(keep)
-
-
-def _resolve_against(raw: str, cwd: str | os.PathLike[str] | None) -> str:
-    """``raw`` made absolute against the WORKER's cwd (not this process's); ``""`` means the cwd."""
-    expanded = os.path.expanduser(raw or "")
-    if os.path.isabs(expanded):
-        return expanded
-    base = os.fspath(cwd) if cwd else os.getcwd()
-    return os.path.join(base, expanded) if expanded else base
-
-
-def secret_read_denial(
-    tool_name: str, args: dict[str, Any], *, cwd: str | os.PathLike[str] | None = None
-) -> str | None:
-    """A refusal (``SECRET_DENIED``) when a Read/Glob/Grep call targets a secret, else ``None``.
-
-    Pure over ``(tool_name, args, cwd)`` plus :class:`SecretPaths`. ``cwd`` is the WORKER's working
-    directory — a relative or omitted ``path`` resolves against it, as the tool itself would resolve
-    it (``None`` falls back to this process's cwd). Judged per tool:
-
-    * ``Read`` — ``file_path`` is a secret path.
-    * ``Glob`` — the search root (or the pattern's literal directory prefix under it) is a secret
-      path, or the pattern's last component is aimed at a secret basename (``**/.env*``).
-    * ``Grep`` — the root is a secret path; the ``glob`` filter is aimed at a secret basename; or the
-      root is an ANCESTOR of a fixed secret file (the install ``.env``, a CLI credential store). The
-      CLI's Grep cannot be filtered per file the way ``read_tools`` filters, so a recursive search
-      that can reach the secret store is refused whole and the model is told to narrow it. (On the
-      api backend the gate applies the same rule before ``read_tools`` runs, so a home-rooted Grep
-      is refused there too; ``read_tools``' per-file skip covers the remaining basename matches.)
-    """
-    if tool_name not in _SECRET_READ_TOOLS:
-        return None
-    args = args or {}
-    secrets = SecretPaths.current()
-
-    def _arg(key: str) -> str:
-        v = args.get(key)
-        return v if isinstance(v, str) else ""
-
-    if tool_name == "Read":
-        fp = _arg("file_path")
-        if fp and secrets.matches(_resolve_against(fp, cwd)):
-            return SECRET_DENIED.format(what=f"Read of '{fp}'")
-        return None
-    raw_root = _arg("path")
-    root = _resolve_against(raw_root, cwd)
-    shown = raw_root or "the working directory"
-    if secrets.matches(root):
-        return SECRET_DENIED.format(what=f"{tool_name} rooted at '{shown}'")
-    if tool_name == "Glob":
-        pattern = _arg("pattern")
-        prefix = _literal_prefix(pattern)
-        if prefix and secrets.matches(_resolve_against(prefix, root)):
-            return SECRET_DENIED.format(what=f"Glob pattern '{pattern}'")
-        if pattern and _glob_targets_secret(pattern):
-            return SECRET_DENIED.format(what=f"Glob pattern '{pattern}'")
-        return None
-    glob_filter = _arg("glob")
-    if glob_filter and _glob_targets_secret(glob_filter):
-        return SECRET_DENIED.format(what=f"Grep glob '{glob_filter}'")
-    if secrets.is_ancestor_of_secret_file(root):
-        return SECRET_DENIED.format(
-            what=f"Grep rooted at '{shown}' (it contains the secret store; name a narrower subdirectory)"
-        )
-    return None
-
 
 __all__ = [
     "SECRET_DENIED",
@@ -345,5 +223,4 @@ __all__ = [
     "command_mentions_secret_file",
     "is_secret_basename",
     "is_secret_path",
-    "secret_read_denial",
 ]

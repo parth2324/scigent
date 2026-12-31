@@ -1048,7 +1048,7 @@ class ModelRouter:
                 "tool_specs": tool_specs or None,
                 "can_use_tool": can_use_tool,
                 "registry_lookup": registry_lookup,
-                # PCAP-2 (SOFT-2400): the persona's resolved Capability (builtin allow/deny lists).
+                # PCAP-2 (SOFT-2400): the persona's resolved Capability (meta grant, denied CLI tools).
                 "capability": capability,
                 "on_tool_exec": on_tool_exec,
                 # k4 (SOFT-1721): the kernel hands down a RESOLVER (re-resolves the shared

@@ -282,7 +282,7 @@ broken.py   file   L1-L15   gen=a7274d47   scope: graph root ..
    8 | 
 ### code_open ('undecodable.py',)
 undecodable.py   file   scope: graph root ..
-not cut into regions (undecodable); read it with code_read
+not cut into regions (undecodable); read it with contract_read
 ### code_open ('legacy_latin1.py::greet',)
 legacy_latin1.py::greet   function   L7-L8   gen=5ad841d0   scope: graph root ..
 def greet(name: str) -> str
@@ -431,4 +431,4 @@ matches for "run"  (kind any, 2 results)   scope: graph root ..
 matches for "label"  (kind function, 1 result)   scope: graph root ..
   models.py::Derived::Meta::@shell/label   nested   def label(self) -> str
 ### code_find ('nope', 'any')
-no node named "nope" (kind any); try a shorter name or code_search
+no node named "nope" (kind any); try a shorter name or contract_search

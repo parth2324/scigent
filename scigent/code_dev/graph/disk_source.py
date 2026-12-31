@@ -2,7 +2,7 @@
 
 Outside scigent there is no region buffer, so the stdio server reads files from disk. To keep the
 region partition identical to the one the buffer hands the graph inside scigent, snapshots are cut
-by a private, read-only :class:`~scigent.code_dev.buffer.store.BufferStore` (same decoder, same
+by a private, read-only :class:`~scigent.workspace.buffer.store.BufferStore` (same decoder, same
 segmenters, same limits). Nothing is ever written: each file is loaded, snapshotted and dropped
 again, so memory stays flat on large repositories.
 
@@ -10,7 +10,7 @@ again, so memory stays flat on large repositories.
 moves (one ``stat``, no read), and every snapshot carries that counter as its ``file_version``, so
 the graph's generation self-heal and sweep see disk edits. Never raises on content: missing,
 binary, undecodable and oversized files come back as
-:class:`~scigent.code_dev.buffer.types.Unbufferable`.
+:class:`~scigent.workspace.buffer.types.Unbufferable`.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import dataclasses
 import os
 import threading
 
-from scigent.code_dev.buffer.store import BufferStore
-from scigent.code_dev.buffer.types import BufferLimits, FileSnapshot, Unbufferable
+from scigent.workspace.buffer.store import BufferStore
+from scigent.workspace.buffer.types import BufferLimits, FileSnapshot, Unbufferable
 
 __all__ = ["DiskTextSource"]
 

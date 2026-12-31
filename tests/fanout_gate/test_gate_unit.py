@@ -30,10 +30,12 @@ from scigent.delegation.fanout_gate import (
     DENY_OUT_OF_SCOPE,
     DENY_UNBOUND,
     ToolUseBindingTable,
-    session_tools_for_children,
 )
 
 MCP_PROBE = "mcp__scigent_tools__probe"
+READ = "mcp__scigent_tools__contract_read"
+WRITE = "mcp__scigent_tools__contract_write_file"
+BASH = "mcp__scigent_tools__contract_bash"
 
 
 # -- coordinator main thread -----------------------------------------------------------------------
@@ -58,7 +60,7 @@ async def test_send_message_and_task_stop_denied_on_every_main_thread(policy: st
 
 async def test_host_policy_leaves_main_thread_tools_to_the_turn_binding() -> None:
     rig = make_rig(policy="host")
-    assert await rig.gate.pre_tool_use(pre("Bash", {"command": "ls"}, tid="T1"), "T1", None) == {}
+    assert await rig.gate.pre_tool_use(pre(BASH, {"command": "ls"}, tid="T1"), "T1", None) == {}
     assert rig.gate.resolve_dispatch("T1", "probe") is None  # A's turn binding serves main-thread MCP
 
 
@@ -148,8 +150,8 @@ async def test_child_calls_of_every_class_are_gated_and_attributed() -> None:
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
     await dispatch_and_start(rig, "b1", call_id="P1", agent_id="A1")
     calls = [
-        ("A0", "T0r", "Read", {"file_path": "d.txt"}),
-        ("A0", "T0w", "Write", {"file_path": "o.txt", "content": "x"}),
+        ("A0", "T0r", READ, {"file_path": "d.txt"}),
+        ("A0", "T0w", WRITE, {"file_path": "o.txt", "content": "x"}),
         ("A0", "T0m", MCP_PROBE, {"q": 0}),
         ("A1", "T1m", MCP_PROBE, {"q": 1}),
     ]
@@ -160,16 +162,16 @@ async def test_child_calls_of_every_class_are_gated_and_attributed() -> None:
     assert (dc0.session_id, dc0.tool_use_id) == (child_sid("b0"), "T0m")
     assert (dc1.session_id, dc1.tool_use_id) == (child_sid("b1"), "T1m")
     assert dc0.ctx.run(CHILD_MARK.get) == child_sid("b0")
-    # A builtin call never resolves to an MCP dispatch context; the name must match the recorded call.
-    assert rig.gate.resolve_dispatch("T0r", "Read") is None
+    # The name must match the recorded call.
+    assert rig.gate.resolve_dispatch("T0r", "probe") is None
     assert rig.gate.resolve_dispatch("T0m", "other") is None
     # Second layer: the full ToolGate.decide runs for the child that owns T, and audits under it.
     assert isinstance(
-        await rig.gate.can_use_tool("Write", {"file_path": "o.txt"}, Ctx("T0w", "A0")), PermissionResultAllow
+        await rig.gate.can_use_tool(WRITE, {"file_path": "o.txt"}, Ctx("T0w", "A0")), PermissionResultAllow
     )
     assert isinstance(await rig.gate.can_use_tool(MCP_PROBE, {"q": 1}, Ctx("T1m", "A1")), PermissionResultAllow)
     assert [(a["child"], a["tool_name"]) for a in rig.audits] == [
-        (child_sid("b0"), "Write"),
+        (child_sid("b0"), "contract_write_file"),
         (child_sid("b1"), "probe"),
     ]
     # The bridge got the activity beat for every allowed call (open calls per child).
@@ -177,10 +179,11 @@ async def test_child_calls_of_every_class_are_gated_and_attributed() -> None:
 
 
 async def test_out_of_scope_host_only_and_nested_dispatch_are_denied() -> None:
-    rig = make_rig(("b0",), builtins=frozenset({"Read"}), mcp=frozenset({"probe"}))
+    rig = make_rig(("b0",), mcp=frozenset({"probe", "contract_read"}))
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
     cases = {
-        "Write": DENY_OUT_OF_SCOPE,
+        WRITE: DENY_OUT_OF_SCOPE,
+        "Read": DENY_OUT_OF_SCOPE,  # no native CLI tool is ever in a child's scope
         "mcp__scigent_tools__analyze": DENY_OUT_OF_SCOPE,
         "mcp__other_server__x": DENY_OUT_OF_SCOPE,
         # X3: no longer a blanket one-level deny; a child without the depth grant is simply out of scope.
@@ -195,11 +198,9 @@ async def test_out_of_scope_host_only_and_nested_dispatch_are_denied() -> None:
 
 
 async def test_cheap_layers_deny_in_pre_tool_use_without_auditing() -> None:
-    """S1c: read-only Bash never reaches can_use_tool, so PreToolUse must run the ToolGate's cheap layers."""
+    """S1c: PreToolUse runs the ToolGate's cheap layers, without auditing."""
     rig = make_rig(("b0",))
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
-    fuse = await rig.gate.pre_tool_use(pre("Bash", {"command": "ls /dbfs"}, agent_id="A0", tid="T1"), "T1", None)
-    assert decision(fuse) == "deny" and "FILESYSTEM SCOPE REFUSED" in reason(fuse)
     soul = await rig.gate.pre_tool_use(
         pre(MCP_PROBE, {"method": "single cell wilcoxon"}, agent_id="A0", tid="T2"), "T2", None
     )
@@ -212,7 +213,7 @@ async def test_cheap_layers_deny_in_pre_tool_use_without_auditing() -> None:
 async def test_seatbelt_breach_denies_and_reports() -> None:
     rig = make_rig(("b0",), seatbelts={"b0": lambda: "child deadline passed"})
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
-    out = await rig.gate.pre_tool_use(pre("Read", {"file_path": "x"}, agent_id="A0", tid="T1"), "T1", None)
+    out = await rig.gate.pre_tool_use(pre(READ, {"file_path": "x"}, agent_id="A0", tid="T1"), "T1", None)
     assert (decision(out), reason(out)) == ("deny", "child deadline passed")
     assert rig.breaches == [(child_sid("b0"), "child deadline passed")]
 
@@ -226,19 +227,19 @@ async def test_unknown_tool_use_id_is_denied_everywhere() -> None:
     assert rig.gate.resolve_dispatch("never-seen", "probe") is None
     assert rig.gate.resolve_dispatch(None, "probe") is None
     assert isinstance(await rig.gate.can_use_tool(MCP_PROBE, {}, Ctx("never-seen", "A0")), PermissionResultDeny)
-    out = await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid=""), None, None)
+    out = await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid=""), None, None)
     assert (decision(out), reason(out)) == ("deny", DENY_UNBOUND)
 
 
 async def test_unbound_agent_is_denied() -> None:
     rig = make_rig(("b0",))
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
-    out = await rig.gate.pre_tool_use(pre("Read", {}, agent_id="STRANGER", tid="T1"), "T1", None)
+    out = await rig.gate.pre_tool_use(pre(READ, {}, agent_id="STRANGER", tid="T1"), "T1", None)
     assert (decision(out), reason(out)) == ("deny", DENY_UNBOUND)
     # A dispatched-but-not-started child (no TaskStarted yet) is unbound too.
     rig2 = make_rig(("b0",))
     await rig2.gate.pre_tool_use(pre("Agent", {"prompt": "BRIEF:b0"}, tid="P0"), "P0", None)
-    out2 = await rig2.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid="T1"), "T1", None)
+    out2 = await rig2.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid="T1"), "T1", None)
     assert decision(out2) == "deny"
 
 
@@ -250,11 +251,11 @@ async def test_finalized_and_forgotten_children_are_denied() -> None:
     assert await rig.gate.pre_tool_use(pre(MCP_PROBE, {}, agent_id="A1", tid="T1"), "T1", None) == {}
     rig.bridge.finalize_child(child_sid("b0"), "completed", "completion")
     assert rig.gate.resolve_dispatch("T0", "probe") is None  # allowed before, refused once terminal
-    assert decision(await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid="T2"), "T2", None)) == "deny"
+    assert decision(await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid="T2"), "T2", None)) == "deny"
     rig.gate.forget(child_sid("b1"))
     assert rig.gate.resolve_dispatch("T1", "probe") is None
     assert rig.gate.bindings.agent_for("T1") is False
-    assert decision(await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A1", tid="T3"), "T3", None)) == "deny"
+    assert decision(await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A1", tid="T3"), "T3", None)) == "deny"
 
 
 class _Boom:
@@ -275,28 +276,28 @@ async def test_exceptions_and_overruns_deny() -> None:
     rig = make_rig(("b0", "b1"), tool_gates={"b0": _Boom(), "b1": _Slow()}, decide_budget_s=0.2)
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
     await dispatch_and_start(rig, "b1", call_id="P1", agent_id="A1")
-    boom = await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid="T0"), "T0", None)
+    boom = await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid="T0"), "T0", None)
     assert (decision(boom), reason(boom)) == ("deny", DENY_GATE_ERROR)
     t0 = time.monotonic()
-    slow = await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A1", tid="T1"), "T1", None)
+    slow = await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A1", tid="T1"), "T1", None)
     assert (decision(slow), reason(slow)) == ("deny", DENY_GATE_ERROR) and time.monotonic() - t0 < 0.9
     # A malformed hook input and a failing child_entry also deny instead of raising.
-    assert decision(await rig.gate.pre_tool_use({"tool_name": "Read", "agent_id": 7}, "T5", None)) == "deny"
+    assert decision(await rig.gate.pre_tool_use({"tool_name": READ, "agent_id": 7}, "T5", None)) == "deny"
     rig.gate._child_entry = lambda _sid: (_ for _ in ()).throw(RuntimeError("db down"))  # noqa: SLF001
-    assert decision(await rig.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid="T6"), "T6", None)) == "deny"
-    assert isinstance(await rig.gate.can_use_tool("Read", {}, Ctx("T6", "A0")), PermissionResultDeny)
+    assert decision(await rig.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid="T6"), "T6", None)) == "deny"
+    assert isinstance(await rig.gate.can_use_tool(READ, {}, Ctx("T6", "A0")), PermissionResultDeny)
 
 
 async def test_can_use_tool_rechecks_the_recorded_verdict() -> None:
     rig = make_rig(("b0", "b1"))
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
     await dispatch_and_start(rig, "b1", call_id="P1", agent_id="A1")
-    assert await rig.gate.pre_tool_use(pre("Write", {"file_path": "a"}, agent_id="A0", tid="T0"), "T0", None) == {}
+    assert await rig.gate.pre_tool_use(pre(WRITE, {"file_path": "a"}, agent_id="A0", tid="T0"), "T0", None) == {}
     # Wrong agent for T, wrong tool for T, or no PreToolUse at all → deny.
-    assert isinstance(await rig.gate.can_use_tool("Write", {}, Ctx("T0", "A1")), PermissionResultDeny)
-    assert isinstance(await rig.gate.can_use_tool("Bash", {}, Ctx("T0", "A0")), PermissionResultDeny)
-    assert isinstance(await rig.gate.can_use_tool("Write", {}, Ctx("T9", "A0")), PermissionResultDeny)
-    assert isinstance(await rig.gate.can_use_tool("Write", {"file_path": "a"}, Ctx("T0", "A0")), PermissionResultAllow)
+    assert isinstance(await rig.gate.can_use_tool(WRITE, {}, Ctx("T0", "A1")), PermissionResultDeny)
+    assert isinstance(await rig.gate.can_use_tool(BASH, {}, Ctx("T0", "A0")), PermissionResultDeny)
+    assert isinstance(await rig.gate.can_use_tool(WRITE, {}, Ctx("T9", "A0")), PermissionResultDeny)
+    assert isinstance(await rig.gate.can_use_tool(WRITE, {"file_path": "a"}, Ctx("T0", "A0")), PermissionResultAllow)
 
 
 async def test_can_use_tool_runs_decide_in_the_child_context() -> None:
@@ -320,8 +321,8 @@ async def test_can_use_tool_runs_decide_in_the_child_context() -> None:
 
     rig = make_rig(("b0",), tool_gates={"b0": _Probe()})
     await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
-    assert await rig.gate.pre_tool_use(pre("Write", {}, agent_id="A0", tid="T0"), "T0", None) == {}
-    deny = await rig.gate.can_use_tool("Write", {}, Ctx("T0", "A0"))
+    assert await rig.gate.pre_tool_use(pre(WRITE, {}, agent_id="A0", tid="T0"), "T0", None) == {}
+    deny = await rig.gate.can_use_tool(WRITE, {}, Ctx("T0", "A0"))
     assert isinstance(deny, PermissionResultDeny) and deny.message == "reviewer said no"
     assert seen == [("cheap", child_sid("b0")), ("full", child_sid("b0"))]
 
@@ -347,7 +348,7 @@ async def test_interleaved_hooks_8_children_x_20_runs_bind_exactly() -> None:
         async def one(b: str, n: int) -> tuple[str, str, dict]:
             await asyncio.sleep(rng.random() * 0.002)
             tid = f"T{b}-{n}"
-            tool = MCP_PROBE if n % 2 else "Read"
+            tool = MCP_PROBE if n % 2 else READ
             return b, tid, await rig.gate.pre_tool_use(pre(tool, {"n": n}, agent_id=f"A{b}", tid=tid), tid, None)
 
         results = await asyncio.gather(*(one(b, n) for b, n in calls))
@@ -376,18 +377,6 @@ def test_binding_table_is_bounded_conflict_poisoning_and_tombstoned() -> None:
     assert t.agent_for("T3") is False
     t.record("T9", "A")  # tombstoned agent
     assert t.agent_for("T9") is False
-
-
-def test_session_tools_union_is_sorted_and_never_lists_control_tools() -> None:
-    tools = session_tools_for_children(
-        {
-            "c1": frozenset({"Read", "Bash"}),
-            "c2": frozenset({"Write", "SendMessage", "mcp__scigent_tools__x"}),
-            "c3": frozenset(),
-        }
-    )
-    assert tools == ["Agent", "Bash", "Read", "Write"]
-    assert session_tools_for_children({}) == ["Agent"]
 
 
 def test_hook_matchers_fail_closed_on_failure_and_timeout() -> None:
@@ -421,7 +410,7 @@ async def test_hook_that_overtakes_task_started_waits_for_the_join() -> None:
     arrive before the reader hands TaskStarted to the bridge: the gate waits (bounded) for the join."""
     rig = make_rig(("b0",), join_wait_s=2.0)
     await rig.gate.pre_tool_use(pre("Agent", {"prompt": "BRIEF:b0"}, tid="P0"), "P0", None)
-    pending = asyncio.create_task(rig.gate.pre_tool_use(pre("Read", {}, agent_id="A0", tid="T0"), "T0", None))
+    pending = asyncio.create_task(rig.gate.pre_tool_use(pre(READ, {}, agent_id="A0", tid="T0"), "T0", None))
     await asyncio.sleep(0.1)
     assert not pending.done()
     rig.bridge.handle_message(TaskStarted("A0", "P0"))

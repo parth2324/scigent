@@ -60,8 +60,6 @@ from scigent.agents.registry import (
     apply_tool_scope,
     get_agents_registry,
 )
-from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
-from scigent.tools.wrap import prepare_tool_args
 from scigent.config import ScigentConfig
 from scigent.inflight_runs import session_run_registered
 from scigent.kernel import compression
@@ -84,7 +82,6 @@ from scigent.kernel.continuation import (
     ContinuationPolicy,
 )
 from scigent.kernel.embedding import embed_and_store
-from scigent.kernel.fs_policy import WritePolicy
 from scigent.kernel.gates import (
     EscalationOutcome,
     GateDecision,
@@ -192,6 +189,8 @@ from scigent.tool_cache import (
     serve_view,
 )
 from scigent.tool_cache.cache import flush_project_cache
+from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
+from scigent.tools.wrap import prepare_tool_args
 
 logger = logging.getLogger(__name__)
 
@@ -1078,25 +1077,16 @@ def _permission_gate_binding(session_id: str) -> Any:
         return None
 
 
-def _reach_seam(session_id: str) -> Any:
-    """The gate's Layer-0r reach check for ``session_id`` (``permissions/access.py``), or ``None`` without an id."""
-    if not session_id:
-        return None
-    from scigent.permissions.access import reach_check
-
-    return reach_check(session_id)
-
-
-def _end_code_dev_turn(session_id: str) -> None:
-    """Tell code-dev this session's turn ended, so its sticky region edit leases drop now (owner
-    decision Q6) instead of at the idle lapse. A no-op unless code-dev wired its backends; never
+def _end_workspace_turn(session_id: str) -> None:
+    """Tell the workspace this session's turn ended, so its sticky region edit leases drop now (owner
+    decision Q6) instead of at the idle lapse. A no-op until the workspace backend is installed; never
     raises — a release fault must never mask the turn's own result or exception."""
     try:
-        from scigent.code_dev import assembly
+        from scigent.workspace import integration
 
-        assembly.end_turn(session_id)
+        integration.end_turn(session_id)
     except Exception:  # noqa: BLE001 - best-effort release; the idle lease still lapses
-        logger.warning("code-dev turn-end release failed for session %s", session_id, exc_info=True)
+        logger.warning("workspace turn-end release failed for session %s", session_id, exc_info=True)
 
 
 def _expensive_lookup(manifest: AgentManifest | None, advertised: Iterable[ToolSpec]) -> frozenset[str]:
@@ -1215,7 +1205,6 @@ class PlannedRepoint:
 
     project_id: str
     project_id_int: int
-    write_policy: WritePolicy
     memory_snapshot: MemorySnapshot
 
 
@@ -1471,8 +1460,8 @@ class ScigentAgent:
             manifest=self._agent_manifest,
             unscoped=skill_scope_policy,
         )
-        # SOFT-2400 (PCAP-2, Task 4): this persona's KERNEL capability posture (the six file
-        # builtins + the find_tools/request_tool meta pair) — resolved for EVERY agent that has
+        # SOFT-2400 (PCAP-2, Task 4): this persona's KERNEL capability posture (the
+        # find_tools/request_tool meta pair; no native CLI tool is ever granted) — resolved for EVERY agent that has
         # either a profile-bearing manifest or an explicit ``capability_policy``, not only the
         # manifest-less opt-in Task 2 introduced. ``active_agent_id`` defaults to ``"scigent_host"``,
         # a bundled (loader-enforced) manifest, so this now resolves for the overwhelming
@@ -1541,7 +1530,7 @@ class ScigentAgent:
                     f"persona {self._agent_manifest.name!r} (capability_profile="
                     f"{self._agent_manifest.capability_profile!r}) declared tool_scope names "
                     f"that resolve to nothing: {list(missing)!r}. Each must be a shipped "
-                    "registry tool, a kernel builtin its profile grants, or a supplied tool."
+                    "registry tool or a supplied tool."
                 )
         self._system_prompt_extras = system_prompt_extras or ""
         self._memory_snapshot = memory_snapshot or build_snapshot(
@@ -1707,8 +1696,7 @@ class ScigentAgent:
         # profile grants meta) and dispatches them through _invoke_tool like any tool, governed by the
         # kernel ToolGate. A provider that owns its tool loop gets the same pair as MCP extra_tools
         # (make_meta_tools, gated on registry_lookup), so registering them here would collide by name.
-        # There are no kernel-provided file builtins: file access is the provider's own tooling or the
-        # registry's tools (code-dev Q3).
+        # There are no kernel-provided file builtins: file access is the registry's ``contract_*`` tools.
         if not self._worker_contract.owns_tool_loop:
             from scigent.tools.mcp_server import make_meta_tool_specs
 
@@ -1740,24 +1728,9 @@ class ScigentAgent:
                     self.tools.append(spec)
                     self._tools_by_name[spec.name] = spec
 
-        # Containment (d1/d6): the per-session write sandbox, threaded into build_can_use_tool's
-        # Layer 0 in _call_llm so the worker's builtin Write/Edit/Bash route through the gate
-        # instead of being auto-allowed.
-        #
-        # The write roots no longer depend on the role. d6.B gave a `developer` session an extra
-        # sanctioned dev-worktree root; SOFT-2372 step 2 removed the `developer` role outright
-        # (it could not be protected from the worker — see scigent.profile.role), so that root had
-        # no reachable grantee and `for_session` no longer takes it. `self._role` survives only
-        # as the value the tool-cache authority key and telemetry record; nothing branches on it.
+        # `self._role` is the value the tool-cache authority key and telemetry record; nothing branches on it.
         self._role = self._access.role
-        self._write_policy = WritePolicy.for_session(
-            artifact_dir=self.session_artifact_dir,
-            config=self.config,
-            user_id=self.profile.user_id,
-            project_id=self.profile.project_id,
-        )
-        # Containment (d7, SOFT-1361): the disk governor is built alongside the write policy because
-        # both are scoped to this session's artifact directory.
+        # Containment (d7, SOFT-1361): the disk governor is scoped to this session's artifact directory.
         self._governor = ResourceGovernor(
             config=self.config,
             artifact_dir=self.session_artifact_dir,
@@ -2360,7 +2333,7 @@ class ScigentAgent:
         through our MCP ``_handler`` (a surfaced scigent tool, ``self._tools_by_name``) or ``request_tool``
         (execute-on-behalf). Those get their obs1 span — with cache facts, under the worker LLM span — from
         :meth:`ToolCacheObserver.drain_worker_events` post-return, so ``_audit_worker_call`` must NOT also
-        span them. Every other gated call (CC built-ins like Bash/Write/Edit, or a denied call) has no
+        span them. Every other gated call (a foreign tool, or a denied call) has no
         tool_event and is spanned at the gate instead. The partition tests in ``test_obs2b_worker_span.py``
         pin this set against what actually lands in tool_events so a new cacheable tool can't double-count."""
         return tool_name in self._tools_by_name or tool_name == self._REQUEST_TOOL_NAME
@@ -2465,7 +2438,7 @@ class ScigentAgent:
         # span — WITH cache facts, under the worker LLM span — from ToolCacheObserver.drain_worker_events
         # post-return, so DON'T also emit here for an ALLOWED such call (that would double-count it). Still
         # emit here for the two cases drain can't see: a DENIED call (success=False → never executes → no
-        # tool_event; the gate span is its only trace) and a CC built-in (Bash/Write/Edit/… → never runs
+        # tool_event; the gate span is its only trace) and a foreign tool (never runs
         # through our _handler → no tool_event). See _is_drain_covered; a tripwire test pins the partition.
         # ``on_behalf`` (request_tool execute-on-behalf, SOFT-1721): the underlying call ALWAYS produces a
         # tool_event, so drain covers it whenever it SUCCEEDS — fold it into drain_covered exactly like a
@@ -2510,7 +2483,7 @@ class ScigentAgent:
     def _audit_resource_stop(self, decision: Decision) -> None:
         """Audit a d7 ResourceGovernor stop-with-message to ``tool_audit`` (best-effort).
 
-        Mirrors the Layer-0 ``layer0:deny`` audit convention with a ``resource:deny`` summary so
+        Mirrors the gate's ``precheck:deny`` audit convention with a ``resource:deny`` summary so
         a governor stop is visible in the audit log. Deliberately NOT routed through
         ``_audit_worker_call`` (it is not a worker tool call — it must not land in ``tools_used``
         or flip the step-9 ``_turn_gate_red`` skill-failure signal). Never raises into the loop.
@@ -3022,7 +2995,7 @@ class ScigentAgent:
         # _dispatch_tools_concurrent).
         if self._worker_contract.accepts_governance_handles:
             # SOFT-2400 (PCAP-2, Task 5): thread this persona's resolved Capability so the provider can
-            # derive its builtin allowed/disallowed/tools lists. Threaded via send_kwargs (NOT
+            # derive its allowed/disallowed/tools lists. Threaded via send_kwargs (NOT
             # worker_extra) — the resume-reseed retry below re-passes **send_kwargs, so it survives a
             # reseed; worker_extra is REBUILT FROM SCRATCH on that path (see the except block below) and
             # would silently drop it, reseeding the persona with permissive defaults.
@@ -3054,17 +3027,12 @@ class ScigentAgent:
                 user_message_id=self._turn_user_message_id,
                 bypass_review=self._turn_bypass_review,
                 on_gate_dialog=_on_gate_dialog,
-                # Layer 0 (d1): the per-session write sandbox — makes the worker's builtin
-                # Write/Edit/Bash hit the gate instead of the SDK's auto-allow. No role is threaded:
-                # Layer 0 stopped branching on it in SOFT-2372 step 2.
-                write_policy=self._write_policy,
                 max_revise_rounds=self.config.max_revise_rounds,  # SOFT-1171
                 unattended=self._turn_unattended,  # SOFT-2471 Part C: severity-aware headless-wake policy
                 budget_policy=self._rabbit_hole_budget_policy,
                 skill_gate=self._skill_gate,
                 # Throttling plan §D: mode policy + the permission broker (ancestor walk, then the user).
                 permission_broker=_permission_gate_binding(self.session_id),
-                reach=_reach_seam(self.session_id),
             )
             # The in-provider worker dispatch wiring (T3 registry_lookup, tool_exec capture, the
             # tool-cache resolver, the expand wire) — one builder, shared with the fan-out child path.
@@ -4250,12 +4218,6 @@ class ScigentAgent:
         return PlannedRepoint(
             project_id=project_id,
             project_id_int=project_id_int,
-            write_policy=WritePolicy.for_session(
-                artifact_dir=self.session_artifact_dir,
-                config=self.config,
-                user_id=self.profile.user_id,
-                project_id=project_id,
-            ),
             memory_snapshot=build_snapshot(
                 persona=(self._agent_manifest.name if self._agent_manifest is not None else self.active_agent_id),
                 config=self.config,
@@ -4267,10 +4229,9 @@ class ScigentAgent:
 
     def apply_repoint_project(self, planned: PlannedRepoint) -> None:
         """Assign a :meth:`plan_repoint_project` result. Pure field stores, no I/O — so it cannot
-        fail partway and leave the partition switched with a stale write policy or memory card."""
+        fail partway and leave the partition switched with a stale memory card."""
         self.profile.project_id = planned.project_id
         self.profile.project_id_int = planned.project_id_int
-        self._write_policy = planned.write_policy
         self._memory_snapshot = planned.memory_snapshot
 
     def repoint_project(self, project_id: str, project_id_int: int) -> None:
@@ -4282,7 +4243,7 @@ class ScigentAgent:
         was rebuilt. The sidebar showed the new folder (it renders the refetched row), which is why
         the move looked "purely UI".
 
-        Three pieces of construction-time state derive from the project and are updated here:
+        Two pieces of construction-time state derive from the project and are updated here:
 
         * ``profile.project_id`` / ``profile.project_id_int`` — the partition itself. Everything
           project-scoped that resolves PER CALL follows from these two fields alone: memory
@@ -4293,15 +4254,12 @@ class ScigentAgent:
           resolve-per-call rule for the same reason. Before that it followed nothing: it was a
           process-wide singleton pinned to ``local``/``default``, so a move changed which project's
           skills a session SHOULD see and no code path noticed.
-        * ``_write_policy`` — the builtin-write allowlist includes ``config.project_dir(user_id, project_id)``,
-          so a stale policy would keep sanctioning writes into the OLD project's tree. Rebuilt, not
-          patched: :meth:`WritePolicy.for_session` is the single place that knows the root set.
         * ``_memory_snapshot`` — the project memory card folded into every system prompt, read once
           at build time to hold the frozen-snapshot / prompt-cache invariant. Rebuilt against the
           new project.
 
         Callers MUST hold this session's turn lock (the gateway verb does, non-blocking) — swapping
-        the snapshot or the write policy underneath a running turn is exactly the split-brain this
+        the snapshot underneath a running turn is exactly the split-brain this
         method exists to prevent. This method does no partition-cache invalidation, and for a MOVE
         there is none to do: ``scigent.resolve_ids``'s ``_PARTITION_IDS`` memo maps
         ``(user name, project name) → ids``, and a move changes neither side of any entry. That is a
@@ -6846,7 +6804,7 @@ class ScigentAgent:
 
         Sets the per-turn fields ``run_conversation`` would set for a delegated child turn (the
         reviewer's user request, the durable user-message id, attendedness, the sticky review bypass)
-        and returns the ``_build_tool_gate`` wiring — the same Layer 0 / soul / reviewer / budget
+        and returns the ``_build_tool_gate`` wiring — the same precheck / soul / reviewer / budget
         gate the legacy child consults. Used by the fan-out gate for a Claude Code subagent child.
         """
         self._turn_user_request = user_request
@@ -6860,7 +6818,7 @@ class ScigentAgent:
 
         Used by the kernel tool loop (a provider that does not own its loop), by ``request_tool``
         escalation, and by ``headless_tool_gate`` (fan-out children). Same ``ToolGate`` (gates.py)
-        the in-provider ``can_use_tool`` path uses — Layer-0 write/command sandbox, soul gate
+        the in-provider ``can_use_tool`` path uses — precheck, soul gate
         on CONSEQUENTIAL calls, gpt-5 reviewer on expensive calls — but consulted directly (no SDK) via
         ``decide_batch`` in ``_dispatch_tools_concurrent``. Reads the same per-turn fields the SDK gate
         does.
@@ -6902,8 +6860,6 @@ class ScigentAgent:
 
         return ToolGate(
             consequential=CONSEQUENTIAL,
-            write_policy=self._write_policy,  # Layer 0 (d1): per-session write/command sandbox
-            reach=_reach_seam(self.session_id),  # Layer 0r: the session's read/write reach
             reviewer=reviewer,  # Layer 2 (SOFT-1172): expensive-tool LLM review
             # #1037: process-wide Layer-2 policy, applied inside decide().
             reviewer_enabled=self.config.reviewer_enabled,
@@ -7026,7 +6982,7 @@ class ScigentAgent:
                     raise
                 finally:
                     self._turn_failure_recovery_active = False
-                    _end_code_dev_turn(self.session_id)
+                    _end_workspace_turn(self.session_id)
 
     def _run_conversation_inner(
         self,
@@ -7170,8 +7126,8 @@ class ScigentAgent:
         # turns strictly and reintroduce the very bug above.
         #
         # What a composed turn loses here it does not lose downstream, but be exact about how much
-        # that is: Layer 0 reads the raw Bash command and Layer 1 the rendered CONSEQUENTIAL args.
-        # Both read launchers and arguments, NOT bytes written earlier and executed later. See the
+        # that is: Layer 1 reads the rendered CONSEQUENTIAL args.
+        # It reads launchers and arguments, NOT bytes written earlier and executed later. See the
         # call-site table in gates.py, and SOFT-2480 for the reach of the execution gates.
         gate = GateResult(verdict="green", issues=[]) if origin == "composed" else soul_check(user_message)
         if not gate.passed:

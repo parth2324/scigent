@@ -17,7 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer.types import (
+from scigent.code_dev.graph.model import Kind, Rel
+from scigent.code_dev.graph.resolve import Resolver
+from scigent.code_dev.graph.service import GraphService, subtokens
+from scigent.workspace.buffer.ids import GraphRefError, content_gen
+from scigent.workspace.buffer.types import (
     ChangeEvent,
     DeleteRegion,
     Edit,
@@ -26,10 +30,7 @@ from scigent.code_dev.buffer.types import (
     TextAnchor,
     region_id,
 )
-from scigent.code_dev.graph.model import Kind, Rel, content_gen
-from scigent.code_dev.graph.resolve import Resolver
-from scigent.code_dev.graph.service import GraphRefError, GraphService, subtokens
-from scigent.code_dev.interfaces import Owner
+from scigent.workspace.interfaces import Owner
 
 A = Owner("s1", None, 1.0)
 

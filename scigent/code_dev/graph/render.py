@@ -17,7 +17,7 @@ at whole-line (whole-entry) granularity so a tree or body is never cut mid-row:
 * everything: :func:`finish` trims whole lines to ``Caps.max_chars``.
 
 Ids are spelled relative to the caller's active directory through :class:`Speller`
-(:func:`scigent.code_dev.graph.ids.render`).
+(:func:`scigent.workspace.buffer.ids.render`).
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from scigent.code_dev.graph import ids
-from scigent.code_dev.graph.ids import IdError, IdKind
 from scigent.code_dev.graph.model import Node
+from scigent.workspace.buffer import ids
+from scigent.workspace.buffer.ids import IdError, IdKind
 
 __all__ = [
     "DEFAULT_CAPS",
@@ -75,11 +75,11 @@ _PARTIAL = "partial: building ({built}/{total} files)"
 _REL_HEAD = "{rel} of {id}  (depth {depth}, {scope}, {n} {noun})"
 _REL_EMPTY = "(none)"
 _FIND_HEAD = 'matches for "{name}"  (kind {kind}, {n} {noun})'
-_FIND_EMPTY = 'no node named "{name}" (kind {kind}); try a shorter name or code_search'
+_FIND_EMPTY = 'no node named "{name}" (kind {kind}); try a shorter name or contract_search'
 _GLOBAL_BODY = "@global body:"
 _DIR_HEAD = "{id}   dir   {scope}"
 _PAGE_EMPTY = "page {page} is past the end ({n} {noun})"
-_UNPARSED = "not cut into regions ({reason}); read it with code_read"
+_UNPARSED = "not cut into regions ({reason}); read it with contract_read"
 _NOT_OPENABLE = "{id} is an external module (an import target only); it cannot be opened"
 _HIDDEN = "+{n} {noun} hidden: outside your access scope"
 

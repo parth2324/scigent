@@ -23,9 +23,9 @@ Shape
 
 Spike verdicts applied here (``scigent_spikes.md``)
 --------------------------------------------------
-* S1c: B's session ``tools`` = ``{Agent}`` ∪ the children's builtin scopes
-  (``fanout_gate.session_tools_for_children``); PreToolUse (the gate) is the authoritative verdict for
-  every call of every thread; ``can_use_tool`` is the second layer.
+* S1c: B's session ``tools`` = ``{Agent}`` (children have no native CLI tool, only scigent MCP tools);
+  PreToolUse (the gate) is the authoritative verdict for every call of every thread; ``can_use_tool``
+  is the second layer.
 * S3b: dispatch is scigent's. :meth:`FanoutSession.dispatch_spec` always returns an explicit
   ``run_in_background`` (fresh: ``True``; fork: ``False`` = foreground, one coordinator wake), and
   ``CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`` = this B's slot cap (the CLI's own cap is a hard 20).
@@ -216,7 +216,6 @@ class FanoutChildSpec:
     definition: AgentDefinitionSpec  # agent_defs.build_agent_definition(..., brief=...)
     dispatch: DispatchSpec  # what PreToolUse(Agent) writes via updatedInput
     gate_entry: ChildGateEntry  # per-child ToolGate, scope, DispatchContext, seatbelt
-    builtin_tools: frozenset[str]
     brief_row_id: int | None = None
     turn_id: int = 1
     user_id_int: int = 1
@@ -775,8 +774,8 @@ class FanoutSession:
         self._fork_system_prompt_path = Path(tmp)
 
     async def start(self) -> None:
-        """Acquire the process permit, build options (``agents`` from the specs' definitions, tools from
-        ``fanout_gate.session_tools_for_children``, hooks/can_use_tool → the gate, env incl.
+        """Acquire the process permit, build options (``agents`` from the specs' definitions, tools
+        ``{Agent}``, hooks/can_use_tool → the gate, env incl.
         ``CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`` = cap, 1 h cache TTLs, never
         ``CLAUDE_CODE_FORK_SUBAGENT``), connect, start the reader and the timer task, dispatch the first
         wave. Fork mode: offline fork + stub first (see module doc). A failure finalizes every child
@@ -859,8 +858,8 @@ class FanoutSession:
 
     def can_adopt(self, spec: FanoutChildSpec) -> bool:
         """True when this running B can serve ``spec`` without a new process: it is connected and not
-        draining, the child's dispatch names an agent definition B registered at connect, its builtin
-        tools are in B's session tools and its scigent tools are served by B's MCP server."""
+        draining, the child's dispatch names an agent definition B registered at connect and its scigent
+        tools are served by B's MCP server."""
         with self._lock:
             if self._finishing or self.client is None or spec.brief_id in self._specs:
                 return False
@@ -868,10 +867,7 @@ class FanoutSession:
                 return False
             agents = getattr(self, "_agent_names", None) or frozenset()
             served = getattr(self, "_served_tool_names", None) or frozenset()
-            session_tools = getattr(self, "_session_tools_at_start", None) or frozenset()
         if spec.dispatch.subagent_type not in agents:
-            return False
-        if not set(spec.builtin_tools) <= set(session_tools):
             return False
         return {getattr(t, "name", None) for t in spec.tool_specs} <= set(served)
 
@@ -898,12 +894,10 @@ class FanoutSession:
         return True
 
     def session_tools(self) -> list[str]:
-        """S1c: ``{Agent}`` ∪ the children's builtin scopes, never SendMessage/TaskStop (S5)."""
+        """S1c: ``{Agent}`` only, never SendMessage/TaskStop (S5)."""
         from scigent.delegation import fanout_gate
 
-        scopes = {s.child_session_id: frozenset(s.builtin_tools) for s in self.request.children}
-        tools = fanout_gate.session_tools_for_children(scopes)
-        return [t for t in tools if t not in fanout_gate.MAIN_THREAD_DENIED_TOOLS]
+        return sorted(fanout_gate.COORDINATOR_ALLOWED_TOOLS)
 
     def _mcp_servers(self) -> dict[str, Any]:
         """B's one ``scigent_tools`` server: the union of the children's scoped ToolSpecs plus every
@@ -1001,7 +995,6 @@ class FanoutSession:
             self.config_dir = Path(kw["env"]["CLAUDE_CONFIG_DIR"])
         # X3 adoption bookkeeping: what this B can serve once connected (see :meth:`can_adopt`).
         self._agent_names = frozenset(agents)
-        self._session_tools_at_start = frozenset(kw["tools"])
         self._served_tool_names = frozenset(
             getattr(t, "name", None) for spec in self.request.children for t in spec.tool_specs
         )

@@ -2,7 +2,7 @@
 
 Owner decision Q12 (``docs/plans/DECISIONS_2026-12-24.md``) shrinks this item to **import
 resolution only**: the graph is addressing plus explicit IMPORT edges. There are no call edges, no
-callers/callees, no inheritance/MRO edges and nothing inferred. Finding callers is ``code_search``'s
+callers/callees, no inheritance/MRO edges and nothing inferred. Finding callers is ``contract_search``'s
 job. Everything here is parser-free: it consumes the per-region facts of
 :mod:`scigent.code_dev.graph.extract` and never reads a file.
 
@@ -55,10 +55,10 @@ from typing import Literal
 
 import tomllib
 
-from scigent.code_dev.buffer.types import FileSnapshot, RegionKind, Unbufferable
 from scigent.code_dev.graph.extract import ImportFact, RegionFacts, extract_snapshot, is_python_path
-from scigent.code_dev.graph.ids import EXT_PREFIX, SEP, from_region_id, parse
 from scigent.code_dev.graph.model import Edge, Rel
+from scigent.workspace.buffer.ids import EXT_PREFIX, SEP, from_region_id, parse
+from scigent.workspace.buffer.types import FileSnapshot, RegionKind, Unbufferable
 
 __all__ = [
     "MAX_HOPS",

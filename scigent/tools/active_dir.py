@@ -6,6 +6,9 @@ from typing import Any
 
 from scigent.tools.wrap import wrap_tool
 
+#: Model-facing: a delegated session's directory is fixed at spawn.
+CHILD_DIR_FIXED_HINT = "a delegated session keeps the directory it was given; work there or report back"
+
 
 def user_intent_supports(evidence: str, path: str, *, session_id: str) -> bool:
     """Whether the quoted user message asks for ``path``; the translation engine will match this (True for now)."""
@@ -15,10 +18,9 @@ def user_intent_supports(evidence: str, path: str, *, session_id: str) -> bool:
 @wrap_tool()
 def set_active_dir(path: str, evidence: str) -> dict[str, Any]:
     """Set the calling root session's active directory to an existing folder the user's message points at."""
-    from scigent.code_dev import integration as cdi
-    from scigent.tools.code_dev.cd_tool import CHILD_DIR_FIXED_HINT
     from scigent.kernel.session_context import get_active_session_id
     from scigent.state.db import get_state_db
+    from scigent.workspace.active_dir import ActiveDirError, move_session, validate_root_dir
 
     session_id = get_active_session_id()
     if not session_id:
@@ -34,8 +36,8 @@ def set_active_dir(path: str, evidence: str) -> dict[str, Any]:
     if not user_intent_supports(evidence, str(path), session_id=session_id):
         return {"ok": False, "error": "intent_mismatch", "hint": "the quoted user message does not ask for this folder"}
     try:
-        new_dir = cdi.validate_root_dir(path)
-        cdi.move_session(state_db, session_id, new_dir)
-    except cdi.ActiveDirError as exc:
+        new_dir = validate_root_dir(path)
+        move_session(state_db, session_id, new_dir)
+    except ActiveDirError as exc:
         return {"ok": False, "error": exc.code, "hint": str(exc), "path": str(path)}
     return {"ok": True, "active_dir": new_dir.logical, "notice": f"Active directory set to {new_dir.logical}"}

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import itertools
 import os
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,7 @@ from scigent.state.session_ledger import (
     LedgerNodeCreate,
     SessionLedgerView,
 )
+from scigent.workspace import changes
 
 SID = "abcd1234"
 TS = "2026-12-22T00:00:00+00:00"
@@ -141,8 +143,11 @@ def _tool(aid: int, turn: int | None, name: str, ok: bool) -> dict[str, Any]:
 
 
 @pytest.fixture(autouse=True)
-def _reset_counts() -> None:
+def _reset_counts() -> Iterator[None]:
     SLK._reset_session_ledger_recorder_failure_counts_for_tests()
+    SLK._change_log.stop()
+    yield
+    SLK._change_log.stop()
 
 
 @pytest.fixture
@@ -153,10 +158,13 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def _touch(root: Path, rel: str) -> None:
+def _touch(root: Path, rel: str, *, through_workspace: bool = True) -> None:
+    """Create a file; by default as a workspace write would (published on the change feed)."""
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x")
+    if through_workspace:
+        changes.written(str(path))
 
 
 # ---------------------------------------------------------------- no source mapping (ledger v2)
@@ -442,3 +450,76 @@ def test_turn_end_artifacts_follow_the_fork_cut_on_the_real_store(workspace: Pat
         assert any(n.node_id == art.node_id for n in db.get_ledger_view("f_late").nodes)
     finally:
         db._engine.dispose()  # type: ignore[attr-defined]
+
+
+# --------------------------------------------------------------------------------------------
+# The change feed replaces the walk after a session's first record
+# --------------------------------------------------------------------------------------------
+
+
+def test_after_the_first_walk_written_files_come_from_the_change_feed(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = FakeLedgerDB([])
+    _touch(workspace, "a.png", through_workspace=False)
+    SLK.record_session_ledger(db, SID, stage="turn_end")  # first record in this process: a walk
+    assert [n.source_ref for n in db.nodes] == ["file:a.png"]
+    walks: list[Path] = []
+    real_scan = SLK.scan_workspace_artifacts
+    monkeypatch.setattr(SLK, "scan_workspace_artifacts", lambda root, **kw: walks.append(root) or real_scan(root, **kw))
+    _touch(workspace, "figures/b.png")
+    _touch(workspace, ".hidden/c.png")  # the walk's filters apply to fed paths too
+    _touch(workspace, "notes.txt")
+    changes.written(str(workspace.parent / "elsewhere.png"))  # outside the workspace: ignored
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert walks == [] and [n.source_ref for n in db.nodes] == ["file:a.png", "file:figures/b.png"]
+    _touch(workspace, "d.png", through_workspace=False)  # an unannounced write is not seen...
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert walks == [] and len(db.nodes) == 2
+
+
+@pytest.mark.parametrize("scope", [None, "inside", "ancestor"])
+def test_an_external_op_over_the_workspace_falls_back_to_the_walk(workspace: Path, scope: str | None) -> None:
+    db = FakeLedgerDB([])
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    _touch(workspace, "sub/d.png", through_workspace=False)
+    hint = {None: None, "inside": str(workspace / "sub"), "ancestor": str(workspace.parent)}[scope]
+    changes.external(hint)
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert [n.source_ref for n in db.nodes] == ["file:sub/d.png"]
+
+
+def test_an_external_op_elsewhere_does_not_walk(workspace: Path, tmp_path: Path) -> None:
+    db = FakeLedgerDB([])
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    _touch(workspace, "d.png", through_workspace=False)
+    other = tmp_path / "other"
+    other.mkdir()
+    changes.external(str(other))
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert db.nodes == []
+
+
+def test_an_overflowed_change_log_falls_back_to_the_walk(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SLK._ChangeLog, "MAX_CHANGES", 2)
+    monkeypatch.setattr(SLK, "_change_log", SLK._ChangeLog())
+    db = FakeLedgerDB([])
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    _touch(workspace, "quiet.png", through_workspace=False)
+    for i in range(3):
+        _touch(workspace, f"f{i}.png")
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert [n.source_ref for n in db.nodes] == ["file:f0.png", "file:f1.png", "file:f2.png", "file:quiet.png"]
+    SLK._change_log.stop()
+
+
+def test_change_feed_from_another_thread_is_seen(workspace: Path) -> None:
+    db = FakeLedgerDB([])
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    workers = [threading.Thread(target=_touch, args=(workspace, f"t{i}.png")) for i in range(8)]
+    for t in workers:
+        t.start()
+    for t in workers:
+        t.join()
+    SLK.record_session_ledger(db, SID, stage="turn_end")
+    assert sorted(n.source_ref for n in db.nodes) == [f"file:t{i}.png" for i in range(8)]

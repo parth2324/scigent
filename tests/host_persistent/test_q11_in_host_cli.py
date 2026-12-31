@@ -42,6 +42,7 @@ pytestmark = pytest.mark.cli
 WORKER_TYPE = agent_type_name("")  # scigent-delegated_worker (the ad-hoc persona)
 SUBTYPE_RE = re.compile(r"(scigent-[a-z0-9_-]+)")
 BRIEF_RE = re.compile(r"(BRIEF:[A-Za-z0-9]+)")
+PROBE = "mcp__scigent_tools__probe"
 
 
 class _AllowGate:
@@ -59,10 +60,10 @@ GATES: list[_AllowGate] = []
 
 
 def _parts_with_gate(**kw: Any) -> Any:
-    definition, dispatch, entry, builtin = _fake_parts(**kw)
+    definition, dispatch, entry = _fake_parts(**kw)
     gate = _AllowGate()
     GATES.append(gate)
-    return definition, dispatch, dataclasses.replace(entry, tool_gate=gate), builtin
+    return definition, dispatch, dataclasses.replace(entry, tool_gate=gate, allowed_mcp_tools=frozenset({"probe"}))
 
 
 class _Q11:
@@ -87,7 +88,7 @@ class _Q11:
             name=WORKER_TYPE,
             description="scigent ad-hoc delegate",
             prompt="WORKERMARK in-host delegated child.",
-            tools=("Read",),
+            tools=(PROBE,),
             structural_digest="digest-worker",
             extra={"persona": "delegated_worker"},
         )
@@ -114,9 +115,6 @@ class _Q11:
         self._drain = asyncio.run_coroutine_threadsafe(self._consume(), self._loop)
 
         self.release_worker = threading.Event()
-        self.data_file = tmp_path / "artifacts" / "data.txt"
-        self.data_file.parent.mkdir(exist_ok=True)
-        self.data_file.write_text("DATA-SENTINEL-42\n", encoding="utf-8")
 
     async def _consume(self) -> None:
         q = self.hub.subscribe("local")
@@ -132,16 +130,21 @@ class _Q11:
         self.hub.reset_for_tests()
         self.sup.shutdown()
 
-    def delegate_spec(self) -> Spec:
+    def specs(self) -> list[Spec]:
+        """The host's tools: ``delegate_task`` and a ``probe`` its in-host child is scoped to."""
+
         def delegate_task(args: dict[str, Any]) -> str:
             return json.dumps(self.h.tools.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
 
-        return Spec(
-            name="delegate_task",
-            description="delegate a task",
-            input_schema={"type": "object", "properties": {"task_brief": {"type": "string"}}},
-            func=delegate_task,
-        )
+        return [
+            Spec(
+                name="delegate_task",
+                description="delegate a task",
+                input_schema={"type": "object", "properties": {"task_brief": {"type": "string"}}},
+                func=delegate_task,
+            ),
+            Spec(name="probe", description="probe", input_schema={"type": "object"}, func=lambda _args: "PROBED"),
+        ]
 
     def child_ids(self) -> list[str]:
         return [c.session_id for c in self.h.constructed]
@@ -190,15 +193,14 @@ def _script(mock_api: MockMessagesAPI, q: _Q11, *, follow_directive: bool = True
         if "ECHO-" in said:
             return text("ECHO " + said.strip().splitlines()[-1][:40])
         if "DELEGATE" in said:
-            return tool_use(("mcp__scigent_tools__delegate_task", {"task_brief": "CHILD-TASK read data.txt"}))
+            return tool_use(("mcp__scigent_tools__delegate_task", {"task_brief": "CHILD-TASK probe"}))
         return text("WAKE REPLY")  # the CLI's own task-notification turn (S11)
 
     def worker(r: MockRequest) -> Reply:
         if not turn_tool_results(r):
-            return tool_use(("Read", {"file_path": str(q.data_file)}))
+            return tool_use((PROBE, {}))
         q.release_worker.wait(60)
-        found = re.search(r"DATA-SENTINEL-\d+", tool_result_text(turn_tool_results(r)[-1]))
-        return text("RESULT " + (found.group(0) if found else "missing"))
+        return text("RESULT DATA-SENTINEL-42")
 
     mock_api.on(worker, match=is_worker, label="worker")
     mock_api.on(host, system="HOSTMARK", label="host")
@@ -210,8 +212,8 @@ def test_q11_background_child_outlives_the_host_turn_and_finishes_once(
     from scigent.delegation.child_events import CHILD_FINISHED
 
     _script(mock_api, q11)
-    spec = q11.delegate_spec()
-    r1 = live_send("DELEGATE now", tool_specs=[spec])
+    specs = q11.specs()
+    r1 = live_send("DELEGATE now", tool_specs=specs)
     assert r1.text == "LAUNCHED", r1.text
     live = manager.get(HOST_KEY)
     pid = live.pid
@@ -232,13 +234,13 @@ def test_q11_background_child_outlives_the_host_turn_and_finishes_once(
     assert f"L10 session_id={child_id}" in first.all_text and "CHILD-TASK" in first.all_text
     assert "BRIEF:" not in first.all_text
 
-    # Progress between host turns: the Read beat reaches the multiplexed session-updates channel.
+    # Progress between host turns: the probe beat reaches the multiplexed session-updates channel.
     q11.wait(lambda: any(f.get("child_session_id") == child_id for f in q11.frames), what="hub frames")
     assert all(f["type"] == "child_event" and f["host_session_id"] == HOST_KEY for f in q11.frames)
     assert "started" in [s for s in q11.h.db.runtime_history[child_id] if s]
     # The child's call went through ITS gate (router → FanoutGate); a lifecycle frame can reach the hub
-    # before the Read's PreToolUse decision, so wait for the decision rather than assume the order.
-    q11.wait(lambda: GATES[-1].cheap == ["Read"], timeout=30, what="the child's Read through its gate")
+    # before the probe's PreToolUse decision, so wait for the decision rather than assume the order.
+    q11.wait(lambda: GATES[-1].cheap == [PROBE], timeout=30, what="the child's probe through its gate")
 
     q11.release_worker.set()
     q11.wait(lambda: q11.finished, what="CHILD_FINISHED")
@@ -261,7 +263,7 @@ def test_q11_background_child_outlives_the_host_turn_and_finishes_once(
     assert terminal["event"]["child_session_id"] == child_id
 
     # The host's next turn answers ITS prompt on the same process (the CLI's wake turn is not ours).
-    r2 = live_send("ECHO-after", tool_specs=[spec], resume=r1.raw["session_id"])
+    r2 = live_send("ECHO-after", tool_specs=specs, resume=r1.raw["session_id"])
     assert r2.text == "ECHO ECHO-after" and manager.get(HOST_KEY).pid == pid
     assert q11.h.legacy_launches == [] and len(q11.finished) == 1
 
@@ -270,7 +272,7 @@ def test_q11_stop_finalizes_the_in_host_child_once(
     q11: _Q11, live_send: Any, manager: wp.WorkerProcessManager, mock_api: MockMessagesAPI
 ) -> None:
     _script(mock_api, q11)
-    r1 = live_send("DELEGATE now", tool_specs=[q11.delegate_spec()])
+    r1 = live_send("DELEGATE now", tool_specs=q11.specs())
     assert r1.text == "LAUNCHED", r1.text
     (child_id,) = q11.child_ids()
     # Wait until the worker is parked inside its second request (bound and running).
@@ -300,7 +302,7 @@ def test_q11_host_killed_while_idle_sweeps_its_in_host_child_promptly(
     import psutil
 
     _script(mock_api, q11)
-    r1 = live_send("DELEGATE now", tool_specs=[q11.delegate_spec()])
+    r1 = live_send("DELEGATE now", tool_specs=q11.specs())
     assert r1.text == "LAUNCHED", r1.text
     (child_id,) = q11.child_ids()
     mock_api.wait_for(lambda log: sum(r.label == "worker" for r in log) >= 2, timeout=60)
@@ -318,7 +320,7 @@ def test_q11_ignored_directive_falls_back_to_the_legacy_rail_once(
     q11: _Q11, live_send: Any, manager: wp.WorkerProcessManager, mock_api: MockMessagesAPI
 ) -> None:
     _script(mock_api, q11, follow_directive=False)
-    r1 = live_send("DELEGATE now", tool_specs=[q11.delegate_spec()])
+    r1 = live_send("DELEGATE now", tool_specs=q11.specs())
     assert r1.text == "IGNORED THE DIRECTIVE"
     (child_id,) = q11.child_ids()
     fanout.run_turn_epilogue(HOST_KEY)

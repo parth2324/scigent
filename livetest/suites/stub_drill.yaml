@@ -7,7 +7,7 @@ per_turn_timeout_s: 360
 #
 # ASSERTS (expect.tool_fired): ONLY expand_tool_result — the DRILL is the point of this probe (a real worker
 # recognizes a stubbed result and reveals it, end-to-end). We deliberately do NOT assert the search tool:
-# which tool produces the stubbed result varies by host routing (observed: Bash / delegate_task, not
+# which tool produces the stubbed result varies by host routing (observed: contract_bash / delegate_task, not
 # always a literature-search tool), so pinning a specific search tool here is nondeterministic/misleading. What's invariant is that SOME
 # over-budget result gets stubbed and then drilled. Whether the stitched list is CORRECT/complete (the model
 # saw `A <hash> B` and pasted the hole's real content at the right spot) is Claude-judged from the captured

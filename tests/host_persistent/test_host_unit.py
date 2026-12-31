@@ -165,8 +165,9 @@ def test_fail_closed_without_or_with_a_broken_router(live_session: Any) -> None:
     call = live_session.lt.call
     # No router: main-thread Agent is never dispatched.
     assert _decision(call(live_session._hook_pre_tool_use({"tool_name": "Agent"}, "t1", None))) == "deny"
-    # Q-11 widened tools: builtins outside the host's own set (incl. S5 SendMessage/TaskStop) are denied.
-    live_session.host_builtins = frozenset({"Read"})
+    # Q-11 widened tools: the host has no CLI tool of its own, so every main-thread one (incl. S5
+    # SendMessage/TaskStop) is denied.
+    live_session.host_builtins = frozenset()
     for name in ("Bash", "SendMessage", "TaskStop"):
         assert _decision(call(live_session._hook_pre_tool_use({"tool_name": name}, "t2", None))) == "deny"
     # ... and a subagent call with no router attached.

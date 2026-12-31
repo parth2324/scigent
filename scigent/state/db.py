@@ -529,7 +529,7 @@ class DefaultProjectRenameError(Exception):
 class SessionDirectoryError(ValueError):
     """A session ``active_dir`` was refused (code-dev I3).
 
-    ``code`` is a :mod:`scigent.code_dev.interfaces` error code (``INVALID_PATH`` or
+    ``code`` is a :mod:`scigent.workspace.errors` code (``INVALID_PATH`` or
     ``OUTSIDE_PARENT_SCOPE``) and ``detail`` carries structured fields (``reason``, ``path``,
     ``parent``...). The str() is a log line; model- or user-facing wording lives with the caller."""
 
@@ -549,8 +549,8 @@ def _dir_refusal(code: str, reason: str, path: object = None, **detail: Any) -> 
 
 def _picked_dir(raw: str, *, field: str) -> Any:
     """An existing absolute directory the caller picked, as an ``ActiveDir`` (refusal otherwise)."""
-    from scigent.code_dev.interfaces import INVALID_PATH
-    from scigent.code_dev.workspace.active_dir import make_active_dir
+    from scigent.workspace.active_dir import make_active_dir
+    from scigent.workspace.errors import INVALID_PATH
 
     try:
         picked = make_active_dir(raw)
@@ -569,9 +569,8 @@ def _resolve_session_dir(parent_row: Mapping[str, Any] | None, *, active_dir: st
     (relative to the parent's CURRENT directory, or absolute) to that directory or a descendant. A parent
     without an active directory cannot grant one.
     """
-    from scigent.code_dev.interfaces import OUTSIDE_PARENT_SCOPE
-    from scigent.code_dev.workspace.active_dir import make_active_dir, validate_child_dir
-    from scigent.code_dev.workspace.step_policy import Refusal
+    from scigent.workspace.active_dir import Refusal, make_active_dir, validate_child_dir
+    from scigent.workspace.errors import OUTSIDE_PARENT_SCOPE
 
     if parent_row is None:
         return None if active_dir is None else _picked_dir(active_dir, field="active_dir").logical
@@ -587,6 +586,14 @@ def _resolve_session_dir(parent_row: Mapping[str, Any] | None, *, active_dir: st
     if isinstance(verdict, Refusal):
         raise SessionDirectoryError(verdict.code, {**verdict.detail, "field": "active_dir"})
     return verdict.logical
+
+
+def _reach_changed(*session_ids: str) -> None:
+    """Drop the cached access reach of these sessions and their descendants (every session when none is named)."""
+    from scigent.workspace.access import invalidate
+
+    for session_id in session_ids or (None,):
+        invalidate(session_id)
 
 
 class StateDB:
@@ -2092,6 +2099,7 @@ class StateDB:
         # re-poison the memo either — `resolve_ids` caches only a FULLY-resolved partition, and the
         # row it would need is already gone, so it resolves to None and caches nothing.
         self._invalidate_partition_memo(user_name, project_name)
+        _reach_changed()
         return True
 
     # ---------- sessions ----------
@@ -2328,11 +2336,12 @@ class StateDB:
                 text("UPDATE sessions SET artifact_dir = :artifact_dir WHERE id = :id"),
                 {"artifact_dir": artifact_dir, "id": session_id},
             )
+        _reach_changed(session_id)
 
     def set_session_active_dir(self, session_id: str, active_dir: str) -> None:
         """Persist the session's active directory as a normalized logical path (``LookupError`` if unknown)."""
-        from scigent.code_dev.interfaces import INVALID_PATH
-        from scigent.code_dev.workspace.active_dir import make_active_dir
+        from scigent.workspace.active_dir import make_active_dir
+        from scigent.workspace.errors import INVALID_PATH
 
         try:
             logical = make_active_dir(active_dir).logical
@@ -2344,6 +2353,7 @@ class StateDB:
             )
             if result.rowcount == 0:
                 raise LookupError(f"no sessions row {session_id!r}")
+        _reach_changed(session_id)
 
     def bind_root_session_dir(self, session_id: str, active_dir: str) -> None:
         """Store the directory the user picked at creation as a just-created ROOT session's active
@@ -2354,8 +2364,8 @@ class StateDB:
         does. Refused (:class:`SessionDirectoryError`) for a child row (children inherit at creation),
         for a row that already has another directory, and for a directory that does not exist.
         Re-binding the same directory is a no-op. Raises ``LookupError`` for an unknown session."""
-        from scigent.code_dev.interfaces import INVALID_PATH
-        from scigent.code_dev.workspace.active_dir import make_active_dir
+        from scigent.workspace.active_dir import make_active_dir
+        from scigent.workspace.errors import INVALID_PATH
 
         cur = _picked_dir(active_dir, field="active_dir").logical
         with self._session() as session:
@@ -2378,6 +2388,7 @@ class StateDB:
                 text("UPDATE sessions SET active_dir = :dir WHERE id = :id"),
                 {"dir": cur, "id": session_id},
             )
+        _reach_changed(session_id)
 
     def seed_session_title(self, session_id: str, title: str) -> bool:
         """SOFT-2824: seed the session's display name from its FIRST user message — first writer wins.
@@ -3126,6 +3137,7 @@ class StateDB:
             # target already held, and nothing re-files any more. `delete_project` keeps its own
             # collision handling: that is the reparent-onto-`default` path for a project being
             # DESTROYED, which this revert does not touch.
+        _reach_changed(session_id)
         return {
             "id": session_id,
             "project_id": project_id,
@@ -3202,6 +3214,7 @@ class StateDB:
             # Two statements per session and no more: `project_memory`, `user_findings` and
             # `campaigns` are never written by the forward move, so there is nothing here to put
             # back. See the docstring, and `move_session_to_project` for the ownership model.
+        _reach_changed(*previous)
 
     def rename_session(self, session_id: str, title: str, user_id_int: int) -> dict[str, Any] | None:
         """Set ``session_id``'s display title. Returns ``{id, title}``, or ``None`` when the row

@@ -37,8 +37,6 @@ from scigent.config import ScigentConfig
 from scigent.delegation.fanout import FanoutRequest, FanoutSupervisor, FanoutTimers
 from scigent.delegation.fanout_bridge import FanoutBridge
 
-pytestmark = pytest.mark.usefixtures("session_tools_impl")
-
 TIMERS = FanoutTimers(dispatch_s=40.0, tick_s=0.2, drain_s=8.0, init_wait_s=5.0, stop_confirm_s=10.0)
 
 

@@ -111,6 +111,8 @@ SHUTDOWN_TURN_WAIT_S = 15.0
 BOOT_CANCEL_WAIT_S = 120.0
 #: How long a positive ownership check is reused (seconds).
 OWNER_CACHE_S = 5.0
+#: Coalescing window for ``workspaceChanged(files)`` posts driven by workspace file writes.
+FILES_CHANGED_COALESCE_S = 0.25
 #: Consecutive failed rail refreshes before the core reports itself ``degraded``.
 DEGRADED_AFTER_FAILURES = 2
 #: The desktop's caller identity: accounts are gone, every session is owned by ``local``.
@@ -208,6 +210,9 @@ class RealCore:
         self._rail_failures = 0
         self._degraded = False
         self._code_dev_unsubscribe: Callable[[], None] | None = None
+        self._files_unsubscribe: Callable[[], None] | None = None
+        self._files_pending: set[str] = set()
+        self._files_timer: threading.Timer | None = None
 
     # ============================================================================== lifecycle
     def start(self, hub: EventHub) -> None:
@@ -288,6 +293,7 @@ class RealCore:
         self._install_usage_governor()
         self._configure_permission_broker()
         self._subscribe_code_dev_status()
+        self._subscribe_workspace_changes()
 
         self._poll_thread = threading.Thread(target=self._poll_loop, name="scigent-qt-core-poll", daemon=True)
         self._poll_thread.start()
@@ -355,7 +361,7 @@ class RealCore:
     # -------------------------------------------------- exclusive access contracts (Q1/Q2, user-only)
     @staticmethod
     def _access_resolver() -> Any:
-        from scigent.permissions.access import resolver
+        from scigent.workspace.access import resolver
 
         return resolver()
 
@@ -380,7 +386,7 @@ class RealCore:
         self, owner: str, path: str, *, write: bool = False, scope: ContractScope = "session"
     ) -> FolderContract:
         """User-only: called from the contracts UI and the composer's attach button (``granted_by="user"``)."""
-        from scigent.permissions.access import AccessError
+        from scigent.workspace.access import AccessError
 
         if scope == "project":
             r = self._call_host("grant_project_contract", int(owner), path, write=write)
@@ -497,6 +503,13 @@ class RealCore:
         if unsubscribe is not None:
             with contextlib.suppress(Exception):
                 unsubscribe()
+        unsubscribe, self._files_unsubscribe = self._files_unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
+        with self._lock:
+            timer, self._files_timer = self._files_timer, None
+        if timer is not None:
+            timer.cancel()
 
         if getattr(self, "_permission_broker_configured", False):
             with contextlib.suppress(Exception):
@@ -1419,16 +1432,62 @@ class RealCore:
             raise CoreError(str(exc)) from exc
 
     def _subscribe_code_dev_status(self) -> None:
-        """Buffer changes from the code-dev runtime (coalesced, off the UI thread) -> the hub. Only the
+        """Buffer changes from the workspace runtime (coalesced, off the UI thread) -> the hub. Only the
         real default gateway is wired; an injected test double is left alone."""
         if self._gateway_factory is not _default_gateway_factory:
             return
         try:
-            from scigent.code_dev.runtime import get_runtime
+            from scigent.workspace.runtime import get_runtime
 
             self._code_dev_unsubscribe = get_runtime(self.config).subscribe(self._on_code_dev_status)
         except Exception:  # noqa: BLE001 - the chip still reads on demand; it just is not live
             logger.exception("code-dev status subscription failed")
+
+    def _subscribe_workspace_changes(self) -> None:
+        """Files the workspace writes (or an external op over them) refresh the files panel mid-turn."""
+        from scigent.workspace import changes
+
+        self._files_unsubscribe = changes.subscribe(self._on_workspace_change)
+
+    def _on_workspace_change(self, change: Any) -> None:
+        """Writer thread: queue ``workspaceChanged(files)`` for each session whose workspace the change
+        touches, posted once per coalescing window. Never raises into the writer."""
+        if self._hub is None or self._shut_down:
+            return
+        try:
+            from scigent.workspace.active_dir import dir_key, is_within
+
+            with self._lock:
+                roots = list(self._roots.items())
+            key = None if change.path is None else dir_key(change.path)
+            touched = {
+                sid
+                for sid, root in roots
+                if key is None
+                or is_within(key, rk := dir_key(root))
+                or (change.stage == "external" and is_within(rk, key))
+            }
+        except Exception:  # noqa: BLE001
+            logger.debug("workspace change unmapped", exc_info=True)
+            return
+        if not touched:
+            return
+        with self._lock:
+            self._files_pending |= touched
+            if self._files_timer is not None:
+                return
+            timer = self._files_timer = threading.Timer(FILES_CHANGED_COALESCE_S, self._post_file_changes)
+        timer.daemon = True
+        timer.start()
+
+    def _post_file_changes(self) -> None:
+        with self._lock:
+            pending, self._files_pending = self._files_pending, set()
+            self._files_timer = None
+        if self._hub is None or self._shut_down:
+            return
+        for sid in sorted(pending):
+            self._hub.post("workspaceChanged", sid, "files")
 
     def _on_code_dev_status(self, session_id: str, buffer: Any) -> None:
         """Runtime timer thread: map and post. Never raises into the runtime."""
@@ -1934,11 +1993,11 @@ _PROVIDER_IDENTITY: dict[str, tuple[str, str, str]] = {
 
 
 def _runtime_buffer_status(session_id: str) -> Any:
-    """The code-dev runtime's ``BufferStatus`` for an attached session, else None (never creates or
+    """The workspace runtime's ``BufferStatus`` for an attached session, else None (never creates or
     attaches anything)."""
     try:
-        from scigent.code_dev import integration
-        from scigent.code_dev.runtime import get_runtime
+        from scigent.workspace import integration
+        from scigent.workspace.runtime import get_runtime
 
         if not integration.is_attached(session_id):
             return None

@@ -356,9 +356,9 @@ def test_wire_maps_live_and_parked_rows() -> None:
 
 
 def test_real_core_contracts_are_user_grants_over_the_resolver(monkeypatch, tmp_path: Path) -> None:
-    from scigent.permissions.access import AccessResolver
     from scigent.permissions.state import PermissionState
     from scigent.platforms.qt.core.real_core import RealCore
+    from scigent.workspace.access import AccessResolver
 
     state = PermissionState.memory()
     parents = {"kid": "root"}

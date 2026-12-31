@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer import segment_py
-from scigent.code_dev.buffer.types import (
+from scigent.code_dev.graph.model import TextSource
+from scigent.workspace.buffer import segment_py
+from scigent.workspace.buffer.types import (
     BufferErrorCode,
     DeleteRegion,
     Edit,
@@ -25,8 +26,7 @@ from scigent.code_dev.buffer.types import (
     TextAnchor,
     Unbufferable,
 )
-from scigent.code_dev.graph.model import TextSource
-from scigent.code_dev.interfaces import Owner
+from scigent.workspace.interfaces import Owner
 
 A = Owner("s1", None, 1.0)
 B = Owner("s1", "agent-b", 2.0)

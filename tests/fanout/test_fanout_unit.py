@@ -159,9 +159,9 @@ def test_slot_cap_never_exceeds_cli_hard_cap(wp_manager: Any) -> None:
     assert s._slot_cap() == 20
 
 
-def test_session_tools_never_offer_sendmessage(wp_manager: Any, session_tools_impl: None) -> None:
+def test_session_tools_are_only_agent(wp_manager: Any) -> None:
     s = _session(wp_manager)
-    assert s.session_tools() == ["Agent", "Read"]
+    assert s.session_tools() == ["Agent"]
 
 
 def test_env_is_mandatory_even_through_a_hook(wp_manager: Any) -> None:
@@ -501,7 +501,7 @@ def test_in_host_release_dispatch_reopens_the_brief_for_fallback() -> None:
     assert ih.claim_legacy_fallback("b0") is True
 
 
-def test_b_pre_tool_use_hook_fails_closed(wp_manager: Any, session_tools_impl: None) -> None:
+def test_b_pre_tool_use_hook_fails_closed(wp_manager: Any) -> None:
     """S10: B's PreToolUse matcher blocks on a raising / timed-out callback (the default is open)."""
     from scigent.delegation.fanout_gate import PRE_TOOL_USE_HOOK_TIMEOUT_S
 
@@ -509,7 +509,7 @@ def test_b_pre_tool_use_hook_fails_closed(wp_manager: Any, session_tools_impl: N
     options = s._build_options(["b0", "b1"])
     (matcher,) = options.hooks["PreToolUse"]
     assert matcher.on_failure == "block" and matcher.timeout == PRE_TOOL_USE_HOOK_TIMEOUT_S
-    assert options.tools == ["Agent", "Read"]
+    assert options.tools == ["Agent"]
     assert options.env["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] == "2"
 
 

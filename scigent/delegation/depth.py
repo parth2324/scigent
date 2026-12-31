@@ -13,9 +13,10 @@ minted. :func:`session_depth` reads that value and, as a cross-check, the ``spaw
 lineage length; the LARGER wins, so a missing or stale stored value can never make a deep session look
 shallow (a row that predates the key reads by its lineage).
 
-Capacity admission (:func:`capacity_refusal`) is the throttling layers' verdict, read without
-blocking: the usage governor (plan B.2) and the RAM capacity manager (plan A). The autonomy mode's
-"mode 0 has no children" rule stays with ``runtime.autonomy`` (checked at every spawn entry).
+:func:`may_delegate` is the one delegation rule every spawn path asks: step-by-step mode (autonomy 0)
+has no children at all (Q5), then the depth cap. Capacity admission (:func:`capacity_refusal`) is the
+throttling layers' verdict, read without blocking: the usage governor (plan B.2) and the RAM capacity
+manager (plan A).
 
 Refusal payloads carry codes and numbers; their wording lives here, once.
 """
@@ -24,7 +25,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
+
+if TYPE_CHECKING:
+    from scigent.workspace.active_dir import Refusal
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,9 @@ LINEAGE_WALK_BACKSTOP: Final = 64
 CLI_SPAWN_DEPTH_ENV: Final = "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"
 #: The delegation tools a child holding a depth budget is granted (and nothing else host-only).
 DELEGATION_TOOLS: Final[frozenset[str]] = frozenset({"delegate_task", "delegate_parallel"})
+#: :func:`may_delegate` refusal codes.
+STEP_MODE_NO_CHILDREN: Final = "STEP_MODE_NO_CHILDREN"
+DEPTH_LIMIT: Final = "DEPTH_LIMIT"
 
 # Model-facing refusal wording: this module is its one home.
 _DEPTH_HINT = "delegation is capped at depth {cap}; finish this sub-task yourself instead of delegating it."
@@ -129,6 +136,21 @@ def depth_allows_child(depth: int, config: Any = None) -> bool:
     return depth < max_depth(config)
 
 
+def may_delegate(depth: int, config: Any = None, mode: int | None = None) -> Refusal | None:
+    """``None`` when a session at ``depth`` in autonomy ``mode`` may spawn a child; mode 0 never may, then the depth cap."""
+    from scigent.runtime.autonomy import STEP_BY_STEP
+    from scigent.workspace.active_dir import Refusal
+
+    if mode == STEP_BY_STEP and not isinstance(mode, bool):
+        return Refusal(STEP_MODE_NO_CHILDREN, {"limit": "children", "mode": mode})
+    cap = max_depth(config)
+    if isinstance(depth, bool) or not isinstance(depth, int) or depth < 0:
+        return Refusal(DEPTH_LIMIT, {"limit": "invalid_depth", "max": cap})
+    if not depth_allows_child(depth, config):
+        return Refusal(DEPTH_LIMIT, {"limit": "depth", "depth": depth, "max": cap})
+    return None
+
+
 def depth_refusal(depth: int, config: Any = None) -> dict[str, Any] | None:
     """``None`` when a session at ``depth`` may spawn a child; else the structured refusal."""
     if depth_allows_child(depth, config):
@@ -198,13 +220,16 @@ __all__ = [
     "CLI_SPAWN_DEPTH_ENV",
     "DEFAULT_MAX_DEPTH",
     "DELEGATION_TOOLS",
+    "DEPTH_LIMIT",
     "DEPTH_RUNTIME_KEY",
+    "STEP_MODE_NO_CHILDREN",
     "capacity_refusal",
     "cli_spawn_depth_env",
     "depth_allows_child",
     "depth_refusal",
     "lineage_depth",
     "max_depth",
+    "may_delegate",
     "may_grant_delegation",
     "session_depth",
     "stored_depth",

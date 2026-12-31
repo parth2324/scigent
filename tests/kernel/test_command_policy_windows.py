@@ -126,13 +126,10 @@ def test_windows_deny_prefixes_from_environment() -> None:
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows system prefixes are only installed on Windows")
-def test_write_policy_denies_windows_system_tree(tmp_path: Path) -> None:
-    pol = fs_policy.WritePolicy(roots=(tmp_path.resolve(),), cwd=tmp_path.resolve())
+def test_windows_system_tree_is_a_protected_write_path(tmp_path: Path) -> None:
     sysroot = os.environ.get("SystemRoot", r"C:\Windows")
-    d = pol.check_write(str(Path(sysroot) / "System32" / "x.dll"))
-    assert not d.allow
-    assert "protected path" in d.reason
-    assert pol.check_write(str(tmp_path / "ok.txt")).allow
+    assert fs_policy.is_protected_write_path(str(Path(sysroot) / "System32" / "x.dll"))
+    assert not fs_policy.is_protected_write_path(str(tmp_path / "ok.txt"))
 
 
 # --- review follow-ups (TL-1 / KR-5) ---------------------------------------------------------
@@ -214,16 +211,6 @@ def test_absolute_delete_outside_root_or_recursive_still_denied(cmd: str) -> Non
     assert not evaluate_bash(cmd, allowed_roots=[ROOT]).allow, cmd
 
 
-def test_gate_passes_write_roots_to_command_policy(tmp_path: Path) -> None:
-    from scigent.kernel.gates import ToolGate
-
-    root = tmp_path.resolve()
-    gate = ToolGate(consequential=set(), write_policy=fs_policy.WritePolicy(roots=(root,), cwd=root))
-    if os.name == "nt":
-        assert gate.decide("Bash", {"command": f"del {root / 'out.txt'}"}).allow
-    assert not gate.decide("Bash", {"command": r"del C:\Windows\x.dll"}).allow
-
-
 def test_programdata_is_not_a_write_deny_prefix() -> None:
     env = {"ProgramData": r"D:\PD"}
     got = {os.path.normcase(str(p)) for p in fs_policy._windows_deny_prefixes(env)}
@@ -234,5 +221,4 @@ def test_programdata_is_not_a_write_deny_prefix() -> None:
 @pytest.mark.skipif(os.name != "nt", reason="Windows deny prefixes are only installed on Windows")
 def test_home_under_programdata_is_writable(tmp_path: Path) -> None:
     root = Path(os.path.realpath(r"C:\ProgramData")) / "scigent_test_home" / "TARASessions" / "s1"
-    pol = fs_policy.WritePolicy(roots=(root,), cwd=root)
-    assert pol.check_write(str(root / "out.txt")).allow
+    assert not fs_policy.is_protected_write_path(str(root / "out.txt"))

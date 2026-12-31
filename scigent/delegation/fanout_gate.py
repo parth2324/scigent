@@ -7,7 +7,7 @@ Pinned by ``scigent/delegation/WAVE2_INTERFACES.md`` (§5.C). Nothing here runs 
 Spike verdicts this module implements (``scigent_spikes.md``):
 
 * **S1c — PreToolUse is the authoritative gate.** ``can_use_tool`` is NOT called for auto-allowed
-  tools (Read/Glob/Grep, read-only Bash, Agent); PreToolUse fires for every call of every thread.
+  tools (``Agent``); PreToolUse fires for every call of every thread.
   So :meth:`FanoutGate.pre_tool_use` makes every allow/deny decision (coordinator allowlist,
   per-child scope, per-child ``ToolGate`` cheap layers, fork-subagent opt-in, seatbelts) and
   :meth:`FanoutGate.can_use_tool` re-checks the same verdict as a second layer only.
@@ -55,8 +55,6 @@ import concurrent.futures
 import dataclasses
 import functools
 import logging
-import os
-import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -66,8 +64,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from scigent.delegation.depth import _CAPACITY_HINT
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from scigent.tools.dispatch_binding import DispatchContext
     from scigent.delegation.fanout_bridge import FanoutBridge
+    from scigent.tools.dispatch_binding import DispatchContext
 
 __all__ = [
     "COORDINATOR_ALLOWED_TOOLS",
@@ -90,9 +88,6 @@ __all__ = [
     "DispatchSpec",
     "FanoutGate",
     "ToolUseBindingTable",
-    "flush_fence",
-    "flush_reconcile",
-    "session_tools_for_children",
 ]
 
 #: S1c: the only tool the coordinator's main thread may call.
@@ -190,10 +185,9 @@ class ChildGateEntry:
 
     child_session_id: str
     brief_id: str
-    #: The child's own ``ToolGate`` (``gates.ToolGate``; one instance per child: its own skill batch,
-    #: budget and Layer-0 write policy). Built by ``gates.build_child_tool_gate`` (workstream C).
+    #: The child's own ``ToolGate`` (``gates.ToolGate``; one instance per child: its own skill batch
+    #: and budget). Built by ``gates.build_child_tool_gate`` (workstream C).
     tool_gate: Any
-    allowed_builtin_tools: frozenset[str]
     allowed_mcp_tools: frozenset[str]  # bare scigent tool names
     dispatch: DispatchContext
     allow_fork_subagent: bool = False  # brief opted into ``context:"inherit"``
@@ -204,9 +198,6 @@ class ChildGateEntry:
     #: X3: this child's delegation depth (host = 0, so a delegate is >= 1), stored at its creation.
     #: Its ``delegate_*`` calls are admitted only while ``depth < max_delegation_depth``.
     depth: int = 1
-    #: The child's base directory (active dir, else scratchpad); its relative paths and path-less
-    #: searches resolve there, never the CLI's cwd. ``None`` (or no answer) keeps the CLI's cwd.
-    base_dir: Callable[[], str | None] | None = None
 
 
 class ToolUseBindingTable:
@@ -282,16 +273,6 @@ class ToolUseBindingTable:
 _POISONED = "\x00poisoned"
 
 
-def session_tools_for_children(child_builtin_scopes: Mapping[str, frozenset[str]]) -> list[str]:
-    """S1c: B's session ``tools`` = ``["Agent"]`` ∪ union of the children's builtin scopes, sorted
-    deterministically (it is part of B's options). ``SendMessage``/``TaskStop`` are never listed, and
-    MCP names are dropped (MCP tools come from ``mcp_servers``, not the session builtin list)."""
-    union: set[str] = set(COORDINATOR_ALLOWED_TOOLS)
-    for scope in child_builtin_scopes.values():
-        union.update(t for t in scope if t and not t.startswith("mcp__"))
-    return sorted(union - MAIN_THREAD_DENIED_TOOLS)
-
-
 def _deny(reason: str) -> dict[str, Any]:
     return {
         "hookSpecificOutput": {
@@ -330,51 +311,6 @@ def _default_nested_admission() -> str | None:
     return DENY_NO_CAPACITY if capacity_refusal() is not None else None
 
 
-# Q10 (code-dev): the global flush fence for builtin file / shell tools of EVERY persona. The ledger
-# owns the barrier, the fenced tool set and the refusal wording (``ledger.render_refusal``, its one
-# home); these helpers only call it. Free when code-dev never ran in this process: the barrier can only
-# be installed through the ledger module, so an unimported module means there is nothing to wait for.
-_LEDGER_MODULE = "scigent.code_dev.devd.ledger"
-#: Kept between the fence's own budget (``interfaces.BARRIER_TIMEOUT_HOOK_S``) plus the gate decision
-#: and the CLI hook timeout, so a slow fence leaves the gate time to word its own deny.
-_HOOK_MARGIN_S = 2.0
-_MIN_DECIDE_S = 0.5
-
-
-def _ledger() -> Any | None:
-    ledger = sys.modules.get(_LEDGER_MODULE)
-    return ledger if ledger is not None and ledger.get_barrier() is not None else None
-
-
-async def flush_fence(hook_input: Any) -> dict[str, Any] | None:
-    """``None`` to proceed, else the PreToolUse deny of a failed or timed-out flush fence. Never raises."""
-    try:
-        ledger = _ledger()
-        if ledger is None or not isinstance(hook_input, Mapping):
-            return None
-        return await ledger.pre_tool_use_fence(hook_input)
-    except asyncio.CancelledError:
-        raise
-    except Exception:  # noqa: BLE001 - the fence must never block every persona; fail open, loudly
-        logger.exception("fan-out gate: flush fence failed; the call proceeds unfenced")
-        return None
-
-
-async def flush_reconcile(hook_input: Any) -> None:
-    """After a builtin that may have changed disk: let the code-dev buffer re-stat (off the loop)."""
-    try:
-        ledger = _ledger()
-        if ledger is None or not isinstance(hook_input, Mapping):
-            return
-        if str(hook_input.get("tool_name") or "") not in ledger.MUTATING_BUILTINS:
-            return
-        await asyncio.to_thread(ledger.post_tool_use_reconcile, hook_input)
-    except asyncio.CancelledError:
-        raise
-    except Exception:  # noqa: BLE001
-        logger.exception("fan-out gate: post-tool reconcile failed")
-
-
 @dataclass(frozen=True)
 class _Verdict:
     """The PreToolUse verdict recorded for one tool_use id (re-checked by can_use_tool and MCP)."""
@@ -384,49 +320,6 @@ class _Verdict:
     allow: bool
     reason: str = ""
     child_session_id: str | None = None
-    #: The base relative paths resolved against (the child's base dir, else the hook's ``cwd``), so the
-    #: second layer resolves the same paths.
-    cwd: str | None = None
-
-
-#: Path-carrying argument of each builtin the child gate judges by location.
-_PATH_ARGS = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path", "Read": "file_path"}
-_ROOT_ARGS = {"Glob": "path", "Grep": "path"}
-#: Builtins the CLI runs without asking ``can_use_tool``: only PreToolUse can rewrite their input.
-_AUTO_ALLOWED = frozenset({"Read", "Glob", "Grep"})
-
-
-def _resolve_against_cwd(tool: str, tool_input: Mapping[str, Any], cwd: Any) -> dict[str, Any]:
-    """``tool_input`` (copied) with its relative path, or a search's omitted root, made absolute against ``cwd``.
-
-    ``cwd`` is the child's base dir (the call is rewritten to match), else the CLI's own cwd from the
-    hook input, so the gate judges the path the tool will actually touch."""
-    args = dict(tool_input)
-    if not isinstance(cwd, str) or not os.path.isabs(cwd):
-        return args
-    key = _PATH_ARGS.get(tool) or _ROOT_ARGS.get(tool)
-    if key is None:
-        return args
-    raw = args.get(key)
-    if raw is None or raw == "":
-        if tool in _ROOT_ARGS:
-            args[key] = cwd  # an omitted search root is the CLI's cwd
-        return args
-    if isinstance(raw, str) and not raw.startswith("~") and not os.path.isabs(raw):
-        args[key] = os.path.join(cwd, raw)
-    return args
-
-
-def _child_base(entry: ChildGateEntry) -> str | None:
-    """The child's absolute base dir, or ``None`` (unwired, unset or unreadable)."""
-    if entry.base_dir is None:
-        return None
-    try:
-        base = entry.base_dir()
-    except Exception:  # noqa: BLE001 — an unreadable base keeps the CLI's cwd
-        logger.warning("fan-out gate: base dir of %s unreadable", entry.child_session_id, exc_info=True)
-        return None
-    return base if isinstance(base, str) and os.path.isabs(base) else None
 
 
 class FanoutGate:
@@ -526,24 +419,15 @@ class FanoutGate:
         """Authoritative verdict (S1c). Order: record T→X; main thread → policy (coordinator allowlist
         / host Agent check, brief claim, ``bridge.handle_hook`` for the ``BRIEF`` join + dedup, then
         ``updatedInput`` from :class:`DispatchSpec`); subagent → bridge join (unbound → deny), host-only
-        / ``Agent`` / ``delegate_*`` deny, scope check, seatbelt, ``tool_gate`` cheap layers (Layer 0
-        write policy, soul check), then ``bridge.handle_hook`` for the activity beat.
+        / ``Agent`` / ``delegate_*`` deny, scope check, seatbelt, ``tool_gate`` cheap layers (precheck,
+        soul check), then ``bridge.handle_hook`` for the activity beat.
         Returns a PreToolUse hook output (``hookSpecificOutput`` deny / allow+updatedInput / ``{}``).
         Never raises; exceeding ``decide_budget_s`` denies."""
         tid = tool_use_id or (hook_input.get("tool_use_id") if isinstance(hook_input, Mapping) else None)
         agent_id = hook_input.get("agent_id") if isinstance(hook_input, Mapping) else None
         tool = str(hook_input.get("tool_name") or "") if isinstance(hook_input, Mapping) else ""
-        # Q10: the flush fence runs first (bounded by its own hook budget); the decision then gets
-        # what is left of the CLI hook timeout, so the gate (not the CLI) still words any deny.
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        fenced = await flush_fence(hook_input)
-        if fenced is not None:
-            return self._denied(tid, agent_id, tool, _deny_reason(fenced) or DENY_GATE_ERROR)
-        left = PRE_TOOL_USE_HOOK_TIMEOUT_S - _HOOK_MARGIN_S - (loop.time() - started)
-        budget = min(self._budget_s, max(_MIN_DECIDE_S, left))
         try:
-            return await asyncio.wait_for(self._pre_tool_use(hook_input, tid, agent_id, tool), budget)
+            return await asyncio.wait_for(self._pre_tool_use(hook_input, tid, agent_id, tool), self._budget_s)
         except TimeoutError:
             logger.warning(
                 "fan-out gate: PreToolUse for %s (%s, agent %s) exceeded %.1fs; denied",
@@ -657,28 +541,15 @@ class FanoutGate:
                 return self._denied(tid, agent_id, tool, breach, sid)
         if entry.tool_gate is None or not callable(getattr(entry.tool_gate, "cheap_decide", None)):
             return self._denied(tid, agent_id, tool, DENY_GATE_ERROR, sid)
-        cwd = hook_input.get("cwd")
-        base = _child_base(entry)
-        cwd = base or (cwd if isinstance(cwd, str) else None)
-        gate_args = _resolve_against_cwd(tool, tool_input, cwd)
-        decision = await self._run_in_child(entry, entry.tool_gate.cheap_decide, tool, gate_args, _pool="cheap")
+        decision = await self._run_in_child(entry, entry.tool_gate.cheap_decide, tool, dict(tool_input), _pool="cheap")
         if not getattr(decision, "allow", False):
             return self._denied(tid, agent_id, tool, getattr(decision, "message", "") or DENY_GATE_ERROR, sid)
         beat = self._bridge.handle_hook(hook_input, tid)
         refused = _deny_reason(beat)
         if refused is not None:
             return self._denied(tid, agent_id, tool, refused, sid)
-        self._record(tid, _Verdict(agent_id, tool, True, child_session_id=sid, cwd=cwd))
-        if base and tool in _AUTO_ALLOWED and gate_args != dict(tool_input):
-            # An auto-allowed read never reaches can_use_tool, so the hook alone points it at the child's base.
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "updatedInput": gate_args,
-                }
-            }
-        return {}  # no opinion: the CLI's own permission flow (can_use_tool for non-auto tools) follows
+        self._record(tid, _Verdict(agent_id, tool, True, child_session_id=sid))
+        return {}  # no opinion: the CLI's own permission flow (can_use_tool) follows
 
     async def _await_join(self, agent_id: str, tid: str) -> Any:
         """``bridge.check_tool_call``, re-polled for up to ``join_wait_s`` while the agent is merely
@@ -705,9 +576,7 @@ class FanoutGate:
             if bare.startswith("delegate_"):
                 return self._delegation_reason(entry, bare)
             return None if bare in entry.allowed_mcp_tools else DENY_OUT_OF_SCOPE
-        if tool in self._host_only:
-            return DENY_HOST_ONLY
-        return None if tool in entry.allowed_builtin_tools else DENY_OUT_OF_SCOPE
+        return DENY_HOST_ONLY if tool in self._host_only else DENY_OUT_OF_SCOPE
 
     def _delegation_reason(self, entry: ChildGateEntry, bare: str) -> str | None:
         """X3 (replaces the one-level deny): granted to this child, then depth < max, then capacity."""
@@ -731,19 +600,17 @@ class FanoutGate:
         return refused or None
 
     def _may_delegate_reason(self, child_session_id: str, depth: int) -> str | None:
-        """The one delegation rule (``code_dev.workspace.depth.may_delegate``): the child's effective
+        """The one delegation rule (``delegation.depth.may_delegate``): the child's effective
         autonomy mode first (mode 0 never delegates, Q5), then the depth cap. The depth is the gate
         entry's (stored at creation, ``delegation.depth``); the mode is ``runtime.autonomy``'s. A
         broken mode store admits (the depth check above and the spawn entry still apply)."""
+        from scigent.delegation.depth import STEP_MODE_NO_CHILDREN, may_delegate
         from scigent.runtime import autonomy
 
         try:
-            from scigent.code_dev.interfaces import STEP_MODE_NO_CHILDREN
-            from scigent.code_dev.workspace.depth import may_delegate
-
             res = autonomy.resolve(child_session_id)
             mode = res.mode if res.configured else None
-            refusal = may_delegate(None, {"max_delegation_depth": self._max_depth}, mode, observed_depth=depth)
+            refusal = may_delegate(depth, {"max_delegation_depth": self._max_depth}, mode)
         except Exception:  # noqa: BLE001
             logger.warning("fan-out gate: delegation policy failed for %s; admitting", child_session_id, exc_info=True)
             return None
@@ -812,12 +679,11 @@ class FanoutGate:
             if entry is None or entry.tool_gate is None:
                 return PermissionResultDeny(message=DENY_UNBOUND)
             batch = self._batches.batch_for(sid, entry.tool_gate)
-            gate_args = _resolve_against_cwd(tool_name, tool_input or {}, recorded.cwd)
-            decision = await self._run_in_child(entry, entry.tool_gate.decide, tool_name, gate_args, _skill_batch=batch)
+            decision = await self._run_in_child(
+                entry, entry.tool_gate.decide, tool_name, dict(tool_input or {}), _skill_batch=batch
+            )
             if not getattr(decision, "allow", False):
                 return PermissionResultDeny(message=getattr(decision, "message", "") or DENY_GATE_ERROR)
-            if gate_args != dict(tool_input or {}):
-                return PermissionResultAllow(updated_input=gate_args)  # the path the gate judged
             return PermissionResultAllow()
         except Exception:  # noqa: BLE001 — fail closed
             logger.exception(

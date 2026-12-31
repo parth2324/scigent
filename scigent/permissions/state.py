@@ -76,7 +76,7 @@ class ToolGrant:
 
 @dataclass(frozen=True, slots=True)
 class ContractRow:
-    """A stored access contract (:mod:`scigent.permissions.access`); ``owner`` is a session or project id."""
+    """A stored access contract (:mod:`scigent.workspace.access`); ``owner`` is a session or project id."""
 
     owner: str
     logical: str
@@ -176,6 +176,7 @@ class PermissionState:
         self._lock = threading.RLock()
         self._stamp: tuple[int, int] | None = None
         self._doc: dict[str, Any] = self._empty()
+        self._revision = 0
 
     @classmethod
     def memory(cls, *, clock: Callable[[], float] = time.time) -> PermissionState:
@@ -195,7 +196,7 @@ class PermissionState:
         try:
             st = self.path.stat()
         except FileNotFoundError:
-            self._stamp, self._doc = None, self._empty()
+            self._replace(None, self._empty())
             return self._doc
         except OSError:
             logger.warning("permissions: cannot stat %s", self.path, exc_info=True)
@@ -214,11 +215,24 @@ class PermissionState:
                 rows = raw.get(key)
                 if isinstance(rows, list):
                     doc[key] = [r for r in rows if isinstance(r, Mapping)]
-        self._stamp, self._doc = stamp, doc
+        self._replace(stamp, doc)
         return doc
+
+    def _replace(self, stamp: tuple[int, int] | None, doc: dict[str, Any]) -> None:
+        if doc != self._doc:
+            self._revision += 1
+        self._stamp, self._doc = stamp, doc
+
+    @property
+    def revision(self) -> int:
+        """A counter bumped whenever the stored document changes (a write here or an edit of the file)."""
+        with self._lock:
+            self._load()
+            return self._revision
 
     def _save(self, doc: dict[str, Any]) -> None:
         doc = {**doc, "requests": self._pruned(doc.get("requests", []))}
+        self._revision += 1
         if self.path is None:
             self._doc = doc
             return

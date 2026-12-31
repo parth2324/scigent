@@ -143,9 +143,9 @@ def test_soul_is_stripped_and_split_is_exact() -> None:
 
 
 def test_project_access_paths_end_the_prompt(monkeypatch) -> None:
-    from scigent.permissions import access
-    from scigent.permissions.access import AccessResolver
     from scigent.permissions.state import ContractRow, PermissionState
+    from scigent.workspace import access
+    from scigent.workspace.access import AccessResolver
 
     state = PermissionState(None)
     state.put_contract(ContractRow("7", "/data/study", True, 1.0, "project"))
@@ -163,9 +163,9 @@ def test_project_access_paths_end_the_prompt(monkeypatch) -> None:
 
 
 def test_access_paths_are_the_sessions_effective_contracts(monkeypatch) -> None:
-    from scigent.permissions import access
-    from scigent.permissions.access import AccessResolver
     from scigent.permissions.state import ContractRow, PermissionState
+    from scigent.workspace import access
+    from scigent.workspace.access import AccessResolver
 
     lab, run1, extra = (os.path.normpath(p) for p in ("/data/lab", "/data/lab/run1", "/data/extra"))
     state = PermissionState(None)
@@ -179,6 +179,19 @@ def test_access_paths_are_the_sessions_effective_contracts(monkeypatch) -> None:
     assert set(pa.render_access_paths("host").splitlines()) == {f"- {lab} (read-write)", f"- {extra} (read)"}
     res.narrow_child("child", [(run1, False)])
     assert pa.render_access_paths("child") == f"- {run1} (read)"
+
+
+def test_access_paths_name_the_active_directory_but_not_the_scratchpad(monkeypatch, tmp_path) -> None:
+    from scigent.permissions.state import PermissionState
+    from scigent.workspace import access
+    from scigent.workspace.access import AccessResolver
+
+    repo, pad = str(tmp_path / "repo"), str(tmp_path / "pad")
+    res = AccessResolver(
+        PermissionState(None), ancestors=lambda _s: [], active_dir_of=lambda _s: repo, scratchpad_of=lambda _s: pad
+    )
+    monkeypatch.setattr(access, "resolver", lambda *_a, **_k: res)
+    assert pa.render_access_paths("s") == f"- {os.path.normpath(repo)} (read-write, active directory)"
 
 
 def test_cached_prompt_picks_up_contract_changes_in_l10(monkeypatch) -> None:

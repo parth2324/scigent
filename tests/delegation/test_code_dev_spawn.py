@@ -1,13 +1,13 @@
 """Delegation with a fixed child active directory and a ChildContract (owner decisions Q2, Q4, Q5; X3).
 
 * children inherit the parent's active directory and can only narrow it; beyond it a child reaches only
-  as far as the parent's own reach (``permissions.access``); refusals are synchronous;
+  as far as the parent's own reach (``workspace.access``); refusals are synchronous;
 * a ``contract`` narrows the child's inherited access contracts and never widens them;
-* the spawn gate is ``code_dev.workspace.depth.may_delegate`` fed by ``delegation.depth.session_depth``
+* the spawn gate is ``delegation.depth.may_delegate`` fed by ``delegation.depth.session_depth``
   and ``runtime.autonomy.effective_mode``; mode 0 refuses every spawn;
 * a code-dev persona child never takes the legacy rail (a ``delegate_task`` is a B fan-out of width 1);
   any other child keeps its rail and carries its directory and contract there;
-* the child's directory is stored on its row, bound in its dispatch Context and shown in its brief.
+* the child's directory is stored on its row and bound in its dispatch Context.
 
 Mocks only: no model, no CLI, no fan-out process.
 """
@@ -22,17 +22,15 @@ from typing import Any
 
 import pytest
 
-from scigent.code_dev import session_dir
-from scigent.code_dev.interfaces import ActiveDir
-from scigent.code_dev.workspace import context as ad_context
-from scigent.code_dev.workspace.active_dir import make_active_dir
 from scigent.delegation import spawn
-from scigent.delegation.child_contract import ChildContract
-from scigent.permissions import access
-from scigent.permissions.access import AccessResolver
-from scigent.tools import delegation as delegation_tools
+from scigent.delegation.child_contract import ChildContract, ChildContractError
 from scigent.permissions.state import PermissionState
 from scigent.runtime import autonomy
+from scigent.tools import delegation as delegation_tools
+from scigent.workspace import access
+from scigent.workspace import context as ad_context
+from scigent.workspace.access import AccessResolver
+from scigent.workspace.active_dir import ActiveDir, make_active_dir
 
 PARENT = "parent-session"
 
@@ -44,23 +42,17 @@ def tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _install_rows(rows: dict[str, dict[str, Any]]) -> None:
-    session_dir.install(session_dir.SessionDirectory(rows.get, ttl_s=0.0))
-
-
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch: pytest.MonkeyPatch) -> Any:
-    prev = session_dir.install(session_dir.SessionDirectory(lambda _sid: None, ttl_s=0.0))
+def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
+    _reach(monkeypatch)
     monkeypatch.setattr(spawn, "_delegation_depth", lambda ctx: 0)
     monkeypatch.setenv("SCIGENT_FANOUT_MODE", "fresh")
-    yield
-    session_dir.install(prev)
 
 
 @pytest.fixture
-def code_parent(tree: Path) -> Path:
+def code_parent(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tree / "root"
-    _install_rows({PARENT: {"active_dir": str(root)}})
+    _reach(monkeypatch, {PARENT: str(root)})
     return root
 
 
@@ -118,76 +110,85 @@ def _capture_submit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 # -- the child's starting directory -----------------------------------------------------------
 
 
+def _for(requested: Any, contract: Any = None) -> tuple[ActiveDir | None, dict[str, Any] | None]:
+    """``(child_dir, refusal)`` of one brief's ``active_dir`` (and ``contract``)."""
+    try:
+        got = ChildContract.for_child(PARENT, active_dir=requested, contract=contract)
+    except ChildContractError as exc:
+        return None, exc.refusal()
+    return (got.active_dir if got is not None else None), None
+
+
 def test_without_a_parent_dir_a_child_takes_only_a_folder_in_the_parent_reach(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     res = _reach(monkeypatch)
-    assert spawn._child_active_dir(_ctx(), "") == (None, None, None)
-    assert spawn._child_active_dir(_ctx(), "sub")[2]["error"] == "INVALID_PATH"
-    _child, _parent, refused = spawn._child_active_dir(_ctx(), str(tree / "outside"))
+    assert _for("") == (None, None)
+    assert ChildContract.for_child(PARENT) is None  # nothing to fix
+    assert _for("sub")[1]["error"] == "INVALID_PATH"
+    _child, refused = _for(str(tree / "outside"))
     assert refused is not None and refused["error"] == "OUTSIDE_PARENT_SCOPE" and refused["hint"]
     res.grant("session", PARENT, str(tree / "outside"), write=False, granted_by="user")
-    child, parent, refused = spawn._child_active_dir(_ctx(), str(tree / "outside"))
-    assert refused is None and parent is None and child.key == make_active_dir(str(tree / "outside")).key
+    child, refused = _for(str(tree / "outside"))
+    assert refused is None and child.key == make_active_dir(str(tree / "outside")).key
 
 
 def test_default_inherits_the_parent_directory(code_parent: Path) -> None:
-    child, parent, refused = spawn._child_active_dir(_ctx(), "")
+    child, refused = _for("")
     assert refused is None
     assert isinstance(child, ActiveDir) and child.key == make_active_dir(str(code_parent)).key
-    assert parent.key == child.key
 
 
 def test_a_subdirectory_narrows(code_parent: Path) -> None:
-    child, _parent, refused = spawn._child_active_dir(_ctx(), "sub/deep")
+    child, refused = _for("sub/deep")
     assert refused is None
     assert child.key == make_active_dir(str(code_parent / "sub" / "deep")).key
 
 
 @pytest.mark.parametrize("requested", ["../x", "..", "../outside", "../../outside"])
 def test_dotdot_beyond_the_parent_privileges_is_refused(code_parent: Path, requested: str) -> None:
-    child, _parent, refused = spawn._child_active_dir(_ctx(), requested)
+    child, refused = _for(requested)
     assert child is None
     assert refused is not None and refused["error"] == "OUTSIDE_PARENT_SCOPE" and refused["hint"]
 
 
 def test_dotdot_into_a_parent_contract_folder_is_allowed(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     outside = make_active_dir(str(tree / "outside"))
-    _reach(monkeypatch).grant("session", PARENT, outside.logical, write=False, granted_by="user")
-    _install_rows({PARENT: {"active_dir": str(tree / "root")}})
-    child, _parent, refused = spawn._child_active_dir(_ctx(), "../outside")
+    _reach(monkeypatch, {PARENT: str(tree / "root")}).grant(
+        "session", PARENT, outside.logical, write=False, granted_by="user"
+    )
+    child, refused = _for("../outside")
     assert refused is None and child.key == outside.key
 
 
 def test_a_missing_directory_is_refused(code_parent: Path) -> None:
-    _child, _parent, refused = spawn._child_active_dir(_ctx(), "nope")
+    _child, refused = _for("nope")
     assert refused is not None and refused["error"] == "INVALID_PATH"
 
 
-def test_child_brief_line_is_the_turn_context_line(code_parent: Path) -> None:
-    child, parent, _ = spawn._child_active_dir(_ctx(), "sub")
-    line = spawn._child_dir_brief_line({"child_active_dir": child, "parent_active_dir": parent}, "delegated_worker")
-    assert line == f"Active directory: {child.logical} (inside parent's ./sub)"
-    assert spawn._child_dir_brief_line({}, "delegated_worker") is None
+def test_relative_contract_paths_join_the_child_directory(code_parent: Path) -> None:
+    got = ChildContract.for_child(PARENT, active_dir="sub", contract={"access": [{"path": "data", "access": "read"}]})
+    assert got is not None and got.access == ((os.path.join(str(code_parent / "sub"), "data"), "read"),)
+    assert _for("", {"access": "x"})[1]["error"] == "invalid_contract"
 
 
 # -- the spawn gate -------------------------------------------------------------------------------
 
 
 def test_spawn_gate_calls_may_delegate_with_session_depth_and_effective_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scigent.code_dev.workspace import depth as cd_depth
+    from scigent.delegation import depth as d
 
     seen: dict[str, Any] = {}
 
-    def may_delegate(row: Any, config: Any, mode: Any, *, observed_depth: Any = None) -> Any:
-        seen.update(row=row, mode=mode, observed_depth=observed_depth)
+    def may_delegate(depth: Any, config: Any, mode: Any) -> Any:
+        seen.update(depth=depth, mode=mode)
         return None
 
     monkeypatch.setattr(spawn, "_delegation_depth", lambda ctx: 2)
     monkeypatch.setattr(autonomy, "effective_mode", lambda sid, **kw: 1)
-    monkeypatch.setattr(cd_depth, "may_delegate", may_delegate)
+    monkeypatch.setattr(d, "may_delegate", may_delegate)
     assert spawn._spawn_gate(_ctx(), SimpleNamespace(max_delegation_depth=3)) == (2, None)
-    assert seen == {"row": {"session_id": PARENT}, "mode": 1, "observed_depth": 2}
+    assert seen == {"depth": 2, "mode": 1}
 
 
 def test_mode_zero_refuses_every_spawn(monkeypatch: pytest.MonkeyPatch, code_parent: Path) -> None:
@@ -248,7 +249,7 @@ def test_background_task_is_a_width_one_fanout_inheriting_the_dir(
     (call,) = seen
     ((idx, _brief, scope, route),) = call["routed"]
     assert idx == 0 and route.route == "fanout" and call.get("nested", False) is False
-    assert scope["child_active_dir"].key == make_active_dir(str(code_parent)).key
+    assert scope["child_contract"].active_dir.key == make_active_dir(str(code_parent)).key
 
 
 def test_foreground_task_runs_as_a_synchronous_fanout(monkeypatch: pytest.MonkeyPatch, code_parent: Path) -> None:
@@ -264,7 +265,7 @@ def test_foreground_task_runs_as_a_synchronous_fanout(monkeypatch: pytest.Monkey
     result = _call_task("t", background=False, active_dir="sub")
     assert result == {"ok": True, "child_session_id": "c0"}
     ((_idx, _brief, scope, _route),) = seen[0]["routed"]
-    assert scope["child_active_dir"].key == make_active_dir(str(code_parent / "sub")).key
+    assert scope["child_contract"].active_dir.key == make_active_dir(str(code_parent / "sub")).key
 
 
 def test_legacy_fanout_mode_refuses_code_dev_delegation(monkeypatch: pytest.MonkeyPatch, code_parent: Path) -> None:
@@ -303,7 +304,7 @@ def test_parallel_refuses_bad_dirs_per_brief_and_routes_the_rest(
     assert envelope["ok"] is True and envelope["n_launched"] == 2
     assert [r["brief_index"] for r in envelope["refusals"]] == [0]
     assert envelope["refusals"][0]["error"] == "OUTSIDE_PARENT_SCOPE"
-    dirs = {idx: scope["child_active_dir"].key for idx, _b, scope, _r in seen[0]["routed"]}
+    dirs = {idx: scope["child_contract"].active_dir.key for idx, _b, scope, _r in seen[0]["routed"]}
     assert dirs == {1: make_active_dir(str(code_parent / "sub")).key, 2: make_active_dir(str(code_parent)).key}
 
 
@@ -332,9 +333,9 @@ def test_a_non_code_child_carries_its_dir_and_contract_on_the_legacy_rail(
     assert _call_task("t", background=False, active_dir="sub", contract=contract)["ok"] is True
     assert _call_parallel([{"task": "a", "contract": contract}])["n_launched"] == 1
     inline, parallel = seen
-    assert inline["child_dir"].key == make_active_dir(str(code_parent / "sub")).key
-    assert inline["contract"] == ChildContract(access=((os.path.join(str(code_parent / "sub"), "data"), "read"),))
-    assert parallel["child_dir"].key == make_active_dir(str(code_parent)).key
+    assert inline["contract"].active_dir.key == make_active_dir(str(code_parent / "sub")).key
+    assert inline["contract"].access == ((os.path.join(str(code_parent / "sub"), "data"), "read"),)
+    assert parallel["contract"].active_dir.key == make_active_dir(str(code_parent)).key
     assert parallel["contract"].access == ((os.path.join(str(code_parent), "data"), "read"),)
 
 
@@ -364,10 +365,10 @@ def test_a_contract_only_narrows_the_child_reach(tree: Path, monkeypatch: pytest
     for name in ("root", "outside"):
         res.grant("session", PARENT, str(tree / name), write=True, granted_by="user")
     narrow = {"access": [{"path": str(tree / "root" / "sub"), "access": "read"}, {"path": str(tree), "access": "read"}]}
-    ChildContract.parse(narrow).apply("child")
+    ChildContract.parse(narrow).bind(object(), "child")
     keys = {(c.logical, c.write) for c in res.effective_contracts("child")}
     assert keys == {(str(tree / "root" / "sub"), False), (str(tree / "root"), False), (str(tree / "outside"), False)}
-    ChildContract().apply("child2")  # empty: nothing recorded, the child inherits everything
+    ChildContract().bind(object(), "child2")  # empty: nothing recorded, the child inherits everything
     assert res._state.narrowing("child2") is None  # noqa: SLF001
 
 
@@ -389,7 +390,7 @@ def test_child_dispatch_context_binds_the_child_directory(tree: Path) -> None:
     assert plain_seen is None  # a non-code child never inherits the delegating host's directory
 
 
-def test_persist_child_active_dir_writes_the_row_column(tree: Path) -> None:
+def test_bind_writes_the_row_column(tree: Path) -> None:
     calls: list[tuple[str, str, str]] = []
 
     class DB:
@@ -397,12 +398,12 @@ def test_persist_child_active_dir_writes_the_row_column(tree: Path) -> None:
             calls.append(("active_dir", sid, logical))
 
     child_dir = make_active_dir(str(tree / "root" / "sub"))
-    spawn._persist_child_active_dir(DB(), "c1", child_dir)
+    ChildContract(active_dir=child_dir).bind(DB(), "c1")
     assert calls == [("active_dir", "c1", child_dir.logical)]
-    spawn._persist_child_active_dir(object(), "c2", child_dir)  # no column yet: in-process binding only
+    ChildContract(active_dir=child_dir).bind(object(), "c2")  # no column yet: in-process binding only
 
 
-def test_bind_child_reach_stores_the_dir_and_the_narrowing(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bind_stores_the_dir_and_the_narrowing(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     res = _reach(monkeypatch)
     stored: list[tuple[str, str]] = []
 
@@ -411,15 +412,15 @@ def test_bind_child_reach_stores_the_dir_and_the_narrowing(tree: Path, monkeypat
             stored.append((sid, logical))
 
     child_dir = make_active_dir(str(tree / "root"))
-    spawn._bind_child_reach(DB(), "child", child_dir, ChildContract(access=((str(tree / "root"), "read"),)))
+    ChildContract(active_dir=child_dir, access=((str(tree / "root"), "read"),)).bind(DB(), "child")
     assert stored == [("child", child_dir.logical)]
     assert [n.logical for n in res._state.narrowing("child")] == [str(tree / "root")]  # noqa: SLF001
 
 
-def test_persist_child_active_dir_raises_when_the_row_refuses(tree: Path) -> None:
+def test_bind_raises_when_the_row_refuses(tree: Path) -> None:
     class DB:
         def set_session_active_dir(self, sid: str, logical: str) -> None:
             raise ValueError("outside parent")
 
     with pytest.raises(ValueError):
-        spawn._persist_child_active_dir(DB(), "c1", make_active_dir(str(tree / "root")))
+        ChildContract(active_dir=make_active_dir(str(tree / "root"))).bind(DB(), "c1")

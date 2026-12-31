@@ -17,13 +17,13 @@ from typing import Any
 
 import pytest
 
-from scigent.tools import mcp_server as ms
-from scigent.tools.dispatch_binding import DispatchContext
 from scigent.kernel.gates import GateDecision, build_can_use_tool
 from scigent.model.providers.claude_code import WorkerSession
 from scigent.permissions.broker import BrokerPorts, GateBinding, PermissionBroker
 from scigent.permissions.state import PermissionState
 from scigent.tools import batch as B
+from scigent.tools import mcp_server as ms
+from scigent.tools.dispatch_binding import DispatchContext
 from scigent.tools.registry import get_tools_registry
 
 # -- fixtures ------------------------------------------------------------------------------------------
@@ -221,24 +221,30 @@ async def test_raising_tool_is_an_error_step() -> None:
 # -- the decision path is the direct one ---------------------------------------------------------------
 
 
+def _refuse_find(name: str, args: dict[str, Any]) -> None:
+    """A gate policy that refuses one shell command (the denial source does not matter, only its path)."""
+    if name == "contract_bash" and str(args.get("command", "")).startswith("find "):
+        raise PermissionError("bash: find is refused here")
+
+
 async def test_gate_denied_sub_call_is_denied_exactly_as_a_direct_call() -> None:
-    """A code-dev ``bash`` walking a FUSE mount: the gate's Layer 0a refuses it directly and in a batch."""
+    """A ``bash`` the gate refuses is refused the same way directly and in a batch."""
     log: list[str] = []
-    gate = _gate()
+    gate = _gate(tool_precheck=_refuse_find)
     args = {"command": "find /dbfs -name x"}
-    direct = await gate("mcp__scigent_tools__bash", args, None)
+    direct = await gate("mcp__scigent_tools__contract_bash", args, None)
     assert type(direct).__name__ == "PermissionResultDeny"
 
     captured: list = []
     tools = _tools(
-        [_spec("bash", _recorder(log, "bash")), _spec("code_read", _recorder(log, "code_read"))],
+        [_spec("contract_bash", _recorder(log, "contract_bash")), _spec("contract_read", _recorder(log, "contract_read"))],
         decide_tool=_worker(gate, captured).decide_as_direct,
     )
-    out = await tools["batch"].handler({"steps": [{"tool": "bash", "args": args}, {"tool": "code_read"}]})
+    out = await tools["batch"].handler({"steps": [{"tool": "contract_bash", "args": args}, {"tool": "contract_read"}]})
     rows = _body(out)["results"]
     assert rows[0]["status"] == "error" and rows[0]["result"] == direct.message
     assert rows[1]["status"] == "skipped" and log == []  # denied call never ran; stop skipped the rest
-    assert captured == [("bash", direct.message, False)]  # the denial reached capture like a direct deny
+    assert captured == [("contract_bash", direct.message, False)]  # the denial reached capture like a direct deny
 
 
 def _broker(mode: int | None) -> GateBinding:
@@ -250,22 +256,22 @@ async def test_autonomy_mode_0_is_the_same_for_batched_and_direct_calls() -> Non
     log: list[str] = []
     gate = _gate(permission_broker=_broker(0))
     spawn_direct = await gate("mcp__scigent_tools__delegate_task", {"task": "t"}, None)
-    shell_direct = await gate("mcp__scigent_tools__bash", {"command": "make"}, None)
-    read_direct = await gate("mcp__scigent_tools__code_read", {"path": "a.py"}, None)
+    shell_direct = await gate("mcp__scigent_tools__contract_bash", {"command": "make"}, None)
+    read_direct = await gate("mcp__scigent_tools__contract_read", {"path": "a.py"}, None)
     assert type(spawn_direct).__name__ == "PermissionResultDeny"  # mode 0 never spawns
     assert type(shell_direct).__name__ == "PermissionResultDeny"  # an ask with no UI attached is denied
     assert type(read_direct).__name__ == "PermissionResultAllow"
 
     tools = _tools(
-        [_spec(n, _recorder(log, n)) for n in ("delegate_task", "bash", "code_read")],
+        [_spec(n, _recorder(log, n)) for n in ("delegate_task", "contract_bash", "contract_read")],
         decide_tool=_worker(gate).decide_as_direct,
     )
     out = await tools["batch"].handler(
         {
             "steps": [
                 {"tool": "delegate_task", "args": {"task": "t"}},
-                {"tool": "bash", "args": {"command": "make"}},
-                {"tool": "code_read", "args": {"path": "a.py"}},
+                {"tool": "contract_bash", "args": {"command": "make"}},
+                {"tool": "contract_read", "args": {"path": "a.py"}},
             ],
             "on_error": "continue",
         }
@@ -273,7 +279,7 @@ async def test_autonomy_mode_0_is_the_same_for_batched_and_direct_calls() -> Non
     rows = _body(out)["results"]
     assert [r["status"] for r in rows] == ["error", "error", "ok"]
     assert rows[0]["result"] == spawn_direct.message and rows[1]["result"] == shell_direct.message
-    assert log == ["code_read"]
+    assert log == ["contract_read"]
 
 
 async def test_broker_updated_input_replaces_the_arguments() -> None:
@@ -291,10 +297,10 @@ async def test_broker_updated_input_replaces_the_arguments() -> None:
 
     seen: list[dict] = []
     tools = _tools(
-        [_spec("bash", lambda **kw: seen.append(kw) or {"ok": True})],
+        [_spec("contract_bash", lambda **kw: seen.append(kw) or {"ok": True})],
         decide_tool=_worker(_gate(permission_broker=AskBinding())).decide_as_direct,
     )
-    out = await tools["batch"].handler({"steps": [{"tool": "bash", "args": {"command": "make"}}]})
+    out = await tools["batch"].handler({"steps": [{"tool": "contract_bash", "args": {"command": "make"}}]})
     assert _body(out)["n_ok"] == 1 and seen == [{"command": "make test"}]
 
 
@@ -384,11 +390,10 @@ async def test_denied_tools_are_refused_for_batch_and_direct() -> None:
 
 
 async def test_flush_barrier_is_honoured_for_an_external_tool_in_a_batch(tmp_path: Path) -> None:
-    from scigent.code_dev import interfaces as ifc
-    from scigent.code_dev.buffer.types import FlushOutcome
-    from scigent.code_dev.devd import ledger as L
-    from scigent.code_dev.devd.ledger import Barrier, Ledger
-    from scigent.code_dev.interfaces import ActiveDir
+    from scigent.workspace import ledger as L
+    from scigent.workspace.active_dir import ActiveDir, dir_key
+    from scigent.workspace.buffer.types import FlushOutcome
+    from scigent.workspace.ledger import Barrier, Ledger
 
     def flush(path: str, fn: object) -> FlushOutcome:
         return FlushOutcome(path, "failed", 1, error="PermissionError: locked")
@@ -399,7 +404,7 @@ async def test_flush_barrier_is_honoured_for_an_external_tool_in_a_batch(tmp_pat
     try:
         ledger.enqueue(str(tmp_path / "a.py"), lambda: b"x")
         real = str(tmp_path)
-        ad = ActiveDir(logical=real, real=real, key=ifc.dir_key(real))
+        ad = ActiveDir(logical=real, real=real, key=dir_key(real))
         log: list[str] = []
 
         async def decide(name: str, args: dict) -> tuple[str | None, dict]:
@@ -413,15 +418,15 @@ async def test_flush_barrier_is_honoured_for_an_external_tool_in_a_batch(tmp_pat
         tools = _tools(
             [
                 _spec("run_job", _recorder(log, "run_job"), fs_effect="external"),
-                _spec("code_read", _recorder(log, "code_read")),
+                _spec("contract_read", _recorder(log, "contract_read")),
             ],
             dispatch_resolver=resolver,
         )
-        out = await tools["batch"].handler({"steps": [{"tool": "code_read"}, {"tool": "run_job"}]})
+        out = await tools["batch"].handler({"steps": [{"tool": "contract_read"}, {"tool": "run_job"}]})
         rows = _body(out)["results"]
         assert rows[0]["status"] == "ok"
         assert rows[1]["status"] == "error" and "flush_failed" in rows[1]["result"]
-        assert log == ["code_read"]  # the external tool never ran
+        assert log == ["contract_read"]  # the external tool never ran
     finally:
         L.reset()
 
@@ -452,8 +457,7 @@ async def test_fanout_child_decide_subcall_applies_scope_seatbelt_and_gate() -> 
         child_session_id="C",
         brief_id="b",
         tool_gate=tg,
-        allowed_builtin_tools=frozenset(),
-        allowed_mcp_tools=frozenset({"code_read", "batch"}),
+        allowed_mcp_tools=frozenset({"contract_read", "batch"}),
         dispatch=_dc(),
         seatbelt=lambda: breach[0],
     )
@@ -465,15 +469,15 @@ async def test_fanout_child_decide_subcall_applies_scope_seatbelt_and_gate() -> 
         host_only_tools=frozenset({"delegate_parallel"}),
         max_depth=2,
     )
-    assert await gate.decide_subcall(entry, "code_read", {}) == (None, {})
-    assert tg.calls == [("mcp__scigent_tools__code_read", True)]
-    assert (await gate.decide_subcall(entry, "code_read", {"bad": 1}))[0] == "gate says no"
+    assert await gate.decide_subcall(entry, "contract_read", {}) == (None, {})
+    assert tg.calls == [("mcp__scigent_tools__contract_read", True)]
+    assert (await gate.decide_subcall(entry, "contract_read", {"bad": 1}))[0] == "gate says no"
     assert (await gate.decide_subcall(entry, "web_fetch", {}))[0] == DENY_OUT_OF_SCOPE
     breach[0] = "seatbelt: past the deadline"
-    assert (await gate.decide_subcall(entry, "code_read", {}))[0] == "seatbelt: past the deadline"
+    assert (await gate.decide_subcall(entry, "contract_read", {}))[0] == "seatbelt: past the deadline"
     breach[0] = None
     gate._forgotten.add("C")  # a terminal child: nothing it batches may run
-    assert (await gate.decide_subcall(entry, "code_read", {}))[0] is not None
+    assert (await gate.decide_subcall(entry, "contract_read", {}))[0] is not None
     assert len(tg.calls) == 2
 
 
@@ -669,24 +673,24 @@ def test_kernel_batch_on_error(on_error: str) -> None:
 
 
 def test_kernel_batch_denial_is_identical_to_a_direct_call() -> None:
-    """A FUSE-walking ``bash``: the kernel gate's Layer 0a refuses it directly and in a batch, with the
-    same text; the denied call never runs and stop skips the rest."""
+    """A ``bash`` the kernel gate refuses is refused directly and in a batch, with the same text; the denied
+    call never runs and stop skips the rest."""
     from scigent.kernel.gates import ToolGate
 
     log: list[str] = []
     args = {"command": "find /dbfs -name x"}
-    specs = [_kspec("bash", _recorder(log, "bash")), _kspec("code_read", _recorder(log, "code_read"))]
-    direct_agent = _kernel_agent(specs, ToolGate(consequential=set()))
-    direct, _ = direct_agent._dispatch_tools_concurrent([{"id": "d1", "name": "bash", "input": args}])
+    specs = [_kspec("contract_bash", _recorder(log, "contract_bash")), _kspec("contract_read", _recorder(log, "contract_read"))]
+    direct_agent = _kernel_agent(specs, ToolGate(consequential=set(), tool_precheck=_refuse_find))
+    direct, _ = direct_agent._dispatch_tools_concurrent([{"id": "d1", "name": "contract_bash", "input": args}])
     assert direct[0]["is_error"] is True and log == []
 
     beats: list[tuple[str, str]] = []
-    agent = _kernel_agent(specs, ToolGate(consequential=set()), beats=beats)
-    _r, body = _kbatch(agent, {"steps": [{"tool": "bash", "args": args}, {"tool": "code_read"}]})
+    agent = _kernel_agent(specs, ToolGate(consequential=set(), tool_precheck=_refuse_find), beats=beats)
+    _r, body = _kbatch(agent, {"steps": [{"tool": "contract_bash", "args": args}, {"tool": "contract_read"}]})
     rows = body["results"]
     assert rows[0]["status"] == "error" and rows[0]["result"] == direct[0]["content"]
     assert rows[1]["status"] == "skipped" and log == []
-    sub = B.sub_call_display_name("bash")
+    sub = B.sub_call_display_name("contract_bash")
     assert (sub, "starting") in beats and (sub, "error") in beats  # the denied sub-call's card
 
 
@@ -737,12 +741,11 @@ def test_kernel_batch_interrupt_stops_later_calls() -> None:
 
 
 def test_kernel_batch_honours_the_flush_barrier(tmp_path: Path) -> None:
-    from scigent.code_dev import interfaces as ifc
-    from scigent.code_dev.buffer.types import FlushOutcome
-    from scigent.code_dev.devd import ledger as L
-    from scigent.code_dev.devd.ledger import Barrier, Ledger
-    from scigent.code_dev.interfaces import ActiveDir
-    from scigent.code_dev.workspace.context import set_active_dir
+    from scigent.workspace import ledger as L
+    from scigent.workspace.active_dir import ActiveDir, dir_key
+    from scigent.workspace.buffer.types import FlushOutcome
+    from scigent.workspace.context import set_active_dir
+    from scigent.workspace.ledger import Barrier, Ledger
 
     def flush(path: str, fn: object) -> FlushOutcome:
         return FlushOutcome(path, "failed", 1, error="PermissionError: locked")
@@ -753,24 +756,24 @@ def test_kernel_batch_honours_the_flush_barrier(tmp_path: Path) -> None:
     try:
         ledger.enqueue(str(tmp_path / "a.py"), lambda: b"x")
         real = str(tmp_path)
-        ad = ActiveDir(logical=real, real=real, key=ifc.dir_key(real))
+        ad = ActiveDir(logical=real, real=real, key=dir_key(real))
         log: list[str] = []
         agent = _kernel_agent(
             [
                 _kspec("run_job", _recorder(log, "run_job"), fs_effect="external"),
-                _kspec("code_read", _recorder(log, "code_read")),
+                _kspec("contract_read", _recorder(log, "contract_read")),
             ],
             None,
         )
 
         def run() -> dict:
             set_active_dir(ad)
-            return _kbatch(agent, {"steps": [{"tool": "code_read"}, {"tool": "run_job"}]})[1]
+            return _kbatch(agent, {"steps": [{"tool": "contract_read"}, {"tool": "run_job"}]})[1]
 
         rows = contextvars.copy_context().run(run)["results"]
         assert rows[0]["status"] == "ok"
         assert rows[1]["status"] == "error" and "flush_failed" in rows[1]["result"]
-        assert log == ["code_read"]  # the external tool never ran
+        assert log == ["contract_read"]  # the external tool never ran
     finally:
         L.reset()
 

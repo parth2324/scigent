@@ -1118,8 +1118,7 @@ class LiveSession:
         hooks = {k: list(v) for k, v in (getattr(self.options, "hooks", None) or {}).items()}
         hooks.setdefault("UserPromptSubmit", []).append(HookMatcher(hooks=[self._hook_user_prompt_submit]))
         # Q-11 (S1c/S10): with subagents in this process the PreToolUse trampoline is the authoritative
-        # per-child gate; on every host it also carries the code-dev flush fence (Q10), which may wait
-        # up to its hook budget. So a raising or timed-out callback must fail CLOSED on every host.
+        # per-child gate, so a raising or timed-out callback must fail CLOSED on every host.
         from scigent.delegation.fanout_gate import PRE_TOOL_USE_HOOK_TIMEOUT_S
 
         hooks.setdefault("PreToolUse", []).append(
@@ -1470,21 +1469,11 @@ class LiveSession:
         if binding is None or binding.deny_all_tools:
             reason = "this tool call belongs to a turn that has ended" if binding is None else "tools are off"
             return self._pre_deny(reason)
-        # Q10: wait for outstanding code-dev flushes before a builtin file / shell tool runs (a no-op
-        # when code-dev never ran here). Routed calls are fenced by the router's gate.
-        from scigent.delegation.fanout_gate import flush_fence
-
-        fenced = await flush_fence(hook_input)
-        if fenced is not None:
-            return fenced
         fn = binding.hooks.get("PreToolUse")
         return (await self._call_bound(binding, fn, hook_input, tool_use_id, context)) or {} if fn else {}
 
     async def _hook_post_tool_use(self, hook_input: Any, tool_use_id: str | None, context: Any) -> Any:
         agent_id = hook_input.get("agent_id") if isinstance(hook_input, dict) else None
-        from scigent.delegation.fanout_gate import flush_reconcile
-
-        await flush_reconcile(hook_input)  # a builtin that changed disk: the code-dev buffer re-stats
         if self.agent_router is not None and agent_id:
             return await self._router_hook_for("PostToolUse")(hook_input, tool_use_id, context)
         binding = await self.resolve_binding(tool_use_id, agent_id=agent_id)

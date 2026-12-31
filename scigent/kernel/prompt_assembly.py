@@ -20,6 +20,7 @@ identity and L9 reminders also live here — moved, not copied, from ``kernel/ag
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -108,15 +109,25 @@ def render_runtime_metadata(*, session_id: str, active_agent_id: str, role: str,
 
 
 def render_access_paths(session_id: str) -> str:
-    """The session's effective contracts, one ``- <path> (read|read-write)`` line each; ``""`` when none."""
+    """The session's reach without its scratchpad (its active directory, then its effective contracts), one
+    ``- <path> (read|read-write)`` line each, the active directory marked; ``""`` when none."""
     try:
-        from scigent.permissions.access import resolver
+        from scigent.workspace.access import resolver
 
-        rows = resolver().effective_contracts(session_id)
+        res = resolver()
+        rows = res.reach(session_id)
+        pad, active = res.scratchpad(session_id), res.active_dir(session_id)
     except Exception:  # noqa: BLE001 — never let the permission store break prompt assembly
         logger.warning("L10 access paths unavailable; omitting", exc_info=True)
         return ""
-    return "\n".join(f"- {c.logical} ({'read-write' if c.write else 'read'})" for c in rows)
+    pad = os.path.normpath(pad) if pad else None
+    active = os.path.normpath(active) if active else None
+    lines = (
+        f"- {c.logical} ({'read-write' if c.write else 'read'}{', active directory' if c.logical == active else ''})"
+        for c in rows
+        if c.logical != pad
+    )
+    return "\n".join(dict.fromkeys(lines))
 
 
 def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:

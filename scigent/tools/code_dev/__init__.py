@@ -1,1 +1,1 @@
-"""The code-dev persona's tools (files, code graph, bash, change_directory) over ``scigent.code_dev``."""
+"""The code-graph tools (``code_open``, ``code_rel``, ``code_find``, ``code_refactor``) over ``scigent.code_dev``."""

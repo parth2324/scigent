@@ -129,7 +129,7 @@ def make_child(brief: str, *, context: str = "fresh", persona: str = "data_speci
         name=f"scigent-worker-{brief}",
         description="scigent fan-out child",
         prompt="WORKERMARK you are a delegated scigent child.",
-        tools=("Read",),
+        tools=(),
     )
     dispatch = DispatchSpec(
         brief_id=brief,
@@ -142,7 +142,6 @@ def make_child(brief: str, *, context: str = "fresh", persona: str = "data_speci
         child_session_id=f"child-{brief}",
         brief_id=brief,
         tool_gate=None,
-        allowed_builtin_tools=frozenset({"Read"}),
         allowed_mcp_tools=frozenset(),
         dispatch=None,  # type: ignore[arg-type]
     )
@@ -155,7 +154,6 @@ def make_child(brief: str, *, context: str = "fresh", persona: str = "data_speci
         definition=definition,
         dispatch=dispatch,
         gate_entry=entry,
-        builtin_tools=frozenset({"Read"}),
     )
 
 

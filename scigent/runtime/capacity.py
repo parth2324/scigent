@@ -822,7 +822,7 @@ PressureListener = Callable[[str, str], None]
 #: Code-dev (plan 3.3): one persistent shell of a devd ``bash`` pool. Every bash scale-up is admitted
 #: through the semaphore under this kind (:meth:`CapacityManager.admit_bash_shell`, never blocking: a
 #: refused scale-up just keeps the current shells), and red pressure retires idle shells
-#: (:meth:`CapacityManager.add_devd_pressure_listener`).
+#: (:meth:`CapacityManager.add_daemon_pressure_listener`).
 KIND_BASH_SHELL = "bash_shell"
 SustainedRedListener = Callable[[], None]
 ParkListener = Callable[[rg.ParkRequest], None]
@@ -1187,7 +1187,7 @@ class CapacityManager:
         Release the permit when the shell exits or is retired."""
         return self.semaphore.try_acquire(self.weight_for(KIND_BASH_SHELL), kind=KIND_BASH_SHELL, label=label)
 
-    def add_devd_pressure_listener(self, shed_idle: Callable[[], object]) -> PressureListener:
+    def add_daemon_pressure_listener(self, shed_idle: Callable[[], object]) -> PressureListener:
         """Register ``shed_idle()`` (``DaemonRegistry.shed_idle``: retire idle shells, busy ones stay)
         to run whenever pressure turns red. Returns the registered listener."""
 

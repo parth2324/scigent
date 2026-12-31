@@ -15,7 +15,7 @@ used_for:
   - getting the id of a definition to open with code_open
   - locating a file by name
 not_used_for:
-  - searching file contents or usages (use code_search)
+  - searching file contents or usages (use contract_search)
 examples:
   - input: {name: "describe", kind: "method"}
     output: "matches for \"describe\"  (kind method, 3 results)   scope: graph root .\n  pkg/models.py::Base::describe   method   def describe(self) -> str\n..."

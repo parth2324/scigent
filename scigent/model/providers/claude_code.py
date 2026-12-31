@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scigent.agents.capability_policy import READ_BUILTINS, Capability, resolve_capability
+from scigent.agents.capability_policy import Capability, resolve_capability
 from scigent.model.cost import (
     ZERO_PRICING,
     get_model_pricing,
@@ -87,89 +87,28 @@ try:
 except ImportError:  # pragma: no cover
     AssistantMessage = ClaudeSDKClient = ResultMessage = TextBlock = None  # type: ignore[assignment,misc]
 
-# PCAP-2 (SOFT-2400, Task 5): the read-only auto-allow set used to be a fixed module-level list
-# here (``_ALLOWED_BUILTIN_TOOLS = ["Read", "Glob", "Grep"]``). It is now derived per-persona in
-# ``_build_worker_options`` as ``capability.builtins & set(READ_BUILTINS)`` — deleted rather than
-# kept alongside, so ``READ_BUILTINS`` (``scigent.agents.capability_policy``) is the ONE place that
-# set is spelled; a second copy here would agree with it only by coincidence, and could silently
-# diverge the day either one changes (this issue's own "exactly one copy of the logic" AC).
-# Bash/Write/Edit are deliberately never auto-allowed (d1, SOFT-1306): the SDK resolves
-# allowed_tools BEFORE consulting can_use_tool, so listing a mutating builtin there would bypass
-# the Layer-0 containment gate. Omitting a GRANTED-but-not-allowlisted builtin (without also
-# disallowing it) leaves it available but routes every call through can_use_tool -> gates Layer 0.
-
-# Claude Code's built-in tools we explicitly BLOCK. These are harness tools
-# the user-facing CLI uses (plan mode, todo list, web search) — not appropriate
-# for an automated worker. Without disallowing them, the SDK treats them as
-# available and the worker can invoke them, which surfaces confusing failures.
-_DISALLOWED_BUILTIN_TOOLS = [
-    "Agent",
-    "AskUserQuestion",
-    "EnterPlanMode",
-    "ExitPlanMode",
-    "TodoWrite",
-    "ToolSearch",
-    "NotebookEdit",
-    "WebSearch",
-]
+# The worker gets no native CLI tool: ``tools`` (the positive allowlist) is empty and every native
+# file/shell tool plus the CLI's harness tools are in ``disallowed_tools``
+# (``capability_policy.DENIED_SDK_TOOLS``). Files and the shell are reached only through the
+# ``contract_*`` tools on the in-process scigent_tools MCP server.
 
 # The in-process tools MCP server surfaces tools to the worker as ``mcp__scigent_tools__<name>``
 # (= f"mcp__{SERVER_NAME}__"). Strip that prefix for readable tool_progress lines, mirroring
 # ``scigent.kernel.gates._normalize_tool_name`` (str.removeprefix → same semantics). We do NOT import the
 # kernel from a provider (see ``WorkerSession``'s docstring) — this one-line strip is duplicated
-# deliberately. Built-ins (Read/Glob/Grep) and any other ``mcp__<server>__`` names pass through unchanged.
+# deliberately. Any other ``mcp__<server>__`` name passes through unchanged.
 logger = logging.getLogger(__name__)
 
 _MCP_TOOLS_PREFIX = "mcp__scigent_tools__"
 #: MD-1: the denial of any tool call on a stopped / timed-out turn (direct or batched).
 _TURN_STOPPED_DENIAL = "scigent: this turn was stopped"
 
-# TL-1: the CLI settles ``allowed_tools`` (Read/Glob/Grep) BEFORE it would call ``can_use_tool``, so
-# the gate's secret-read layer never sees those calls. A PreToolUse hook runs for EVERY call, allowed
-# or not, so the secret-path check is wired here as a hook. The check itself (and its model-facing
-# refusal) has one home, ``scigent.kernel.secret_paths.secret_read_denial``; this only adapts it.
-_SECRET_READ_HOOK_MATCHER = "Read|Glob|Grep"
 
-
-async def _secret_read_hook(hook_input: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
-    """PreToolUse: deny a Read/Glob/Grep aimed at a protected secret location; else no opinion.
-
-    Answers only "deny" or ``{}`` (never "ask"), so it adds no permission prompts. ``cwd`` is the
-    WORKER's cwd from the hook input, so a relative or omitted ``path`` resolves where the CLI tool
-    would resolve it. Registered with ``on_failure="block"``: a raising hook fails closed.
-    """
-    # Lazy: a leaf module (stdlib-only at import), imported here so this provider module keeps its
-    # no-kernel-at-import rule.
-    from scigent.kernel.secret_paths import secret_read_denial
-
-    data = hook_input if isinstance(hook_input, Mapping) else {}
-    tool_name = str(data.get("tool_name") or "")
-    tool_input = data.get("tool_input")
-    reason = secret_read_denial(
-        tool_name,
-        dict(tool_input) if isinstance(tool_input, Mapping) else {},
-        cwd=data.get("cwd") or None,
-    )
-    if reason is None:
-        return {}
-    logger.warning("worker %s call refused by the secret-read hook (TL-1)", tool_name)
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
-        }
-    }
-
-
-def _secret_read_hooks(session_id: str | None = None) -> dict[str, list[Any]]:
-    """The worker's PreToolUse wiring: the UNIVERSAL hook (every tool, fail closed) that never allows
-    (review G3 / X4: an ``allow`` would bypass ``can_use_tool`` and the permission broker). The secret-read
-    check (TL-1, ``secret_paths.secret_read_denial``) is its first check; see
-    ``scigent.permissions.pre_tool_use``."""
+def _universal_hooks() -> dict[str, list[Any]]:
+    """The worker's PreToolUse wiring: the universal hook that never allows (review G3 / X4)."""
     from scigent.permissions.pre_tool_use import universal_hooks
 
-    return universal_hooks(session_id)
+    return universal_hooks()
 
 
 def _build_worker_options(
@@ -184,37 +123,18 @@ def _build_worker_options(
     fork_session: bool = False,
     system_prompt_snapshot_off: bool = False,
     reply_schema: dict[str, Any] | None = None,
-    session_id: str | None = None,
 ):
     """Construct the worker's ``ClaudeAgentOptions`` (the security-critical config).
 
-    Containment invariants (d1/d4, SOFT-1306/1309; PCAP-2/SOFT-2400, Task 5), pinned by
+    Containment invariants (d1/d4, SOFT-1306/1309; PCAP-2/SOFT-2400), pinned by
     ``tests/test_provider_wiring.py``:
 
     - ``capability`` (this persona's resolved :class:`~scigent.agents.capability_policy.Capability`)
-      is REQUIRED — a keyword-only param with NO default. Omitting it is a ``TypeError``: a
-      persona's builtin surface must never silently fall back to "maximum capability" (the
-      classic insecure default). Callers resolve one ``Capability`` and pass it explicitly.
-    - ``tools`` (the SDK's positive allowlist, ``ClaudeAgentOptions.tools``) is set to
-      ``sorted(capability.builtins)`` — the base set of built-ins available AT ALL. ``[]`` for a
-      no-builtin profile (``retrieval``/``inert``) genuinely disables every
-      built-in tool; a 9-name denylist over an open set could never express that, and silently
-      decayed as the CLI added tools (every new built-in landed available-but-gated by default).
-    - ``allowed_tools`` carries only the read-only builtins THIS persona is granted
-      (``capability.builtins & READ_BUILTINS``) — never ``Bash``/``Write``/``Edit``: the SDK
-      resolves ``allowed_tools`` BEFORE consulting ``can_use_tool``, so listing a mutating
-      builtin here would bypass the Layer-0 containment gate. Because the read builtins skip
-      ``can_use_tool``, ``hooks`` carries a PreToolUse secret-read hook for them (TL-1,
-      :func:`_secret_read_hook`); hooks run before allow rules, so it sees every call.
-    - ``disallowed_tools`` is ``_DISALLOWED_BUILTIN_TOOLS`` (harness tools, belt-and-braces) union
-      ``capability.denied_builtins`` (``ALL_BUILTINS - capability.builtins``) union
-      ``capability.denied_sdk``. For a profile that DENIES a builtin (e.g. ``orchestrator``
-      denies ``Write``/``Edit``/``Bash``) that name lands here — truly disallowed, not merely
-      gated. For a profile that GRANTS all six (``analyst``, ``denied_builtins`` empty) the three
-      mutating builtins land in NEITHER ``allowed_tools`` NOR ``disallowed_tools`` — omitted, so
-      each still routes through ``can_use_tool`` (gates Layer 0). This is the d1 invariant
-      (SOFT-1306) ``tests/redteam/test_d1_write_gate.py`` pins: WorkerSession adds the MCP
-      scigent_tools only when no gate is wired (SOFT-1286).
+      is REQUIRED — a keyword-only param with NO default, so a caller cannot skip resolving it.
+    - ``tools`` (the SDK's positive allowlist) is empty: no native CLI tool is available at all, and
+      ``disallowed_tools`` is ``capability.denied_sdk`` (every native file/shell tool and the CLI's
+      harness tools). Files and the shell are reached only through the scigent_tools MCP server,
+      which WorkerSession adds and the gate governs (SOFT-1286).
     - ``permission_mode="default"`` (NOT ``acceptEdits``): the SDK then consults
       ``can_use_tool`` for non-allowlisted tools instead of auto-accepting edits.
     - ``env`` is built via ``build_claude_worker_env`` (``build_worker_env`` + the hermetic CLI
@@ -243,19 +163,14 @@ def _build_worker_options(
     from scigent.model.providers.worker_env import build_claude_worker_env
 
     if capability is None:
-        # Explicit, loud raise rather than the AttributeError `capability.builtins` below would
-        # produce — an omitted keyword already raises TypeError before the function body ever
-        # runs, so this only fires for a caller that passed `capability=None` explicitly.
         raise TypeError(
-            "_build_worker_options() requires a resolved `capability` (Capability), not None: "
-            "omitting a persona's kernel capability must never fall back to maximum builtin "
-            "access — the classic insecure default. Resolve one via "
-            "scigent.agents.capability_policy.resolve_capability and pass it explicitly."
+            "_build_worker_options() requires a resolved `capability` (Capability), not None. Resolve one "
+            "via scigent.agents.capability_policy.resolve_capability and pass it explicitly."
         )
 
-    allowed_tools = sorted(capability.builtins & set(READ_BUILTINS))
-    disallowed_tools = sorted(set(_DISALLOWED_BUILTIN_TOOLS) | capability.denied_builtins | capability.denied_sdk)
-    tools = sorted(capability.builtins)
+    allowed_tools: list[str] = []
+    disallowed_tools = sorted(capability.denied_sdk)
+    tools: list[str] = []
     reply_options: dict[str, Any] = {}
     if reply_schema:
         tools.append(STRUCTURED_OUTPUT_TOOL)
@@ -309,7 +224,7 @@ def _build_worker_options(
         plugins=[],
         strict_mcp_config=True,
         extra_args=extra_args,
-        hooks=_secret_read_hooks(session_id),
+        hooks=_universal_hooks(),
         # obs2b (SOFT-1716): OTEL_SERVICE_NAME is a harmless span/service LABEL only — it does
         # NOT turn on any telemetry export by itself (that needs CLAUDE_CODE_ENABLE_TELEMETRY=1
         # PLUS an OTLP endpoint). We DELIBERATELY do not inject the export-enablers
@@ -932,7 +847,6 @@ class ClaudeCodeProvider(ProviderClient):
             fork_session=fork_session,
             system_prompt_snapshot_off=snapshot_off,
             reply_schema=(extra or {}).get("reply_schema") or None,
-            session_id=authoritative_session_id or None,
         )
 
         prompt = _flatten_messages_to_prompt(messages)
@@ -1092,12 +1006,10 @@ class ClaudeCodeProvider(ProviderClient):
             fork_session=False,
             system_prompt_snapshot_off=snapshot_off,
             reply_schema=reply_schema,
-            session_id=authoritative_session_id or None,
         )
         connecting = live is None or not live.connected
         host_builtins, agent_digests, child_specs = _apply_in_host_options(
             options,
-            capability,
             authoritative_session_id,
             parent_tools=tool_specs,
             refresh=connecting,
@@ -1365,7 +1277,6 @@ class _StreamState:
     terminal_reason: str | None = None
     billing: str = "subscription"  # the worker env never carries a metered key (subscription only)
     tool_names: dict[str, str] = field(default_factory=dict)  # tool_use_id -> display name
-    builtin_tool_args: dict[str, dict[str, Any]] = field(default_factory=dict)
     # LT2-1 (SOFT-1916): per tool_use_id, (ordinal, monotonic-start, wall-start) so the paired
     # ToolResultBlock can emit a structured tool_exec record.
     tool_starts: dict[str, tuple[int, float, float]] = field(default_factory=dict)
@@ -1776,19 +1687,6 @@ class WorkerSession:
                         st.tool_starts[tuid] = (st.tool_ordinal, time.perf_counter(), time.time())
                         self._assistant_tool_use_ids.add(tuid)
                         st.tool_ordinal += 1
-                        if raw_name == "Read":
-                            raw_args = getattr(block, "input", None)
-                            read_args = dict(raw_args) if isinstance(raw_args, Mapping) else {}
-                            st.builtin_tool_args[tuid] = read_args
-                            if self._on_tool_invocation is not None:
-
-                                def _invoked(disp: str = disp, read_args: dict[str, Any] = read_args) -> None:
-                                    try:
-                                        self._on_tool_invocation(disp, read_args)
-                                    except Exception:
-                                        self._capture_tool_result(disp, read_args, "", effective_ok=False)
-
-                                st.emit(_invoked)
                     if disp:
                         st.progress(disp, "starting")
         elif mtype == "UserMessage":
@@ -1820,18 +1718,6 @@ class WorkerSession:
                             exc_info=True,
                         )
                 is_err = block_is_err or payload_is_err
-                read_args = st.builtin_tool_args.pop(tuid, None)
-                if read_args is not None:
-
-                    def _captured(
-                        disp: str = disp,
-                        read_args: dict[str, Any] = read_args,
-                        text: str = tool_result_text or "",
-                        ok: bool = not is_err and tool_result_text is not None,
-                    ) -> None:
-                        self._capture_tool_result(disp, read_args, text, effective_ok=ok)
-
-                    st.emit(_captured)
                 st.progress(disp, "error" if is_err else "done")
                 # LT2-1 (SOFT-1916): emit the structured execution record (best-effort).
                 # SOFT-1972: a governance-DENIED tool_use_id gets NO tool_exec — it never executed
@@ -2616,18 +2502,17 @@ def _in_host_definitions(
 
 def _apply_in_host_options(
     options: Any,
-    capability: Any,
     host_session_id: str,
     *,
     parent_tools: Sequence[Any] = (),
     refresh: bool = True,
 ) -> tuple[frozenset[str] | None, list[str], tuple[Any, ...]]:
-    """Q-11 host options (WAVE2 §5.A last row): ``agents`` = one definition per persona, ``tools`` =
-    host builtins + ``Agent`` + the persona builtins, ``Agent``/persona builtins out of
-    ``disallowed_tools`` and the S3b subagent cap in the env. Returns ``(host_builtins, digests,
-    child_specs)``: the host's own builtin set for the PreToolUse main-thread check (``None`` when
-    nothing was widened), the agents' structural digests for the fingerprint, and the in-host
-    children's ToolSpecs the host's server must also serve. Flags off: ``(None, [], ())``."""
+    """Q-11 host options (WAVE2 §5.A last row): ``agents`` = one definition per persona, ``tools`` gains
+    ``Agent`` (out of ``disallowed_tools``) and the env carries the S3b subagent cap. Returns
+    ``(host_builtins, digests, child_specs)``: the host's own CLI tools for the PreToolUse main-thread
+    check (empty: the host has none; ``None`` when nothing was widened), the agents' structural digests
+    for the fingerprint, and the in-host children's ToolSpecs the host's server must also serve. Flags
+    off: ``(None, [], ())``."""
     from scigent.delegation import fanout
 
     if not fanout.in_host_single_enabled():
@@ -2641,20 +2526,15 @@ def _apply_in_host_options(
         return None, [], ()
     from scigent.config import ScigentConfig
 
-    host_builtins = frozenset(getattr(capability, "builtins", None) or ())
-    persona_builtins = {t for spec in specs.values() for t in (getattr(spec, "tools", None) or ()) if "__" not in t}
-    persona_builtins.discard("Agent")
     options.agents = {name: spec.to_sdk() for name, spec in specs.items()}
-    options.tools = sorted(set(options.tools or ()) | {"Agent"} | persona_builtins)
-    options.disallowed_tools = sorted(
-        t for t in (options.disallowed_tools or ()) if t != "Agent" and t not in persona_builtins
-    )
+    options.tools = sorted(set(options.tools or ()) | {"Agent"})
+    options.disallowed_tools = sorted(t for t in (options.disallowed_tools or ()) if t != "Agent")
     options.env = {
         **(options.env or {}),
         "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": str(ScigentConfig.from_env().max_background_delegates),
     }
     digests = sorted(f"{name}={getattr(spec, 'structural_digest', '') or ''}" for name, spec in specs.items())
-    return host_builtins, digests, child_specs
+    return frozenset(), digests, child_specs
 
 
 def _live_dispatch_context(binding: Any, tool_use_id: str | None) -> Any:

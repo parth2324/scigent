@@ -1,0 +1,45 @@
+name: contract_edit
+qualified_name: scigent.tools.workspace.edit_tools.contract_edit
+category: meta
+tags: [workspace, files, write]
+semantic_description: >
+  Replace text in a file, or inside one node of the code graph, through the shared edit buffer.
+
+  `id` is a file path (relative to your active directory or absolute; any text file), or a node id:
+  a function, method, class, `file.py::@global` (module-level code), `file.py::Class::@shell` (class
+  header and body outside methods), or a def nested inside one (`file.py::outer/inner`). `old` is
+  matched exactly against the file's current text, or the node's text as code_open shows it, and must
+  occur exactly once there; pass `all: true` to replace every occurrence. `expect_gen` (the gen
+  code_open shows; node ids only) is optional: if the node changed since, the call is refused as
+  STALE with the current text and gen. Other agents can edit other functions of the same file at the
+  same time. Returns {ok: true, id, diff, file_version, flushed} (plus `gen` for a node) once the
+  change is on disk; an ok result means the edit is done, do not repeat it. Refusals:
+  {ok: false, error, hint, id}.
+used_for:
+  - changing a few lines of any text file
+  - changing a few lines of one function, method or class
+  - fixing a bug inside a nested function
+not_used_for:
+  - rewriting a whole function (use contract_replace)
+  - rewriting most of a file (use contract_write_file)
+  - the same change across many files (use code_refactor)
+examples:
+  - input: {id: "README.md", old: "pip install foo", new: "pip install foo[all]"}
+    output: '{ok: true, id: "README.md", file_version: 2, flushed: true, diff: "+1 -1"}'
+    context: "A one-line change in a text file"
+  - input: {id: "src/util.py::add", old: "return a + b", new: "return a + b + 0"}
+    output: '{ok: true, id: "src/util.py::add", gen: "3f9a01c2", diff: "+1 -1", file_version: 4, flushed: true}'
+    context: "A one-line fix inside a function"
+  - input: {id: "src/util.py::add", old: "a + b", new: "b + a", expect_gen: "0badc0de"}
+    output: '{ok: false, error: "STALE", hint: "...", id: "src/util.py::add", current_text: "...", gen: "3f9a01c2"}'
+    context: "Someone changed the function since it was read"
+latency_ms: 20
+compute_class: local
+volatile: true  # mutates files: a repeated call must run again, never come from the tool-result cache
+max_result_size_chars: 12000
+fs_effect: buffered  # written through the region buffer
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.tools.workspace.edit_tools:contract_edit"

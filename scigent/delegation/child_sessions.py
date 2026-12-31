@@ -80,8 +80,7 @@ def _display_dir(row: dict[str, Any]) -> str | None:
     raw = row.get("active_dir")
     if not isinstance(raw, str) or not raw:
         return None
-    from scigent.code_dev.interfaces import ActiveDir
-    from scigent.code_dev.workspace.active_dir import display
+    from scigent.workspace.active_dir import ActiveDir, display
 
     parent = row.get("parent_active_dir")
     relative_to = None

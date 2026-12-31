@@ -14,16 +14,17 @@ import os
 from pathlib import Path
 
 import pytest
+from support.workspace_views import fixed_view, stub_authority
 
-from scigent.code_dev import x4_adapters
-from scigent.code_dev.authority import AccessView, Scope
-from scigent.tools.code_dev import tools_read
-from scigent.code_dev.graph.ids import IdError
 from scigent.code_dev.graph.render import Caps
 from scigent.code_dev.graph.service import GraphService
+from scigent.code_dev.interfaces import GRAPH_READ_TOOLS
+from scigent.tools.code_dev import tools_read
 from scigent.tools.code_dev.tools_read import INVALID_ARGUMENT, GraphReader
-from scigent.code_dev.interfaces import ACCESS_CONTRACT_REQUIRED, GRAPH_READ_TOOLS, INVALID_PATH
-from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE
+from scigent.tools.workspace.file_tools import WORKSPACE_UNAVAILABLE
+from scigent.workspace.authority import AccessView
+from scigent.workspace.buffer.ids import IdError
+from scigent.workspace.errors import ACCESS_CONTRACT_REQUIRED, INVALID_PATH
 
 GOLDEN = Path(__file__).parent / "golden" / "tools_read.txt"
 SID = "sess_graph1"
@@ -112,11 +113,10 @@ def _transcript(r: GraphReader) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _clean_seams():
-    x4_adapters.reset()
+def _clean_seams(monkeypatch: pytest.MonkeyPatch):
+    stub_authority(monkeypatch)
     tools_read.reset()
     yield
-    x4_adapters.reset()
     tools_read.reset()
 
 
@@ -345,7 +345,7 @@ def FIND(*a):
 def _wire(src, root: str, scope_root: str, active: str | None = None) -> GraphService:
     g = _service(src, root)
     act = os.path.normpath(active or scope_root)
-    view = AccessView(SID, act, Scope.over(os.path.normpath(scope_root)))
+    view = fixed_view(SID, scope_root, cur=act)
     tools_read.install(backend=FakeBackend(view, g, src), session_id=lambda: SID)
     return g
 
@@ -353,7 +353,7 @@ def _wire(src, root: str, scope_root: str, active: str | None = None) -> GraphSe
 def test_tools_refuse_when_unwired():
     assert tools_read.is_stubbed()
     for got in (OPEN("x.py"), REL("x.py", "parent"), FIND("x")):
-        assert got["ok"] is False and got["error"] == CODE_DEV_UNAVAILABLE
+        assert got["ok"] is False and got["error"] == WORKSPACE_UNAVAILABLE
 
 
 def test_tools_answer_like_the_reader(make_text_source, mini_repo_path):

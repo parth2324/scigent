@@ -7,28 +7,26 @@ description: >-
   and how it was verified. Its tool set and active directory are its authorization boundary.
 version: 1.0.0
 model: ""                            # inherit the configured provider's default for the role
-capability_profile: code_dev         # Q3: no native file builtins; buffered tools + bash daemon only
+capability_profile: code_dev
 tool_scope:
-  # workspace
-  - change_directory
   # buffered file tools
-  - code_read
-  - code_search
-  - list_dir
-  - code_write_file
-  - code_create
+  - contract_read
+  - contract_search
+  - contract_list_dir
+  - contract_write_file
+  - contract_create
   # code graph: addressing (ids, containment, names, imports)
   - code_open
   - code_rel
   - code_find
   # region edits through the buffer
-  - code_edit
-  - code_replace
-  - code_insert
-  - code_delete
+  - contract_edit
+  - contract_replace
+  - contract_insert
+  - contract_delete
   - code_refactor
   # shell: waits for pending flushes, then runs
-  - bash
+  - contract_bash
   # outside facts and prior work
   - memory
   - web_search
@@ -40,21 +38,20 @@ tool_scope:
   #   code_dev on substrate B with an inherited active directory (plan Q4, item I7). Until that path
   #   exists, holding them would route code-dev delegation through the science specialist roster.
 tool_reachable:                      # HARD - mirrors tool_scope (code_dev profile has no meta pair)
-  - change_directory
-  - code_read
-  - code_search
-  - list_dir
-  - code_write_file
-  - code_create
+  - contract_read
+  - contract_search
+  - contract_list_dir
+  - contract_write_file
+  - contract_create
   - code_open
   - code_rel
   - code_find
-  - code_edit
-  - code_replace
-  - code_insert
-  - code_delete
+  - contract_edit
+  - contract_replace
+  - contract_insert
+  - contract_delete
   - code_refactor
-  - bash
+  - contract_bash
   - memory
   - web_search
   - web_fetch

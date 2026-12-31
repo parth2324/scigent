@@ -561,8 +561,8 @@ def _strict_optional_bool_env(name: str) -> bool | None:
     return _strict_bool_env(name, False)
 
 
-#: ``fanout_policy`` (the RAM governor's one policy knob) as the devd autoscaler names it.
-_DEVD_RAM_POLICY = {"high": "HIGH_FANOUT", "custom": "CUSTOM_FANOUT", "none": "NO_FANOUT"}
+#: ``fanout_policy`` (the RAM governor's one policy knob) as the workspace daemon autoscaler names it.
+_WORKSPACE_RAM_POLICY = {"high": "HIGH_FANOUT", "custom": "CUSTOM_FANOUT", "none": "NO_FANOUT"}
 
 
 class ScigentConfig(BaseModel):
@@ -956,58 +956,62 @@ class ScigentConfig(BaseModel):
     # <SCIGENT_HOME>/claude_config); read by the capacity manager's disk probe.
     claude_worker_config_dir: Path = Field(default_factory=_default_claude_worker_config_dir)
 
-    # ---- code-dev runtime (plan 3.3 / 3.7; integration item I5) ----
+    # ---- workspace runtime and step-by-step mode (plan 3.3 / 3.7; integration item I5) ----
     # Every knob is optional: ``None`` keeps the default owned by its consumer
-    # (``code_dev.devd.settings.DevdSettings`` for ``devd_*``, ``code_dev.workspace.step_policy
-    # .STEP_LIMITS`` for ``code_dev_step_*``), so no default is restated here. The devd RAM policy is
-    # not a knob of its own: it is ``fanout_policy`` (:attr:`devd_ram_policy`).
-    devd_tick_s: float | None = Field(default_factory=lambda: _strict_optional_float_env("SCIGENT_DEVD_TICK_S"))
-    devd_group_idle_ttl_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_DEVD_GROUP_IDLE_TTL_S")
+    # (``workspace.daemons.settings.DaemonSettings`` for ``workspace_*``, ``workspace.step_mode.STEP_LIMITS``
+    # for ``step_*``), so no default is restated here. The daemon RAM policy is
+    # not a knob of its own: it is ``fanout_policy`` (:attr:`workspace_ram_policy`).
+    workspace_tick_s: float | None = Field(
+        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_TICK_S")
     )
-    devd_io_max_workers: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_IO_MAX_WORKERS")
+    workspace_group_idle_ttl_s: float | None = Field(
+        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_GROUP_IDLE_TTL_S")
     )
-    devd_shutdown_drain_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_DEVD_SHUTDOWN_DRAIN_S")
+    workspace_io_max_workers: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_IO_MAX_WORKERS")
     )
-    devd_barrier_timeout_s: float | None = Field(
-        default_factory=lambda: _strict_optional_float_env("SCIGENT_DEVD_BARRIER_TIMEOUT_S")
+    workspace_shutdown_drain_s: float | None = Field(
+        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_SHUTDOWN_DRAIN_S")
     )
-    devd_bash_output_chars: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_BASH_OUTPUT_CHARS")
+    workspace_barrier_timeout_s: float | None = Field(
+        default_factory=lambda: _strict_optional_float_env("SCIGENT_WORKSPACE_BARRIER_TIMEOUT_S")
     )
-    devd_bash_recycle_calls: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_BASH_RECYCLE_CALLS")
+    workspace_bash_output_chars: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_OUTPUT_CHARS")
     )
-    devd_flush_fsync: bool | None = Field(default_factory=lambda: _strict_optional_bool_env("SCIGENT_DEVD_FLUSH_FSYNC"))
-    devd_cores: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_CORES"))
+    workspace_bash_recycle_calls: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_RECYCLE_CALLS")
+    )
+    workspace_flush_fsync: bool | None = Field(
+        default_factory=lambda: _strict_optional_bool_env("SCIGENT_WORKSPACE_FLUSH_FSYNC")
+    )
+    workspace_cores: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_CORES"))
     # Extra per-group worker ceilings per daemon kind (they only ever lower the policy cap).
-    devd_reader_max: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_READER_MAX"))
-    devd_writer_max: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_WRITER_MAX"))
-    devd_bash_max: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_DEVD_BASH_MAX"))
+    workspace_reader_max: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_READER_MAX")
+    )
+    workspace_writer_max: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_WRITER_MAX")
+    )
+    workspace_bash_max: int | None = Field(
+        default_factory=lambda: _strict_optional_int_env("SCIGENT_WORKSPACE_BASH_MAX")
+    )
     # Step-by-step mode (autonomy 0) per-turn caps (Q5): distinct files, buffered writes, tree bash pool.
-    code_dev_step_files: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_CODE_DEV_STEP_FILES")
-    )
-    code_dev_step_writes: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_CODE_DEV_STEP_WRITES")
-    )
-    code_dev_step_bash_pool: int | None = Field(
-        default_factory=lambda: _strict_optional_int_env("SCIGENT_CODE_DEV_STEP_BASH_POOL")
-    )
+    step_files: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_FILES"))
+    step_writes: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_WRITES"))
+    step_bash_pool: int | None = Field(default_factory=lambda: _strict_optional_int_env("SCIGENT_STEP_BASH_POOL"))
 
     @model_validator(mode="after")
-    def _validate_code_dev_knobs(self) -> ScigentConfig:
-        """Reject a bad ``devd_*`` / ``code_dev_step_*`` value at load. The rules have one home each
-        (``DevdSettings.from_config``, ``step_limits``); they run only when a knob is actually set."""
+    def _validate_workspace_knobs(self) -> ScigentConfig:
+        """Reject a bad ``workspace_*`` / ``step_*`` value at load. The rules have one home each
+        (``DaemonSettings.from_config``, ``step_limits``); they run only when a knob is actually set."""
         names = type(self).model_fields
-        if any(getattr(self, n) is not None for n in names if n.startswith("devd_")):
-            from scigent.code_dev.devd.settings import DevdSettings
+        if any(getattr(self, n) is not None for n in names if n.startswith("workspace_")):
+            from scigent.workspace.daemons.settings import DaemonSettings
 
-            DevdSettings.from_config(self)
-        if any(getattr(self, n) is not None for n in names if n.startswith("code_dev_step_")):
-            from scigent.code_dev.workspace.step_policy import step_limits
+            DaemonSettings.from_config(self)
+        if any(getattr(self, n) is not None for n in names if n.startswith("step_")):
+            from scigent.workspace.step_mode import step_limits
 
             step_limits(0, self)
         return self
@@ -1344,13 +1348,13 @@ class ScigentConfig(BaseModel):
         return cls(**_PROCESS_OVERRIDES)
 
     @property
-    def devd_ram_policy(self) -> str | None:
-        """The devd autoscaler's RAM policy (``HIGH_FANOUT`` / ``CUSTOM_FANOUT`` / ``NO_FANOUT``), read
+    def workspace_ram_policy(self) -> str | None:
+        """The workspace daemon autoscaler's RAM policy (``HIGH_FANOUT`` / ``CUSTOM_FANOUT`` / ``NO_FANOUT``), read
         from ``fanout_policy`` so one knob governs both; ``None`` when no policy is set."""
         from scigent.runtime.ram_governor import parse_fanout_policy
 
         policy = parse_fanout_policy(self.fanout_policy)
-        return None if policy is None else _DEVD_RAM_POLICY[policy]
+        return None if policy is None else _WORKSPACE_RAM_POLICY[policy]
 
     @property
     def context_window_tokens(self) -> int:
@@ -1569,8 +1573,8 @@ class ScigentConfig(BaseModel):
 
     # Per-user / per-project skill roots (f1, SOFT-1319). The runtime-writable
     # skill lanes the SkillsIndex unions alongside the read-only package
-    # ``_bundled/`` below. Same home-anchored roots as user_dir / project_dir, and
-    # exactly the ``base/'skills'`` paths ``WritePolicy.for_session`` sanctions.
+    # ``_bundled/`` below. Same home-anchored roots as user_dir / project_dir; a session
+    # writes here only through its reach (``scigent.workspace.access``).
     def skills_user_dir(self, user_id: str) -> Path:
         return self.user_dir(user_id) / "skills"
 
@@ -1579,12 +1583,11 @@ class ScigentConfig(BaseModel):
 
     # Per-user / per-project tool roots and the per-project agent root (d2.4, SOFT-1307).
     #
-    # ``tools``: symmetric with the skill roots above and with the ``base/'tools'`` path
-    # ``WritePolicy.for_session`` sanctions; the tools registry unions this non-bundled lane
+    # ``tools``: symmetric with the skill roots above; the tools registry unions this non-bundled lane
     # and LOAD-scans every artifact found under it.
     #
-    # ``agents``: the registry loads project-authored personas from here. ``WritePolicy.for_session``
-    # does not sanction ``base/'agents'``, so the session sandbox never writes a persona.
+    # ``agents``: the registry loads project-authored personas from here. Both are manifest roots
+    # (``kernel/fs_policy.is_scigent_state_path``), so no session ever writes a tool or a persona.
     def tools_user_dir(self, user_id: str) -> Path:
         return self.user_dir(user_id) / "tools"
 
@@ -1596,8 +1599,8 @@ class ScigentConfig(BaseModel):
 
     # ``dev_worktree_root(project_id)`` lived here (d6.B, SOFT-1360): the sanctioned, isolated
     # location a ``developer``-role session could write to for self-modification. Removed with the
-    # ``developer`` role itself (SOFT-2372 step 2) — its sole consumer was
-    # ``WritePolicy.for_session``'s ``role == 'developer'`` branch, which no session could reach.
+    # ``developer`` role itself (SOFT-2372 step 2) — its sole consumer was the old session write
+    # sandbox's ``role == 'developer'`` branch, which no session could reach.
     # A self-development lane returns alongside a trusted authority, not by restoring this helper.
 
     @property

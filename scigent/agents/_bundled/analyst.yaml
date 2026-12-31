@@ -10,6 +10,17 @@ version: 1.0.0
 model: claude-opus-5                # fidelity-critical (designs analyses, runs code); floor = Opus
 capability_profile: analyst          # SOFT-2400: runs code and writes data/figures — an analysis specialist
 tool_scope:
+  # files and shell (10) - read inputs, write and run the analysis script
+  - contract_read
+  - contract_search
+  - contract_list_dir
+  - contract_write_file
+  - contract_create
+  - contract_edit
+  - contract_replace
+  - contract_insert
+  - contract_delete
+  - contract_bash
   # documents (4)
   - discover_document
   - process_document
@@ -28,6 +39,16 @@ tool_scope:
 tool_reachable:                      # HARD - mirrors tool_scope (analyst profile has no meta pair).
                                      # Consequential (runs code) and it ingests untrusted web and
                                      # document text -- identity IS the boundary.
+  - contract_read
+  - contract_search
+  - contract_list_dir
+  - contract_write_file
+  - contract_create
+  - contract_edit
+  - contract_replace
+  - contract_insert
+  - contract_delete
+  - contract_bash
   - discover_document
   - process_document
   - view_as_image

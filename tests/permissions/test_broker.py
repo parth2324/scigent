@@ -20,6 +20,7 @@ from scigent.permissions.broker import (
 from scigent.permissions.state import PermissionState
 
 # root -> child -> grand -> great (four levels: the walk must not assume one)
+BASH = "mcp__scigent_tools__contract_bash"
 PARENTS = {"child": "root", "grand": "child", "great": "grand"}
 
 
@@ -83,10 +84,10 @@ def _only_pending(b: PermissionBroker) -> str:
 
 
 async def test_host_that_holds_decides_for_a_grandchild_at_depth_3() -> None:
-    # great/grand/child are step-by-step (writes ask); root is autonomous, so ROOT holds "Write".
+    # great/grand/child are step-by-step (network asks); root is autonomous, so ROOT holds "WebFetch".
     rig = Rig({"great": 0, "grand": 0, "child": 0, "root": 3}, live_hosts={"root"})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("great", "Write", {"file_path": "/w/a.py"}))
+    task = asyncio.create_task(b.resolve("great", "WebFetch", {"file_path": "/w/a.py"}))
     await _until(lambda: rig.delivered)
     host, text = rig.delivered[0]
     assert host == "root"
@@ -100,7 +101,7 @@ async def test_host_that_holds_decides_for_a_grandchild_at_depth_3() -> None:
     out = await task
     assert out.allow and out.decided_by == "root"
     # "node" scope: the grandchild now holds it - no second round-trip
-    again = await b.resolve("great", "Write", {})
+    again = await b.resolve("great", "WebFetch", {})
     assert again.allow and again.decided_by == "grant:root"
     assert len(rig.delivered) == 1
 
@@ -108,8 +109,8 @@ async def test_host_that_holds_decides_for_a_grandchild_at_depth_3() -> None:
 async def test_nearest_holder_decides_not_the_root() -> None:
     rig = Rig({"great": 0, "grand": 0, "child": 0, "root": 3}, live_hosts={"root", "child"})
     b = rig.broker
-    b.grant("child", "Bash", granted_by="user")  # the user gave CHILD "always Bash"
-    task = asyncio.create_task(b.resolve("great", "Bash", {"command": "pytest"}))
+    b.grant("child", BASH, granted_by="user")  # the user gave CHILD "always contract_bash"
+    task = asyncio.create_task(b.resolve("great", BASH, {"command": "pytest"}))
     await _until(lambda: rig.delivered)
     assert rig.delivered[0][0] == "child"
     b.answer_child_permission("child", _only_pending(b), "deny")
@@ -120,9 +121,9 @@ async def test_nearest_holder_decides_not_the_root() -> None:
 async def test_grants_narrow_a_non_redelegable_grant_does_not_make_a_decider() -> None:
     rig = Rig({"great": 0, "grand": 0, "child": 0, "root": 3}, live_hosts={"root", "child"})
     b = rig.broker
-    b.grant("child", "Bash", granted_by="root", redelegate=False)  # child may use it, not pass it on
-    assert (await b.resolve("child", "Bash", {"command": "pytest"})).allow  # its own grant covers it
-    task = asyncio.create_task(b.resolve("grand", "Bash", {"command": "pytest"}))
+    b.grant("child", BASH, granted_by="root", redelegate=False)  # child may use it, not pass it on
+    assert (await b.resolve("child", BASH, {"command": "pytest"})).allow  # its own grant covers it
+    task = asyncio.create_task(b.resolve("grand", BASH, {"command": "pytest"}))
     await _until(lambda: rig.delivered)
     assert rig.delivered[0][0] == "root"
     b.answer_child_permission("root", _only_pending(b), "allow")
@@ -132,7 +133,7 @@ async def test_grants_narrow_a_non_redelegable_grant_does_not_make_a_decider() -
 async def test_subtree_grant_is_inherited_without_a_round_trip() -> None:
     rig = Rig({"great": 0, "grand": 0, "child": 0, "root": 0})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Edit", {}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.requested())
     req = rig.requested()[0]
     assert req["routed_to"] == "user" and req["chain"] == ["root", "child"]
@@ -142,7 +143,7 @@ async def test_subtree_grant_is_inherited_without_a_round_trip() -> None:
     assert b.answer_user(req["request_id"], allow=True, scope="subtree")
     assert (await task).allow
     for sid in ("grand", "great"):
-        out = await b.resolve(sid, "Edit", {})
+        out = await b.resolve(sid, "WebFetch", {})
         assert out.allow and out.decided_by == "grant:user"
     assert len(rig.requested()) == 1
 
@@ -150,7 +151,7 @@ async def test_subtree_grant_is_inherited_without_a_round_trip() -> None:
 async def test_no_holder_goes_to_the_user_and_the_answer_can_edit_the_input() -> None:
     rig = Rig({"child": 0, "root": 0}, live_hosts={"root"})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Write", {"file_path": "a"}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {"file_path": "a"}))
     await _until(lambda: rig.requested())
     assert rig.delivered == []  # root at mode 0 does not hold Write
     rid = rig.requested()[0]["request_id"]
@@ -166,19 +167,19 @@ async def test_always_answer_is_remembered_only_in_the_grant_table() -> None:
     resolves before the gate); the broker's own grant table answers the next call instead."""
     rig = Rig({"root": 0})
     b = rig.broker
-    t = asyncio.create_task(b.resolve("root", "Write", {}))
+    t = asyncio.create_task(b.resolve("root", "WebFetch", {}))
     await _until(lambda: rig.requested())
     b.answer_user(rig.requested()[-1]["request_id"], allow=True, scope="node")
     first = await t
     assert first.allow and not hasattr(first, "cli_rule")
-    again = await b.resolve("root", "Write", {})
+    again = await b.resolve("root", "WebFetch", {})
     assert again.allow and again.decided_by.startswith("grant:")
     assert len(rig.requested()) == 1  # no second prompt
 
 
 async def test_host_not_live_goes_to_the_user() -> None:
     rig = Rig({"child": 0, "root": 3}, live_hosts=set())
-    task = asyncio.create_task(rig.broker.resolve("child", "Write", {}))
+    task = asyncio.create_task(rig.broker.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.requested())
     assert rig.requested()[0]["routed_to"] == "user"
     rig.broker.answer_user(rig.requested()[0]["request_id"], allow=False, reason="not now")
@@ -188,8 +189,8 @@ async def test_host_not_live_goes_to_the_user() -> None:
 
 async def test_no_ui_denies_at_once_instead_of_waiting_an_hour() -> None:
     rig = Rig({"child": 0, "root": 0}, ui=False)
-    out = await asyncio.wait_for(rig.broker.resolve("child", "Write", {}), 1.0)
-    assert not out.allow and out.message == unit("unreachable", tool="Write")
+    out = await asyncio.wait_for(rig.broker.resolve("child", "WebFetch", {}), 1.0)
+    assert not out.allow and out.message == unit("unreachable", tool="WebFetch")
 
 
 async def test_timeout_denies_with_the_owner_message_measured_across_hops() -> None:
@@ -198,7 +199,7 @@ async def test_timeout_denies_with_the_owner_message_measured_across_hops() -> N
     rig = Rig({"child": 0, "root": 3}, live_hosts={"root"})
     b = rig.broker
     b.timeout_s = 0.3
-    task = asyncio.create_task(b.resolve("child", "Write", {}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.delivered)
     rid = _only_pending(b)
     deadline = b._pending[rid].row.deadline_at  # noqa: SLF001
@@ -215,7 +216,7 @@ async def test_timeout_denies_with_the_owner_message_measured_across_hops() -> N
 async def test_lock_release_rule_resolves_the_stopped_sessions_requests() -> None:
     rig = Rig({"child": 0, "root": 0})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Write", {}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.requested())
     assert b.release_session("child", event="stopped") == 1
     out = await asyncio.wait_for(task, 1.0)
@@ -226,7 +227,7 @@ async def test_lock_release_rule_resolves_the_stopped_sessions_requests() -> Non
 async def test_park_keeps_the_request_and_shows_it_again() -> None:
     rig = Rig({"child": 0, "root": 0})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Write", {"file_path": "x"}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {"file_path": "x"}))
     await _until(lambda: rig.requested())
     rid = rig.requested()[0]["request_id"]
     assert [p["request_id"] for p in b.pending_for("root")] == [rid]
@@ -243,7 +244,7 @@ async def test_park_keeps_the_request_and_shows_it_again() -> None:
 async def test_cancelled_turn_cancels_the_request() -> None:
     rig = Rig({"child": 0, "root": 0})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Write", {}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.requested())
     rid = rig.requested()[0]["request_id"]
     task.cancel()
@@ -269,7 +270,7 @@ async def test_user_only_skips_the_ancestors() -> None:
 async def test_host_that_lost_the_permission_hands_the_request_to_the_user() -> None:
     rig = Rig({"child": 0, "root": 3}, live_hosts={"root"})
     b = rig.broker
-    task = asyncio.create_task(b.resolve("child", "Write", {}))
+    task = asyncio.create_task(b.resolve("child", "WebFetch", {}))
     await _until(lambda: rig.delivered)
     rig.modes["root"] = 0
     res = b.answer_child_permission("root", _only_pending(b), "allow")
@@ -281,11 +282,11 @@ async def test_host_that_lost_the_permission_hands_the_request_to_the_user() -> 
 async def test_inherit_grants_at_spawn() -> None:
     rig = Rig({"child": 0, "root": 0})
     b = rig.broker
-    g = b.grant("root", "Write", granted_by="user")
-    not_passable = b.grant("root", "Bash", granted_by="someone", redelegate=False)
+    g = b.grant("root", "WebFetch", granted_by="user")
+    not_passable = b.grant("root", BASH, granted_by="someone", redelegate=False)
     out = b.inherit_grants("root", "child", [g.grant_id, not_passable.grant_id])
-    assert [(x.holder, x.tool, x.granted_by) for x in out] == [("child", "Write", "root")]
-    assert (await b.resolve("child", "Write", {})).allow
+    assert [(x.holder, x.tool, x.granted_by) for x in out] == [("child", "WebFetch", "root")]
+    assert (await b.resolve("child", "WebFetch", {})).allow
 
 
 def test_unit_has_every_section_and_rejects_missing_values() -> None:
@@ -309,7 +310,7 @@ def test_spawn_denial_composes_the_autonomy_unit() -> None:
     rig = Rig({"root": 0})
     assert rig.broker.mode_verdict("root", "Agent", {}) == "deny"
     assert rig.broker.mode_denial("root", "Agent") == unit_section("spawn-refused")
-    assert "Write" in rig.broker.mode_denial("root", "Write")
+    assert "WebFetch" in rig.broker.mode_denial("root", "WebFetch")
 
 
 async def test_tool_input_is_secret_redacted_everywhere_it_is_kept_or_shown() -> None:
@@ -319,7 +320,7 @@ async def test_tool_input_is_secret_redacted_everywhere_it_is_kept_or_shown() ->
     command = f"curl -H 'x-api-key: {secret}' https://example.invalid"
     rig = Rig({"child": 0, "root": 3}, live_hosts={"root"})
     b = rig.broker
-    t = asyncio.create_task(b.resolve("child", "Bash", {"command": command}))
+    t = asyncio.create_task(b.resolve("child", BASH, {"command": command}))
     await _until(lambda: rig.delivered and rig.requested())
     rid = rig.requested()[0]["request_id"]
     shown = [

@@ -34,7 +34,7 @@ used_for:
   - converting opaque binary documents (slide decks, spreadsheets, reports) to markdown for analysis
   - indexing/exploring the documents in a directory (delegated to the analyst specialist)
 not_used_for:
-  - reading plain text, markdown, JSON, CSV, or source code (use Read with a line cap first)
+  - reading plain text, markdown, JSON, CSV, or source code (use contract_read with a line cap first)
   - viewing scanned PDF pages, figures, or standalone images (use view_as_image)
   - fetching remote documents over http(s) (paths must be on the local filesystem)
 examples:

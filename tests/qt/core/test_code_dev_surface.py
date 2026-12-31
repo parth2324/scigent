@@ -13,13 +13,13 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="Qt UI tests need PySide6 (the `qt` extra)")
 
-from scigent.code_dev.interfaces import BufferStatus  # noqa: E402
 from scigent.platforms.qt import contracts as c  # noqa: E402
 from scigent.platforms.qt.core import real_core as rc  # noqa: E402
 from scigent.platforms.qt.core import wire  # noqa: E402
 from scigent.platforms.qt.core.real_core import RealCore  # noqa: E402
 from scigent.platforms.qt.events import POSTABLE_SIGNALS, SIGNAL_SPECS, EventHub  # noqa: E402
 from scigent.platforms.qt.fake_core import FakeCore  # noqa: E402
+from scigent.workspace.interfaces import BufferStatus  # noqa: E402
 
 # ------------------------------------------------------------------------------------------- contract
 

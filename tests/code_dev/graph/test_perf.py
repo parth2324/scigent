@@ -38,10 +38,10 @@ from pathlib import Path
 import pytest
 
 import scigent
-from scigent.code_dev.buffer.types import ChangeEvent
 from scigent.code_dev.graph.model import Kind, Rel
 from scigent.code_dev.graph.render import RelHit, Speller, render_rel
 from scigent.code_dev.graph.service import GraphService, walk_files
+from scigent.workspace.buffer.types import ChangeEvent
 
 pytestmark = pytest.mark.slow
 

@@ -56,7 +56,6 @@ def _connected(s: FanoutSession) -> FanoutSession:
     s.client = object()
     s._state = CoordinatorState.WAITING
     s._agent_names = frozenset(spec.definition.name for spec in s.request.children)
-    s._session_tools_at_start = frozenset({"Agent", "Read"})
     s._served_tool_names = frozenset()
     return s
 
@@ -83,8 +82,6 @@ def test_adopt_refuses_what_b_cannot_serve(wp_manager: Any) -> None:
     assert not s.can_adopt(unknown_def)
     known = dataclasses.replace(unknown_def, dispatch=dataclasses.replace(unknown_def.dispatch, subagent_type="scigent-worker-b0"))
     assert s.can_adopt(known)
-    wider = dataclasses.replace(known, builtin_tools=frozenset({"Read", "Bash"}))
-    assert not s.can_adopt(wider)  # Bash is not in B's session tools
     served = dataclasses.replace(known, tool_specs=(type("T", (), {"name": "probe"})(),))
     assert not s.can_adopt(served)  # B's MCP server does not serve 'probe'
     s._finishing = True

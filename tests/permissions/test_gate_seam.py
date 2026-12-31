@@ -4,7 +4,6 @@ the universal PreToolUse never allows. No model, no CLI."""
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -98,7 +97,7 @@ async def test_real_binding_end_to_end_through_the_callback(gate_allows) -> None
         BrokerPorts(ancestors=lambda s: [s], mode_of=lambda _s: 0, publish=lambda s, e, d: frames.append((s, e, d))),
     )
     cb = _cb(GateBinding(b, "root"))
-    task = asyncio.create_task(cb("Edit", {"file_path": "a"}, SimpleNamespace(tool_use_id="t1", agent_id=None)))
+    task = asyncio.create_task(cb("WebFetch", {"url": "a"}, SimpleNamespace(tool_use_id="t1", agent_id=None)))
     for _ in range(200):
         if frames:
             break
@@ -106,8 +105,8 @@ async def test_real_binding_end_to_end_through_the_callback(gate_allows) -> None
     rid = frames[0][2]["request_id"]
     assert b.answer_user(rid, allow=True)
     assert isinstance(await task, PermissionResultAllow)
-    # Read stays auto-allowed at mode 0
-    assert isinstance(await cb("Read", {"file_path": "a"}, None), PermissionResultAllow)
+    # A workspace read stays auto-allowed at mode 0
+    assert isinstance(await cb("mcp__scigent_tools__contract_read", {"path": "a"}, None), PermissionResultAllow)
 
 
 # ---------------------------------------------------------------------------------- universal hook
@@ -125,17 +124,7 @@ def test_never_allow_strips_allow_and_ask() -> None:
     assert pre_tool_use.never_allow("junk") == {}
 
 
-async def test_universal_hook_denies_secret_reads_and_runs_registered_checks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".env").write_text("X=1\n", encoding="utf-8")
-    monkeypatch.setenv("SCIGENT_HOME", str(home))
-    out = await pre_tool_use.universal_pre_tool_use(
-        {"tool_name": "Read", "tool_input": {"file_path": str(home / ".env")}, "cwd": str(tmp_path)}, "t", None
-    )
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+async def test_universal_hook_runs_registered_checks() -> None:
     ok = await pre_tool_use.universal_pre_tool_use({"tool_name": "Bash", "tool_input": {"command": "ls"}}, "t", None)
     assert ok == {}
     pre_tool_use.register_check("no_bash", lambda name, _i, _c: "bash off" if name == "Bash" else None)
@@ -149,7 +138,7 @@ async def test_universal_hook_denies_secret_reads_and_runs_registered_checks(
 def test_worker_options_use_the_universal_hook() -> None:
     from scigent.model.providers import claude_code
 
-    hooks = claude_code._secret_read_hooks()  # noqa: SLF001
+    hooks = claude_code._universal_hooks()  # noqa: SLF001
     (matcher,) = hooks["PreToolUse"]
     assert matcher.matcher is None and matcher.on_failure == "block"
     assert matcher.hooks == [pre_tool_use.universal_pre_tool_use]

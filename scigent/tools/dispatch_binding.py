@@ -14,9 +14,9 @@ When no resolver is given the server is byte-identical to wave 1 (``mcp_server``
 build-time capture). Nothing here imports the kernel or the SDK.
 
 Code-dev (item I4): a resolver may also say WHERE the caller works. ``DispatchContext.active_dir`` is
-bound as ``code_dev.workspace.context``'s ContextVar around the handler (``mcp_server.
+bound as ``workspace.context``'s ContextVar around the handler (``mcp_server.
 _run_in_dispatch_context``), and :attr:`DispatchContext.owner` is the caller's buffer / daemon
-:class:`~scigent.code_dev.interfaces.Owner`. Both default to "not a code-dev caller"; code-dev tools
+:class:`~scigent.workspace.interfaces.Owner`. Both default to "not a workspace caller"; workspace tools
 then resolve the session's directory from its row.
 
 ``batch`` (DECISIONS 2026-12-24): ``DispatchContext.decide_tool`` decides each batched call as a direct
@@ -31,7 +31,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scigent.code_dev.interfaces import ActiveDir, Owner  # pure stdlib module: no kernel / SDK import
+from scigent.workspace.active_dir import ActiveDir  # pure stdlib module: no kernel / SDK import
+from scigent.workspace.interfaces import Owner
 
 __all__ = [
     "MCP_MAJOR_VERSION",
@@ -68,8 +69,8 @@ class DispatchContext:
     run_tool_on_behalf: Callable[[str, dict], Awaitable[str]] | None = None  # request_tool (gated)
     on_expand: Callable[[str], str] | None = None
     ctx: contextvars.Context | None = None  # run the handler body in ctx.copy()
-    # Code-dev (I4): the caller's active directory (bound as the code-dev ContextVar for the call; None =
-    # unknown here, a code-dev tool then reads the session row), the native subagent id of an in-process
+    # Workspace (I4): the caller's active directory (bound as the workspace ContextVar for the call; None =
+    # unknown here, a workspace tool then reads the session row), the native subagent id of an in-process
     # CLI subagent (None = the session's main thread) and its wait-die age for buffer locks.
     active_dir: ActiveDir | None = None
     subagent_id: str | None = None
@@ -96,7 +97,7 @@ class DispatchContext:
 
     @property
     def owner(self) -> Owner:
-        """The caller as a code-dev buffer / daemon :class:`~scigent.code_dev.interfaces.Owner`."""
+        """The caller as a workspace buffer / daemon :class:`~scigent.workspace.interfaces.Owner`."""
         return Owner(self.session_id, self.subagent_id, self.born_at)
 
 

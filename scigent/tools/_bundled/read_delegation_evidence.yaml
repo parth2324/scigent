@@ -14,7 +14,7 @@ used_for:
   - discovering artifact paths from a child's machine-built manifest without parsing prose
 not_used_for:
   - reading unrelated sessions
-  - reading artifact bytes (use Read on an authorized manifest path)
+  - reading artifact bytes (use contract_read on an authorized manifest path)
   - resuming, stopping, or otherwise changing a delegated child
 examples:
   - input:

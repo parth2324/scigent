@@ -325,11 +325,10 @@ def dir_or_none(value: Any) -> str | None:
 
 def dir_label(active_dir: str | None, parent_dir: str | None) -> str | None:
     """A child's directory as the delegation tree shows it: ``.`` / ``./sub`` under its parent's,
-    else ``~/..`` or the absolute path (``code_dev.workspace.active_dir.display``, lexical only)."""
+    else ``~/..`` or the absolute path (``workspace.active_dir.display``, lexical only)."""
     if not active_dir:
         return None
-    from scigent.code_dev.interfaces import ActiveDir
-    from scigent.code_dev.workspace.active_dir import display
+    from scigent.workspace.active_dir import ActiveDir, display
 
     parent = None
     if parent_dir:

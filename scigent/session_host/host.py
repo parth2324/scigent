@@ -1095,7 +1095,7 @@ class SessionHost:
     def create_session(self, body: SessionCreateRequest | None = None) -> dict:
         """Mint a session for the caller with optional runtime controls, root persona and active
         directory (required for a code-dev persona); ``{"id": sid}``."""
-        from scigent.code_dev.integration import ActiveDirError
+        from scigent.workspace.active_dir import ActiveDirError
 
         initial_runtime_controls: RuntimeControlsInitial | None = None
         if body is not None and body.runtime_controls is not None:
@@ -1120,7 +1120,7 @@ class SessionHost:
 
     def set_active_dir(self, session_id: str, body: SetActiveDirRequest) -> dict:
         """Set a root session's active directory (refused on a child or mid-turn); ``{"id", "active_dir"}``."""
-        from scigent.code_dev.integration import ActiveDirError
+        from scigent.workspace.active_dir import ActiveDirError
 
         row = self._owned_row(session_id)
         if _is_machine_driven(row):
@@ -1697,7 +1697,7 @@ class SessionHost:
             ) from None
         return {"moved": list(members)}
 
-    # Access contracts: user-only grants of read or read-write reach (``scigent.permissions.access``).
+    # Access contracts: user-only grants of read or read-write reach (``scigent.workspace.access``).
     def _owned_project_key(self, project_id: int) -> str:
         state_db = self.state_db()
         if state_db.get_project(int(project_id), self._caller_user_id_for_projects(state_db)) is None:
@@ -1706,7 +1706,7 @@ class SessionHost:
 
     @staticmethod
     def _grant_contract(scope: Literal["session", "project"], owner: str, path: str, write: bool) -> dict:
-        from scigent.permissions.access import AccessError, resolver
+        from scigent.workspace.access import AccessError, resolver
 
         try:
             c = resolver().grant(scope, owner, path, write=bool(write), granted_by="user")
@@ -1716,7 +1716,7 @@ class SessionHost:
 
     def list_project_contracts(self, project_id: int) -> dict:
         """An owned project's access contracts: ``{"data": [{path, write, granted_at}]}``."""
-        from scigent.permissions.access import resolver
+        from scigent.workspace.access import resolver
 
         owner = self._owned_project_key(project_id)
         rows = resolver().contracts("project", owner)
@@ -1728,7 +1728,7 @@ class SessionHost:
 
     def revoke_project_contract(self, project_id: int, path: str) -> dict:
         """Drop one of an owned project's access contracts: ``{"revoked": bool}``."""
-        from scigent.permissions.access import resolver
+        from scigent.workspace.access import resolver
 
         return {"revoked": resolver().revoke("project", self._owned_project_key(project_id), path)}
 

@@ -80,7 +80,7 @@ def test_a15_per_brief_prompt_equals_legacy_child(config: ScigentConfig, persona
         _manifest(persona),
         brief=brief,
         config=config,
-        tools=agent_defs.persona_builtin_tools(_manifest(persona), config=config),
+        tools=(),
     )
     assert spec.prompt == legacy
     assert spec.name == agent_defs.agent_type_name(persona, "b1")
@@ -112,7 +112,7 @@ def test_a15_per_persona_prompt_equals_legacy_static_layers(
         _manifest(persona),
         brief=None,
         config=config,
-        tools=agent_defs.persona_builtin_tools(_manifest(persona), config=config),
+        tools=(),
         prompt=pa.compose_system_prompt(inputs),
     )
     assert spec.prompt == legacy_static
@@ -164,20 +164,6 @@ def test_mcp_prefix_matches_the_server_name() -> None:
     assert agent_defs.MCP_TOOL_PREFIX == f"mcp__{SERVER_NAME}__"
 
 
-@pytest.mark.parametrize("persona", _personas())
-def test_persona_builtin_tools_match_the_legacy_worker_options(config: ScigentConfig, persona: str) -> None:
-    """Same derivation as ``claude_code._build_worker_options``'s ``tools`` for the child capability."""
-    from scigent.agents.capability_policy import resolve_capability
-    from scigent.delegation.spawn import _adhoc_child_manifest, _bounded_persona_manifest
-
-    manifest = _manifest(persona)
-    child_manifest = _bounded_persona_manifest(manifest) if manifest is not None else _adhoc_child_manifest([])
-    expected = tuple(sorted(resolve_capability(child_manifest).builtins))
-    got = agent_defs.persona_builtin_tools(manifest, config=config)
-    assert got == expected
-    assert "Agent" not in got
-
-
 @pytest.mark.parametrize(
     "bad", ["Agent", "SendMessage", "mcp__scigent_tools__delegate_task", "mcp__scigent_tools__delegate_parallel"]
 )
@@ -186,7 +172,9 @@ def test_definition_refuses_forbidden_tools(config: ScigentConfig, bad: str) -> 
         pa.PromptLayerInputs(*(["x"] * 2), (), *(["x"] * 11))  # type: ignore[arg-type]
     )
     with pytest.raises(ValueError):
-        agent_defs.build_agent_definition(None, brief=None, config=config, tools=["Read", bad], prompt=prompt)
+        agent_defs.build_agent_definition(
+            None, brief=None, config=config, tools=["mcp__scigent_tools__contract_read", bad], prompt=prompt
+        )
 
 
 def test_spec_shape_digest_and_sdk_round_trip(config: ScigentConfig) -> None:
@@ -195,8 +183,8 @@ def test_spec_shape_digest_and_sdk_round_trip(config: ScigentConfig) -> None:
     from scigent.agents.registry import get_agents_registry
 
     analyst = get_agents_registry().get("analyst")
-    tools = agent_defs.definition_tool_names(builtins=("Read", "Bash"), scigent_tool_names=("web_fetch",), meta=True)
-    assert tools[:2] == ("Bash", "Read")
+    tools = agent_defs.definition_tool_names(scigent_tool_names=("web_fetch",), meta=True)
+    assert all(t.startswith("mcp__scigent_tools__") for t in tools)  # no native CLI tool
     assert "mcp__scigent_tools__web_fetch" in tools and "mcp__scigent_tools__find_tools" in tools
 
     def spec_for(body: str) -> agent_defs.AgentDefinitionSpec:
@@ -222,7 +210,7 @@ def test_spec_shape_digest_and_sdk_round_trip(config: ScigentConfig) -> None:
 
 def test_adhoc_definition_inherits_the_worker_model(config: ScigentConfig) -> None:
     prompt = pa.ComposedSystemPrompt(static="s", dynamic="d")
-    spec = agent_defs.build_agent_definition(None, brief=None, config=config, tools=("Read",), prompt=prompt)
+    spec = agent_defs.build_agent_definition(None, brief=None, config=config, tools=(), prompt=prompt)
     assert spec.model is None  # ad-hoc manifest model="" → the worker default (as _run_one_brief)
     assert spec.name == "scigent-delegated_worker"
 

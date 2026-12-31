@@ -8,12 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev import authority
-from scigent.code_dev.interfaces import OUTSIDE_PARENT_SCOPE, PROTECTED_PATH
-from scigent.kernel.fs_policy import WritePolicy, is_scigent_state_path
-from scigent.kernel.gates import ToolGate
-from scigent.permissions.access import AccessError, AccessResolver
+from scigent.kernel.fs_policy import is_scigent_state_path
 from scigent.permissions.state import PermissionState
+from scigent.workspace import authority
+from scigent.workspace.access import AccessError, AccessResolver
+from scigent.workspace.errors import OUTSIDE_PARENT_SCOPE, PROTECTED_PATH
 
 
 @pytest.fixture
@@ -72,20 +71,12 @@ def test_state_paths_are_never_writable_through_reach(world) -> None:
     res.grant("project", "7", str(world["top"]), write=True, granted_by="user")  # containing is fine
 
 
-def test_gate_and_code_dev_refuse_state_writes(world) -> None:
+def test_workspace_authority_refuses_state_writes(world) -> None:
     res = _resolver({"root": str(world["top"])})
-    gate = ToolGate(
-        consequential=set(),
-        reviewer_enabled=False,
-        write_policy=WritePolicy(roots=(world["pad"],), cwd=world["pad"]),
-        reach=lambda path, write: res.check("root", path, write=write),
-    )
-    scope = authority.Scope(contracts=res.reach("root"))
-    view = authority.AccessView("root", str(world["top"]), scope)
+    view = authority.AccessView("root", str(world["top"]), res)
     for target in _state_targets(world):
-        assert not gate.decide("Write", {"file_path": target, "content": "{}"}).allow, target
         assert authority.check("write", target, view, 3).code == PROTECTED_PATH, target
-    assert gate.decide("Write", {"file_path": str(world["data"] / "ok.txt"), "content": "x"}).allow
+    assert authority.check("write", str(world["data"] / "ok.txt"), view, 3).allowed
 
 
 def test_child_active_dir_under_a_read_only_parent_contract_is_read_only(world) -> None:
@@ -93,7 +84,7 @@ def test_child_active_dir_under_a_read_only_parent_contract_is_read_only(world) 
     res.grant("session", "root", str(world["data"]), write=False, granted_by="user")
     target = str(world["data"] / "x.csv")
     assert res.may_read("kid", target) and not res.may_write("kid", target)
-    view = authority.AccessView("kid", str(world["data"]), authority.Scope(res.reach("kid"), is_child=True))
+    view = authority.AccessView("kid", str(world["data"]), res)
     assert authority.check("read", target, view, 3).allowed
     assert authority.check("write", target, view, 3).code == OUTSIDE_PARENT_SCOPE
 

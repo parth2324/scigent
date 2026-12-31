@@ -18,7 +18,7 @@ tool_scope:                    # the Scigent crawler only (scigent/crawl)
   - gather_documents
   - gather_read                # reads ONLY documents inside one of its gather jobs' corpus dirs
 tool_reachable:                # HARD - mirrors tool_scope; it ingests untrusted paper/web text, so it
-                               # must not reach any local-file reader (no Read/Glob/Grep,
+                               # must not reach any local-file reader (no contract_* tools,
                                # discover_document, process_document, view_as_image): a prompt-injected
                                # paper could otherwise read local files and leak them through queries.
   - gather_search

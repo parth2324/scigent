@@ -109,7 +109,7 @@ def test_apply_in_host_options_is_inert_with_flags_off(monkeypatch: pytest.Monke
     monkeypatch.delenv("SCIGENT_FANOUT_SINGLE", raising=False)
     monkeypatch.setattr(cc, "_in_host_definitions", lambda *a, **k: pytest.fail("definitions built with flags off"))
     options = SimpleNamespace(tools=["Read"], disallowed_tools=["Agent"], env={}, agents=None)
-    assert cc._apply_in_host_options(options, None, "h") == (None, [], ())
+    assert cc._apply_in_host_options(options, "h") == (None, [], ())
     assert options.tools == ["Read"] and options.agents is None and options.disallowed_tools == ["Agent"]
 
 

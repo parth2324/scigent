@@ -42,10 +42,10 @@ from typing import Any
 
 from scigent.code_dev.graph import render
 from scigent.code_dev.graph.disk_source import DiskTextSource
-from scigent.code_dev.graph.ids import SEP, IdError, to_canonical, to_canonical_with_line
 from scigent.code_dev.graph.model import Kind, Node
 from scigent.code_dev.graph.service import GraphService, ServiceSnapshot
 from scigent.kernel.secret_paths import SECRET_DENIED, SecretPaths
+from scigent.workspace.buffer.ids import SEP, IdError, to_canonical, to_canonical_with_line
 
 __all__ = [
     "TELEMETRY_ENV",

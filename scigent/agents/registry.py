@@ -1,7 +1,9 @@
 """Load persona manifests from the bundled and project roots.
 
-Bundled personas are copied from the package into ``scigent_home/agents`` and loaded from there; a
-file already in the home copy is never overwritten. User-authored personas live in a project's
+Bundled personas are copied from the package into ``scigent_home/agents`` and loaded from there. A
+home file is refreshed while unmodified (its hash is the one last seeded, ``.seeded.json``, or any
+shipped version, ``_bundled/.shipped_hashes.json``) and removed once retired from the bundle; an
+edited copy is kept and logged. User-authored personas live in a project's
 ``agents`` folder (every user has at least the ``default`` project).
 
 A persona's name comes from where its manifest is, never from a manifest field. Each manifest is
@@ -14,6 +16,8 @@ persona with no such file has none.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import shutil
@@ -88,16 +92,55 @@ def _require_valid_skill_embed(manifest: AgentManifest, index: SkillsIndex) -> N
     )
 
 
+SHIPPED_HASHES = ".shipped_hashes.json"
+SEEDED_HASHES = ".seeded.json"
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read_hashes(path: Path) -> dict[str, list[str] | str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _seed_bundled(config: ScigentConfig) -> None:
-    """Copy the package's bundled persona files into the home copy, skipping files already there."""
+    """Sync the home copy with the package's bundled persona files, refreshing unmodified copies and keeping edited ones."""
     source = config.agents_package_dir
-    for src in source.rglob("*"):
-        if not src.is_file() or "__pycache__" in src.parts:
+    home = config.agents_bundled_dir
+    shipped = _read_hashes(source / SHIPPED_HASHES)
+    seeded = _read_hashes(home / SEEDED_HASHES)
+    current: dict[str, str] = {}
+    bundle: set[str] = set()
+    for src in sorted(source.rglob("*")):
+        if not src.is_file() or "__pycache__" in src.parts or src.name == SHIPPED_HASHES:
             continue
-        dest = config.agents_bundled_dir / src.relative_to(source)
-        if not dest.exists():
+        rel = src.relative_to(source).as_posix()
+        bundle.add(rel)
+        dest = home / rel
+        want = _sha256(src)
+        have = _sha256(dest) if dest.is_file() else None
+        if have is not None and have != want and have != seeded.get(rel) and have not in shipped.get(rel, ()):
+            logger.warning("agents_registry: keeping edited bundled persona file %s; it is not refreshed", dest)
+            if rel in seeded:
+                current[rel] = str(seeded[rel])
+            continue
+        if have != want:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
+        current[rel] = want
+    for rel in sorted(set(shipped) - bundle):
+        dest = home / rel
+        if dest.is_file() and _sha256(dest) in shipped[rel]:
+            dest.unlink()
+            logger.info("agents_registry: removed retired bundled persona file %s", dest)
+    if current != seeded:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / SEEDED_HASHES).write_text(json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _load_manifest(path: Path, name: str) -> AgentManifest:

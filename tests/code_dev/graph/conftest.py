@@ -26,8 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer import segment_py, segment_text, textcodec
-from scigent.code_dev.buffer.types import (
+from scigent.workspace.buffer import segment_py, segment_text, textcodec
+from scigent.workspace.buffer.types import (
     GLOBAL_SEGMENT,
     SEP,
     BufferErrorCode,
@@ -48,7 +48,7 @@ from scigent.code_dev.buffer.types import (
     WriteResult,
     region_id,
 )
-from scigent.code_dev.interfaces import Owner
+from scigent.workspace.interfaces import Owner
 
 MINI_REPO = Path(__file__).parent / "fixtures" / "mini_repo"
 PY_SUFFIXES = (".py", ".pyi")
@@ -272,7 +272,7 @@ class FakeTextSource:
     def _bump_regions(self, path: str, before: str | None, after: str | None) -> tuple[RegionId, ...]:
         if after is None:
             return ()
-        from scigent.code_dev.buffer.reconcile import changed_regions
+        from scigent.workspace.buffer.reconcile import changed_regions
 
         changed = changed_regions(path, before or "", after) if before is not None else ()
         for rid in changed:
@@ -421,7 +421,7 @@ class FakeBuffer(FakeTextSource):
         before_regions = set(cuts)
         v = self.set_bytes(path, textcodec.encode_text(text, decoded.encoding, decoded.bom), flushed=False)
         after = {region_id(path, *c.key) for c in _cuts(path, text)[0]}
-        from scigent.code_dev.buffer.reconcile import changed_regions
+        from scigent.workspace.buffer.reconcile import changed_regions
 
         changed = changed_regions(path, before, text)
         snap = self.snapshot(path)

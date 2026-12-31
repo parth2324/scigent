@@ -1,25 +1,23 @@
 """Graph data model (plan 04 sections 3.2, 3.5, 3.8; pinned in plan section 5).
 
-Pure data: immutable nodes, edges and per-file records, the snapshot readers hold, the reference
-the edit path resolves to, and the ``TextSource`` protocol the graph reads text through. Ids in
-every field are canonical (:mod:`scigent.code_dev.graph.ids`), except ``RegionRef.region_id``,
-which is the buffer's absolute region id.
+Pure data: immutable nodes, edges and per-file records, the snapshot readers hold, and the
+``TextSource`` protocol the graph reads text through. Ids in every field are canonical
+(:mod:`scigent.workspace.buffer.ids`).
 
 Regions come from the buffer (plan 3.0: the buffer owns segmentation), so the text source hands
-the graph a :class:`~scigent.code_dev.buffer.types.FileSnapshot` whose regions are the partition;
+the graph a :class:`~scigent.workspace.buffer.types.FileSnapshot` whose regions are the partition;
 the graph only extracts facts per region.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from scigent.code_dev.buffer.types import FileSnapshot, RegionId, Unbufferable
+from scigent.workspace.buffer.types import FileSnapshot, Unbufferable
 
 __all__ = [
     "Conf",
@@ -28,10 +26,8 @@ __all__ = [
     "GraphSnapshot",
     "Kind",
     "Node",
-    "RegionRef",
     "Rel",
     "TextSource",
-    "content_gen",
 ]
 
 Conf = Literal["exact", "inferred"]
@@ -53,15 +49,10 @@ class Kind(StrEnum):
 
 class Rel(StrEnum):
     """The only edge kinds the graph has (Q12, addressing only). There are deliberately no call,
-    inheritance or use edges: finding callers is ``code_search``'s job. Do not add them back."""
+    inheritance or use edges: finding callers is ``contract_search``'s job. Do not add them back."""
 
     CONTAINS = "contains"  # dir->file, file->global/class/function, class->method/shell, fn->nested
     IMPORTS = "imports"  # file -> file | ext
-
-
-def content_gen(text: str) -> str:
-    """The 8-hex content hash used as a node's optimistic-concurrency token (``gen``)."""
-    return hashlib.blake2s(text.encode("utf-8", "surrogatepass"), digest_size=4).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,17 +75,6 @@ class Edge:
     rel: Rel
     conf: Conf = "exact"
     lines: tuple[int, ...] = ()  # sites, relative to src's region (rendered as file lines)
-
-
-@dataclass(frozen=True, slots=True)
-class RegionRef:
-    """What ``GraphService.resolve(id)`` returns to the edit path (plan 04 section 3.8)."""
-
-    node_id: str  # canonical id that was resolved (after aliases)
-    file_id: str  # canonical file id
-    region_id: RegionId  # the buffer's absolute region id to lock and write
-    slice: tuple[int, int] | None  # character offsets inside the region text, nested nodes only
-    gen: str  # content_gen of the addressed text
 
 
 @dataclass(frozen=True, slots=True)

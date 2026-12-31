@@ -11,7 +11,7 @@ Owner decisions that shape this module (``docs/plans/DECISIONS_2026-12-24.md``):
   best-effort facts plus the ``syntax_error`` flag.
 * **Q12 graph scope.** The graph is addressing plus explicit imports, so this extracts only
   **defs, imports, bases and the bindings the resolver needs**. No call shapes, no loads, no
-  inferred anything. Finding callers is ``code_search``'s job. A function region whose body has
+  inferred anything. Finding callers is ``contract_search``'s job. A function region whose body has
   no def/class/import/global/nonlocal/decorator line stops after its header and docstring.
 
 Input is one region's text as the buffer stores it (:class:`RegionView.text`, dedented; raw
@@ -22,7 +22,7 @@ indented text works too) and the region's kind. Output is an immutable :class:`R
 * ``defs``: every other def/class inside the region (nested defs, conditional defs kept in
   ``@global`` or a shell, a nested class's methods inside its shell), addressed by a nested path
   below the region (``inner``, ``inner/deeper``, ``f#2``: the ``/`` part of the id grammar,
-  :mod:`scigent.code_dev.graph.ids`), with ordinals per enclosing scope in source order.
+  :mod:`scigent.workspace.buffer.ids`), with ordinals per enclosing scope in source order.
 * ``imports``: ``import`` / ``from ... import`` with level, module, names, aliases and scope.
 * ``scopes``: names bound per scope and the ``global`` / ``nonlocal`` declarations. Module and
   class scopes record every binding (assignments, ``for`` / ``with`` / ``except`` targets, walrus,
@@ -31,7 +31,7 @@ indented text works too) and the region's kind. Output is an immutable :class:`R
 * ``all_names``: a literal ``__all__`` (module scope), for star-import resolution.
 
 Lines are 1-based and relative to the region text; ``slice`` values are character offsets into
-it (what :class:`~scigent.code_dev.graph.model.RegionRef.slice` carries for nested nodes).
+it (what :class:`~scigent.workspace.buffer.ids.RegionRef.slice` carries for nested nodes).
 Mapping to file lines is the service's job. Everything is in source order or sorted, so the same
 text always gives equal facts.
 """
@@ -45,9 +45,8 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
-from scigent.code_dev.buffer.types import FileSnapshot, RegionId, RegionKind, RegionView, Segment
-from scigent.code_dev.graph.ids import NESTED_SEP
-from scigent.code_dev.graph.model import content_gen
+from scigent.workspace.buffer.ids import NESTED_SEP, content_gen
+from scigent.workspace.buffer.types import FileSnapshot, RegionId, RegionKind, RegionView, Segment
 
 __all__ = [
     "PY_SUFFIXES",

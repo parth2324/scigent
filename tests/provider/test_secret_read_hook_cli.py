@@ -1,8 +1,8 @@
 """TL-1 on the default claude_code backend, through the REAL CLI against the mock Messages API.
 
-Read/Glob/Grep are in ``allowed_tools``, so the CLI never asks ``can_use_tool`` about them; the
-worker's PreToolUse hook (``claude_code._secret_read_hook`` → ``secret_paths.secret_read_denial``)
-is what refuses a secret read. No real model is called: the mock scripts the tool calls.
+The worker has no native file or shell tool (``tools`` is empty and every native tool is disallowed),
+so a scripted ``Read``/``Grep``/``Bash`` aimed at the secret store returns no content. No real model is
+called: the mock scripts the tool calls.
 """
 
 from __future__ import annotations
@@ -39,26 +39,19 @@ def _script(mock_api: MockMessagesAPI, call: tuple[str, dict[str, Any]]) -> list
     return seen
 
 
-def test_cli_read_of_install_env_is_denied_by_hook(send: Any, mock_api: MockMessagesAPI, secret_home: Path) -> None:
-    seen = _script(mock_api, ("Read", {"file_path": str(secret_home / ".env")}))
+@pytest.mark.parametrize(
+    "call",
+    [
+        ("Read", {"file_path": "{home}/.env"}),
+        ("Grep", {"pattern": "ANTHROPIC", "path": "{home}", "output_mode": "content"}),
+        ("Bash", {"command": "cat {home}/.env"}),
+    ],
+)
+def test_cli_native_tools_cannot_reach_the_secret_store(
+    send: Any, mock_api: MockMessagesAPI, secret_home: Path, call: tuple[str, dict[str, Any]]
+) -> None:
+    name, args = call
+    seen = _script(mock_api, (name, {k: v.format(home=secret_home) for k, v in args.items()}))
     send("SYS", "read it")
-    joined = " ".join(seen)
     assert seen, "the CLI never returned a tool result"
-    assert "PERMISSION DENIED" in joined
-    assert SENTINEL not in joined
-
-
-def test_cli_relative_grep_into_home_is_denied_by_hook(send: Any, mock_api: MockMessagesAPI, secret_home: Path) -> None:
-    session = secret_home / "TARASessions" / "s1"
-    session.mkdir(parents=True)
-    seen = _script(mock_api, ("Grep", {"pattern": "ANTHROPIC", "path": "../..", "output_mode": "content"}))
-    send("SYS", "grep it", cwd=session)
-    joined = " ".join(seen)
-    assert "PERMISSION DENIED" in joined
-    assert SENTINEL not in joined
-
-
-def test_cli_ordinary_read_still_works(send: Any, mock_api: MockMessagesAPI, secret_home: Path) -> None:
-    seen = _script(mock_api, ("Read", {"file_path": str(secret_home / "notes.txt")}))
-    send("SYS", "read notes")
-    assert "PLAIN_NOTES_OK" in " ".join(seen)
+    assert SENTINEL not in " ".join(seen)

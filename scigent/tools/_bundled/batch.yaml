@@ -16,8 +16,8 @@ semantic_description: >
   on_error: "stop" (default; the remaining steps are skipped) or "continue". Each call is checked
   and run exactly as if you had called that tool directly (same permissions, user asks and limits),
   so a denied call is an error step. Only your own scigent tools can be batched (tool = its name,
-  e.g. "code_read"); built-in tools such as Read or Bash, unknown names, and a nested batch reject
-  the whole batch before anything runs. At most 32 calls per batch. Returns {n_ok, n_error,
+  e.g. "contract_read"); unknown names and a nested batch reject the whole batch before anything
+  runs. At most 32 calls per batch. Returns {n_ok, n_error,
   n_skipped, results:[{step, call?, tool, status: ok|error|skipped, result}]} in batch order, each
   result being the tool's normal result.
 used_for:
@@ -25,21 +25,20 @@ used_for:
   - an ordered sequence that includes a group of independent calls run concurrently
 not_used_for:
   - chaining a call on an earlier call's result (arguments are fixed when the batch is sent)
-  - built-in tools such as Read, Write or Bash
 examples:
   - input:
       steps:
-        - tool: code_edit
-          args: {id: "r12", text: "..."}
+        - tool: contract_edit
+          args: {id: "src/app.py", old: "old_name(", new: "new_name("}
         - parallel:
-            - tool: code_search
-              args: {query: "old_name"}
+            - tool: contract_search
+              args: {pattern: "old_name"}
             - tool: code_find
               args: {name: "new_name"}
-        - tool: bash
+        - tool: contract_bash
           args: {command: "pytest -q tests/test_x.py"}
       on_error: stop
-    output: "{n_ok:4, n_error:0, n_skipped:0, results:[{step:1, tool:'code_edit', status:'ok', result:'...'}, {step:2, call:1, tool:'code_search', status:'ok', result:'...'}, {step:2, call:2, tool:'code_find', status:'ok', result:'...'}, {step:3, tool:'bash', status:'ok', result:'...'}]}"
+    output: "{n_ok:4, n_error:0, n_skipped:0, results:[{step:1, tool:'contract_edit', status:'ok', result:'...'}, {step:2, call:1, tool:'contract_search', status:'ok', result:'...'}, {step:2, call:2, tool:'code_find', status:'ok', result:'...'}, {step:3, tool:'contract_bash', status:'ok', result:'...'}]}"
     context: "An edit, two concurrent lookups, then the tests, in that order"
 latency_ms: 1000
 compute_class: local

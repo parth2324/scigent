@@ -18,11 +18,11 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer.types import FileSnapshot, Unbufferable
 from scigent.code_dev.graph import mcp_stdio
 from scigent.code_dev.graph.disk_source import DiskTextSource
 from scigent.code_dev.graph.mcp_stdio import TELEMETRY_ENV, GraphReadTools, Telemetry, build_stats, main, make_server
 from scigent.code_dev.graph.service import GraphService
+from scigent.workspace.buffer.types import FileSnapshot, Unbufferable
 
 REPO = Path(__file__).resolve().parents[3]
 

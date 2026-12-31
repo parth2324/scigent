@@ -11,14 +11,14 @@ semantic_description: >
   of the same parent), `imports` (what this file imports, with lines; `ext:` marks modules outside
   the repository). A symbol's imports and importers are its file's. `depth` (1-3) expands one
   more level per step. At most 40 rows per page; a `+N more (page=k)` line gives the next page.
-  Call sites are not tracked: to find callers, use code_search. Returns text, or
+  Call sites are not tracked: to find callers, use contract_search. Returns text, or
   {ok: false, error, hint, id}.
 used_for:
   - finding which files import a module before changing it
   - walking up from a method to its class and file
   - listing a class's methods or a directory's files
 not_used_for:
-  - finding callers of a function (use code_search)
+  - finding callers of a function (use contract_search)
   - reading code (use code_open)
 examples:
   - input: {id: "pkg/helpers.py", rel: "importers"}

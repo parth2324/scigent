@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from scigent.agents.capability_policy import HOST_ONLY_TOOL_NAMES
 from scigent.delegation import depth as _depth
 from scigent.delegation import stop_registry
-from scigent.delegation.child_contract import ChildContract
+from scigent.delegation.child_contract import ChildContract, ChildContractError
 from scigent.delegation.query import (
     build_artifact_manifest,
     classify_exit,
@@ -132,9 +132,9 @@ def _strip_non_advertisable(tools: list[Any], *, parent_declared_tool_scope: lis
     registry name and therefore adds no parent-relative exclusion. Persona children omit the argument
     and keep their independently resolved grants.
 
-    Deliberately NOT the ad-hoc path's other two exclusions: ``META_TOOL_NAMES`` and ``ALL_BUILTINS``
-    are stripped there because that path INHERITS the parent's ToolSpec objects, whose ``func``
-    closures are bound to the parent's manifest and artifact dir. A persona-scoped child resolves
+    Deliberately NOT the ad-hoc path's other exclusion: ``META_TOOL_NAMES`` is stripped there because
+    that path INHERITS the parent's ToolSpec objects, whose ``func`` closures are bound to the parent's
+    manifest. A persona-scoped child resolves
     fresh from the registry and installs its own, so stripping them there would remove tools it is
     entitled to.
     """
@@ -167,15 +167,8 @@ def _bounded_persona_manifest(manifest: Any) -> Any:
     return manifest.model_copy(update={"tool_reachable": [name for name in reachable if name not in forbidden]})
 
 
-# SOFT-2400 (Task 7): the ad-hoc delegated child's ratified kernel-capability profile — a SINGLE
-# constant consumed by both ``_adhoc_child_manifest`` (which stamps it onto the child's synthetic
-# manifest) and ``_resolve_child_scope``'s emptiness-check (which must know which builtins that
-# profile actually grants, not merely which builtins exist). Previously this was a bare "analyst"
-# literal at each site, correct only by coincidence of the two never drifting apart; naming it once
-# and importing ``profile_builtins`` at the guard turns that coincidence into an enforced invariant —
-# if this constant is ever repointed at a narrower profile, both sites move together automatically,
-# and an unknown profile name raises (``profile_builtins``'s closed-taxonomy ``ValueError``) rather
-# than silently granting nothing.
+# SOFT-2400 (Task 7): the ad-hoc delegated child's kernel-capability profile, stamped onto its
+# synthetic manifest by ``_adhoc_child_manifest``.
 _ADHOC_CHILD_PROFILE = "analyst"
 
 
@@ -463,26 +456,19 @@ def _autonomy_mode(session_id: str) -> int | None:
 
 
 def _spawn_gate(parent_ctx: Mapping[str, Any], config: Any) -> tuple[int, dict[str, Any] | None]:
-    """``(depth, refusal)`` for a spawn by the parent session: the ONE rule
-    ``code_dev.workspace.depth.may_delegate`` (mode 0 has no children at all, Q5; then the depth cap,
-    X3), fed the depth from ``delegation.depth.session_depth`` (stored at creation + lineage + this
-    Context's runtime copy) and the mode from ``runtime.autonomy.effective_mode``.
+    """``(depth, refusal)`` for a spawn by the parent session: the ONE rule ``delegation.depth.may_delegate``
+    (mode 0 has no children at all, Q5; then the depth cap, X3), fed the depth from
+    ``delegation.depth.session_depth`` (stored at creation + lineage + this Context's runtime copy) and the
+    mode from ``runtime.autonomy.effective_mode``.
 
     The refusal payloads keep their wording homes: ``runtime.autonomy`` for the mode,
     ``delegation.depth`` for the depth cap."""
-    from scigent.code_dev.interfaces import STEP_MODE_NO_CHILDREN
-    from scigent.code_dev.workspace.depth import may_delegate
-
     session_id = str(parent_ctx["parent_session_id"])
     depth = _delegation_depth(parent_ctx)
-    try:
-        refusal = may_delegate({"session_id": session_id}, config, _autonomy_mode(session_id), observed_depth=depth)
-    except ValueError:  # an invalid configured cap: the delegation layer's own reading decides
-        logger.warning("may_delegate rejected the configuration; using the delegation depth cap", exc_info=True)
-        return depth, _depth.depth_refusal(depth, config)
+    refusal = _depth.may_delegate(depth, config, _autonomy_mode(session_id))
     if refusal is None:
         return depth, None
-    if refusal.code == STEP_MODE_NO_CHILDREN:
+    if refusal.code == _depth.STEP_MODE_NO_CHILDREN:
         return depth, _autonomy_refusal(parent_ctx) or {"ok": False, "error": "autonomy_mode_forbids_delegation"}
     return depth, _depth.depth_refusal(depth, config) or {
         "ok": False,
@@ -494,107 +480,14 @@ def _spawn_gate(parent_ctx: Mapping[str, Any], config: Any) -> tuple[int, dict[s
 
 # -- the child's fixed active directory and contract (owner decisions Q2, Q4) ---------------------
 #
-# A child's active directory is fixed at spawn: the parent's (default), a descendant of it, or another
-# folder inside the parent's own reach (``permissions.access``). Its ``ChildContract`` can only narrow
-# the reach it inherits. Code-dev persona children run on the fan-out substrate only (Q4).
+# A child's directory and reach are fixed at spawn by its ``ChildContract``
+# (``scigent.delegation.child_contract``). Code-dev persona children run on the fan-out substrate only (Q4).
 
-#: Model-facing wording for the delegation tools' ``active_dir`` / ``contract`` refusals: its one home.
-_ACTIVE_DIR_HINTS: dict[str, str] = {
-    "invalid_contract": (
-        'contract must be {access: [{path, access: "read" | "read_write"}]}; relative paths need an '
-        "active directory."
-    ),
-    "OUTSIDE_PARENT_SCOPE": (
-        "a child starts in your current directory or below it, or inside a folder you already hold "
-        "access to; pick a directory there."
-    ),
-    "INVALID_PATH": "active_dir must name an existing directory, relative to your current directory or absolute.",
-    "code_dev_requires_fanout": (
-        "delegation from a code session runs only on the fan-out runtime, which is unavailable for this "
-        "child; do the sub-task yourself."
-    ),
-}
-
-
-def _code_dev_refusal(error: str, **detail: Any) -> dict[str, Any]:
-    return {"ok": False, "error": error, **detail, "hint": _ACTIVE_DIR_HINTS[error]}
-
-
-def _parent_dir_view(parent_session_id: str) -> Any | None:
-    """The parent's ``code_dev.session_dir`` view (current dir + privileges), or ``None`` for a
-    non-code session. A failing resolve reads as ``None`` (logged)."""
-    if not parent_session_id:
-        return None
-    try:
-        from scigent.code_dev import session_dir
-
-        return session_dir.resolve(parent_session_id)
-    except Exception:  # noqa: BLE001
-        logger.warning("code-dev: session directory lookup failed for %s", parent_session_id, exc_info=True)
-        return None
-
-
-def _parent_reaches(parent_session_id: str, logical: str) -> bool:
-    """Whether the parent's own reach (scratchpad, active directory, access contracts) covers ``logical``."""
-    from scigent.permissions import access
-
-    try:
-        return access.resolver().may_read(parent_session_id, logical)
-    except Exception:  # noqa: BLE001 - an unreadable reach grants nothing
-        logger.warning("delegation: reach lookup failed for %s", parent_session_id, exc_info=True)
-        return False
-
-
-def _child_active_dir(parent_ctx: Mapping[str, Any], requested: Any) -> tuple[Any, Any, dict[str, Any] | None]:
-    """``(child_dir, parent_dir, refusal)`` for one brief: the parent's active directory by default, or
-    ``requested`` (relative to it, or absolute) when it is a descendant or inside the parent's reach.
-
-    The parent's directory comes from its session row (``session_dir.resolve``), else the directory
-    bound for this tool call (``workspace.context``). Resolved synchronously, so a bad ``active_dir``
-    is refused before anything is minted."""
-    from scigent.code_dev.interfaces import INVALID_PATH, OUTSIDE_PARENT_SCOPE, ActiveDir
-    from scigent.code_dev.workspace.active_dir import make_active_dir, resolve_path, validate_child_dir
-    from scigent.code_dev.workspace.context import active_dir_or_none
-
-    parent_sid = str(parent_ctx.get("parent_session_id") or "")
-    view = _parent_dir_view(parent_sid)
-    parent_dir = view.active_dir if view is not None else active_dir_or_none()
-    raw = requested.strip() if isinstance(requested, str) else requested
-    if raw is not None and not isinstance(raw, (str, os.PathLike)):
-        return None, parent_dir, _code_dev_refusal(INVALID_PATH, reason="not_a_string")
-    if not raw:
-        return parent_dir, parent_dir, None
-    out = None
-    if parent_dir is not None:
-        out = validate_child_dir(parent_dir, raw)
-        if isinstance(out, ActiveDir):
-            return out, parent_dir, None
-        res = resolve_path(parent_dir, raw)
-        cand = res.as_active_dir() if out.code == OUTSIDE_PARENT_SCOPE and res.ok else None
-    else:
-        try:
-            cand = make_active_dir(raw)
-        except ValueError:
-            return None, None, _code_dev_refusal(INVALID_PATH, reason="not_absolute", path=str(raw))
-    if cand is not None and _parent_reaches(parent_sid, cand.logical):
-        # Q2: beyond the parent's directory, only as far as the parent's own reach.
-        if os.path.isdir(cand.real):
-            return cand, parent_dir, None
-        return None, parent_dir, _code_dev_refusal(INVALID_PATH, reason="not_a_directory", path=cand.logical)
-    if out is None:
-        return None, None, _code_dev_refusal(OUTSIDE_PARENT_SCOPE, path=cand.logical)
-    detail = {k: v for k, v in dict(out.detail).items() if k in {"reason", "path", "parent"}}
-    error = out.code if out.code in _ACTIVE_DIR_HINTS else INVALID_PATH
-    return None, parent_dir, _code_dev_refusal(error, **detail)
-
-
-def _child_contract(raw: Any, child_dir: Any) -> tuple[ChildContract | None, dict[str, Any] | None]:
-    """``(contract, refusal)`` for one brief's ``contract`` argument; relative paths join the child's directory."""
-    try:
-        contract = ChildContract.parse(raw, base=child_dir.logical if child_dir is not None else None)
-    except ValueError as exc:
-        return None, _code_dev_refusal("invalid_contract", reason=str(exc))
-    return (contract if contract.access else None), None
+#: Model-facing wording for the code-dev route refusal: its one home.
+_CODE_DEV_FANOUT_HINT = (
+    "delegation from a code session runs only on the fan-out runtime, which is unavailable for this "
+    "child; do the sub-task yourself."
+)
 
 
 def _is_code_dev_child(scope: Mapping[str, Any]) -> bool:
@@ -605,14 +498,16 @@ def _is_code_dev_child(scope: Mapping[str, Any]) -> bool:
 
 
 def _brief_scope(brief: Mapping[str, Any], *, parent_ctx: Mapping[str, Any], config: Any) -> dict[str, Any]:
-    """One brief's child scope (persona / allowlist, the child's fixed directory and contract), or
-    ``{"error": payload}``. Synchronous: a malformed brief is refused before anything is minted."""
-    child_dir, parent_dir, refused = _child_active_dir(parent_ctx, brief.get("active_dir"))
-    if refused is not None:
-        return {"error": refused}
-    contract, refused = _child_contract(brief.get("contract"), child_dir)
-    if refused is not None:
-        return {"error": refused}
+    """One brief's child scope (persona / allowlist and the child's contract), or ``{"error": payload}``.
+    Synchronous: a malformed brief is refused before anything is minted."""
+    try:
+        contract = ChildContract.for_child(
+            str(parent_ctx.get("parent_session_id") or ""),
+            active_dir=brief.get("active_dir"),
+            contract=brief.get("contract"),
+        )
+    except ChildContractError as exc:
+        return {"error": exc.refusal()}
     scope = _resolve_child_scope(
         persona=str(brief.get("persona", "")),
         tool_allowlist=str(brief.get("tool_allowlist", "")),
@@ -622,13 +517,7 @@ def _brief_scope(brief: Mapping[str, Any], *, parent_ctx: Mapping[str, Any], con
     )
     if "error" in scope:
         return scope
-    return {
-        **scope,
-        "child_active_dir": child_dir,
-        "parent_active_dir": parent_dir,
-        "child_contract": contract,
-        "code_dev_child": _is_code_dev_child(scope),
-    }
+    return {**scope, "child_contract": contract, "code_dev_child": _is_code_dev_child(scope)}
 
 
 def _code_dev_route_refusal(scope: Mapping[str, Any], route: Any) -> dict[str, Any] | None:
@@ -636,50 +525,7 @@ def _code_dev_route_refusal(scope: Mapping[str, Any], route: Any) -> dict[str, A
     child's and ``route`` is not the fan-out."""
     if not scope.get("code_dev_child") or route.route == "fanout":
         return None
-    return _code_dev_refusal("code_dev_requires_fanout", rule=route.rule)
-
-
-def _child_dir_brief_line(scope: Mapping[str, Any], child_agent_id: str) -> str | None:
-    """The child's directory line for its brief, rendered by the line's one authored home
-    (``workspace.turn_context``); ``None`` for a child without one."""
-    child_dir = scope.get("child_active_dir")
-    if child_dir is None:
-        return None
-    from scigent.code_dev.workspace.turn_context import active_dir_turn_lines
-
-    row = {"active_agent_id": child_agent_id, "active_dir": child_dir.logical}
-    lines = active_dir_turn_lines(row, parent=scope.get("parent_active_dir"), is_code=lambda _a: True, is_dir=None)
-    return "\n".join(lines) or None
-
-
-def _persist_child_active_dir(db: Any, child_session_id: str, child_dir: Any) -> None:
-    """Store the child's directory on its row right after the mint. Raises when the directory cannot be
-    stored on a DB that supports it: a child must never run in a directory its row does not record."""
-    set_dir = getattr(db, "set_session_active_dir", None)
-    if not callable(set_dir):
-        logger.debug("state DB has no active-dir column yet; child %s keeps its in-process binding", child_session_id)
-    else:
-        set_dir(child_session_id, child_dir.logical)
-    try:
-        from scigent.code_dev import session_dir
-
-        session_dir.default_session_directory().invalidate(child_session_id)
-    except Exception:  # noqa: BLE001
-        logger.debug("session directory invalidate failed for %s", child_session_id, exc_info=True)
-
-
-def _bind_child_reach(db: Any, child_session_id: str, child_dir: Any, contract: ChildContract | None) -> None:
-    """Fix the minted child's directory and contract before it runs; raises when either cannot be stored."""
-    if child_dir is not None:
-        _persist_child_active_dir(db, child_session_id, child_dir)
-    if contract is not None:
-        contract.apply(child_session_id)
-
-
-def _child_bind_kwargs(scope: Mapping[str, Any]) -> dict[str, Any]:
-    """The legacy-rail launch kwargs carrying a child's fixed directory and contract (only those set)."""
-    pairs = (("child_dir", scope.get("child_active_dir")), ("contract", scope.get("child_contract")))
-    return {k: v for k, v in pairs if v is not None}
+    return {"ok": False, "error": "code_dev_requires_fanout", "rule": route.rule, "hint": _CODE_DEV_FANOUT_HINT}
 
 
 def set_parent_context(
@@ -2481,12 +2327,12 @@ def _release_child_runtime(session_id: str | None) -> None:
     from scigent.delegation.child_streams import release_child_stream
 
     release_child_stream(session_id)
-    # code-dev plan I6: a child attached itself lazily (``assembly._ensure_attached``) on its first
-    # code-dev tool call, so its end is where that hold on the daemon group is dropped. Idempotent and
-    # never raises; a resumed child re-attaches lazily the same way.
-    from scigent.code_dev import integration as code_dev_integration
+    # A child attached itself lazily (``workspace.integration.ensure_attached``) on its first workspace
+    # tool call, so its end is where that hold on the daemon group is dropped. Idempotent and never
+    # raises; a resumed child re-attaches lazily the same way.
+    from scigent.workspace import integration as workspace_integration
 
-    code_dev_integration.detach(session_id)
+    workspace_integration.detach(session_id)
 
 
 def _child_parked_status(session_id: str | None) -> str | None:
@@ -2946,12 +2792,7 @@ def _resolve_child_scope(
     #      installs its own meta tools only when the name is still free, the child would never get a
     #      self-bound pair — its escalation would resolve against the parent's OPEN manifest and the
     #      bound below would be silently bypassed. Strip them so the child installs its own.
-    #   3b. SOFT-2400 (Task 7) — drop the six builtin names (``Read``/``Glob``/``Grep``/``Write``/
-    #      ``Edit``/``Bash``). The kernel no longer builds file builtins (X1; code-dev Q3), so a parent
-    #      should never publish ToolSpecs under those names; stripping them keeps any such spec (a
-    #      closure over the PARENT's dir/cwd) from reaching the child, for the same reason as #3.
     #   4. the caller's allowlist.
-    from scigent.agents.capability_policy import ALL_BUILTINS, profile_builtins
     from scigent.kernel.agent import META_TOOL_NAMES
     from scigent.profile.role import resolve_access_context
     from scigent.skills.exposure import visible_tool_specs
@@ -2965,40 +2806,19 @@ def _resolve_child_scope(
         # unconditionally — the clause is `(not allow or t.name in allow)`, which RETAINS a tool an
         # explicit allowlist names, so a containment check placed after it would leak.
         for t in _strip_non_advertisable(visible_parent, parent_declared_tool_scope=parent_declared_tool_scope)
-        if t.name not in META_TOOL_NAMES and t.name not in ALL_BUILTINS and (not allow or t.name in allow)
+        if t.name not in META_TOOL_NAMES and (not allow or t.name in allow)
     ]
     if not child_tools and allow:
-        # SOFT-2400 (Task 7): stripping ALL_BUILTINS above means an allowlist SATISFIED ENTIRELY BY
-        # kernel file builtins (e.g. tool_allowlist="Read") now legitimately empties `child_tools`
-        # here too — the child's own `__init__` installs a FRESH Read/Glob/... bound to ITS OWN
-        # session artifact dir once its capability profile grants it, so that is not the "nothing
-        # matched" failure this guard exists to catch. Recompute which of the allowlist's names are
-        # builtins the child's ACTUAL profile grants (or, when the allowlist is empty, everything that
-        # profile grants — the empty-allowlist case `test_adhoc_child_gets_analyst_builtins` pins): if
-        # that set is non-empty, at least one allowlist entry will be satisfied by the child's OWN
-        # forthcoming builtin, so `child_tools` being empty here is expected, not an error. An
-        # allowlist backed by NEITHER a builtin the profile grants NOR anything inherited above (e.g.
-        # "no_such_tool") still has an empty `requested_builtins` and correctly falls through to the
-        # error.
-        #
-        # Resolved from `_ADHOC_CHILD_PROFILE` (not the flat `ALL_BUILTINS` constant used for the
-        # strip above) so this stays an ENFORCED invariant rather than a coincidence: if the ad-hoc
-        # path's profile is ever repointed at something narrower than `analyst`, `profile_builtins`
-        # reflects that automatically here too — the same constant `_adhoc_child_manifest` stamps onto
-        # the child's manifest, so the two can never silently drift apart.
-        granted_builtins = profile_builtins(_ADHOC_CHILD_PROFILE)
-        requested_builtins = (allow & granted_builtins) if allow else granted_builtins
-        if not requested_builtins:
-            return {
-                "error": {
-                    "ok": False,
-                    "error": "no_tools_match_allowlist",
-                    "allowlist": sorted(allow),
-                    # Role-visible names only: reporting a tool this caller may not see would both mislead
-                    # the retry and leak the existence of a hidden tool.
-                    "available_tool_names": sorted(t.name for t in visible_parent),
-                }
+        return {
+            "error": {
+                "ok": False,
+                "error": "no_tools_match_allowlist",
+                "allowlist": sorted(allow),
+                # Role-visible names only: reporting a tool this caller may not see would both mislead
+                # the retry and leak the existence of a hidden tool.
+                "available_tool_names": sorted(t.name for t in visible_parent),
             }
+        }
     return {
         "child_tools": child_tools,
         "child_agent_id": "delegated_worker",
@@ -3048,10 +2868,8 @@ def _adhoc_child_manifest(child_tools: list[ToolSpec]) -> AgentManifest:
 
     ``capability_profile=_ADHOC_CHILD_PROFILE`` (``"analyst"``, SOFT-2400): per the ratified
     capability matrix, an ad-hoc delegated child gets the ``analyst`` kernel-capability posture —
-    the same file-builtin/meta grant as the analysis specialists. ``capability_policy.resolve_capability`` reads this straight
-    off the manifest. Sourced from the module constant (Task 7) rather than a second ``"analyst"``
-    literal, so it and ``_resolve_child_scope``'s emptiness-check guard — which needs to know
-    exactly which builtins THIS profile grants — can never silently drift apart.
+    the same meta grant as the analysis specialists. ``capability_policy.resolve_capability`` reads
+    this straight off the manifest.
     """
     from scigent.agents.registry import AgentManifest
 
@@ -3667,7 +3485,6 @@ def _run_one_brief(
     background_task_id: str | None = None,
     rollup_cost_to_parent: bool = False,
     prebuilt_child: Any | None = None,
-    child_dir: Any = None,
     contract: ChildContract | None = None,
 ) -> dict[str, Any]:
     """Resolve scope, build + run ONE child Mind, return its result dict (h4 shared helper).
@@ -3726,10 +3543,7 @@ def _run_one_brief(
     # cold wake — a rehydrated delegate whose brief defaulted to "" loses its whole task framing.
     # Wave 2 (D): the prefix and the ScigentAgent construction live in two helpers so the fan-out
     # mint path (``_mint_fanout_child``) builds its row through the SAME construction site.
-    dir_line = _child_dir_brief_line({"child_active_dir": child_dir}, str(child_agent_id))
-    child_brief = _child_brief_prefix(
-        parent_session_id, "\n\n".join(p for p in (child_advisory, dir_line) if p) or None
-    )
+    child_brief = _child_brief_prefix(parent_session_id, child_advisory or None)
     from scigent.state.db import get_state_db
 
     runtime_db = get_state_db()
@@ -3745,8 +3559,8 @@ def _run_one_brief(
             child_brief=child_brief,
             runtime_db=runtime_db,
         )
-        if child_dir is not None or contract is not None:
-            _bind_child_reach(runtime_db, str(child.session_id), child_dir, contract)
+        if contract is not None:
+            contract.bind(runtime_db, str(child.session_id))
 
     # h7 (SOFT-1514): publish the child's session id to the caller (the fan-out join) BEFORE the
     # run — so a wedged/timed-out child can still be stamped from the join. session_id is set in
@@ -4335,7 +4149,6 @@ def _launch_background_child(
     tree_deadline: float | None = None,
     rollup_cost_to_parent: bool = False,
     prebuilt_child: Any | None = None,
-    child_dir: Any = None,
     contract: ChildContract | None = None,
 ) -> dict[str, Any]:
     """Launch ONE child Mind on a detached thread and return a handle immediately (SOFT-2871).
@@ -4483,7 +4296,6 @@ def _launch_background_child(
                         rollup_cost_to_parent=rollup_cost_to_parent,
                         # Wave 2 (Q-11 fallback): a pre-minted in-host row runs on this rail as-is.
                         **({"prebuilt_child": prebuilt_child} if prebuilt_child is not None else {}),
-                        **({"child_dir": child_dir} if child_dir is not None else {}),
                         **({"contract": contract} if contract is not None else {}),
                     )
                 except SessionRunBusyError as exc:
@@ -4682,7 +4494,6 @@ def _spawn_background_child(
     parent_ctx: dict[str, Any],
     tree_deadline: float | None = None,
     rollup_cost_to_parent: bool = False,
-    child_dir: Any = None,
     contract: ChildContract | None = None,
 ) -> dict[str, Any]:
     """Launch a child Mind on a background thread; return a handle IMMEDIATELY (h8, SOFT-1514).
@@ -4710,7 +4521,6 @@ def _spawn_background_child(
         parent_ctx=parent_ctx,
         tree_deadline=tree_deadline,
         rollup_cost_to_parent=rollup_cost_to_parent,
-        **({"child_dir": child_dir} if child_dir is not None else {}),
         **({"contract": contract} if contract is not None else {}),
     )
 
@@ -5011,8 +4821,8 @@ def _child_dispatch_ctx(
 
     The code-dev directory ContextVar is always rebound: to the child's own starting directory
     (``active_dir``), or to ``None`` so a child without one never inherits the delegating host's."""
-    from scigent.code_dev.workspace.context import set_active_dir
     from scigent.kernel.session_context import set_active_session_id
+    from scigent.workspace.context import set_active_dir
 
     ctx = contextvars.copy_context()
 
@@ -5122,26 +4932,23 @@ def _fanout_child_parts(
     brief_row_id: int | None,
     tree_deadline: float | None,
     depth: int = 1,
-) -> tuple[Any, Any, Any, frozenset[str]]:
-    """``(definition, dispatch, gate_entry, builtin_tools)`` for one minted child.
+) -> tuple[Any, Any, Any]:
+    """``(definition, dispatch, gate_entry)`` for one minted child.
 
-    The seam to workstreams E (``agent_defs``: the definition and builtin scope;
+    The seam to workstreams E (``agent_defs``: the definition;
     ``ScigentAgent.worker_dispatch_kwargs``) and C (``fanout_gate`` / ``dispatch_binding`` /
     ``gates.build_child_tool_gate``). Everything model-facing comes from those homes; nothing is
     authored here."""
-    from scigent.tools.dispatch_binding import DispatchContext
     from scigent.delegation import agent_defs
     from scigent.delegation.fanout_gate import ChildGateEntry, DispatchSpec
     from scigent.kernel import gates
-    from scigent.permissions.access import session_base_dir
+    from scigent.tools.dispatch_binding import DispatchContext
 
     manifest = scope.get("child_manifest")
-    builtin = frozenset(agent_defs.persona_builtin_tools(manifest, config=config))
     kw = child.worker_dispatch_kwargs()
     # Same scigent tool surface the legacy claude_code worker wires: the scoped ToolSpecs, the meta
     # pair only when the capability grants it (``registry_lookup`` present), and the expand wire.
     tool_names = agent_defs.definition_tool_names(
-        builtins=builtin,
         scigent_tool_names=_child_mcp_tool_names(scope),
         meta=kw.get("registry_lookup") is not None,
     )
@@ -5180,7 +4987,8 @@ def _fanout_child_parts(
             description=description,
             run_in_background=run_in_background,
         )
-    child_dir = scope.get("child_active_dir")
+    contract = scope.get("child_contract")
+    child_dir = contract.active_dir if contract is not None else None
     child_ctx = _child_dispatch_ctx(child_session_id, child, depth=max(1, int(depth)), active_dir=child_dir)
     tool_gate = gates.build_child_tool_gate(child, brief_text=dispatch_prompt, brief_row_id=brief_row_id)
     dispatch_ctx = DispatchContext(
@@ -5205,15 +5013,13 @@ def _fanout_child_parts(
         child_session_id=child_session_id,
         brief_id=brief_id,
         tool_gate=tool_gate,
-        allowed_builtin_tools=builtin,
         allowed_mcp_tools=mcp_names,
         dispatch=dispatch_ctx,
         allow_fork_subagent=context == "inherit",
         seatbelt=_child_seatbelt(time.monotonic() + float(config.delegate_child_timeout_s), tree_deadline),
         depth=max(1, int(depth)),
-        base_dir=lambda: session_base_dir(child_session_id),
     )
-    return definition, dispatch, gate_entry, builtin
+    return definition, dispatch, gate_entry
 
 
 def _in_host_dispatch(dispatch: Any, *, persona: str, child_agent_id: str, child_session_id: str, config: Any) -> Any:
@@ -5257,11 +5063,7 @@ def _mint_fanout_child_and_agent(
     child_tools = scope["child_tools"]
     child_agent_id = scope["child_agent_id"]
     bounded = max(_CHILD_ITERATION_FLOOR, min(int(max_iterations), int(config.max_delegate_iterations)))
-    # The child's fixed directory reaches it as one line composed after the advisory.
-    advisory = "\n\n".join(
-        part for part in (scope.get("child_advisory"), _child_dir_brief_line(scope, str(child_agent_id))) if part
-    )
-    child_brief = _child_brief_prefix(parent_session_id, advisory or None)
+    child_brief = _child_brief_prefix(parent_session_id, scope.get("child_advisory") or None)
     runtime_db = _state_db()
     child = _construct_child_agent(
         config=config,
@@ -5305,7 +5107,8 @@ def _mint_fanout_child_and_agent(
                 "context": context,
             },
         )
-        _bind_child_reach(runtime_db, child_session_id, scope.get("child_active_dir"), scope.get("child_contract"))
+        if (contract := scope.get("child_contract")) is not None:
+            contract.bind(runtime_db, child_session_id)
     except Exception as exc:  # noqa: BLE001 — a child B cannot address durably is never dispatched
         logger.warning("fan-out child %s runtime persistence failed", child_session_id, exc_info=True)
         raise refuse("fanout_runtime_persistence_error") from exc
@@ -5321,7 +5124,7 @@ def _mint_fanout_child_and_agent(
     if child_spawn_hook_registered():
         notify_child_spawned(child_session_id, parent_session_id, child_agent_id)
     try:
-        definition, dispatch, gate_entry, builtin = _fanout_child_parts(
+        definition, dispatch, gate_entry = _fanout_child_parts(
             child=child,
             scope=scope,
             config=config,
@@ -5357,7 +5160,6 @@ def _mint_fanout_child_and_agent(
         definition=definition,
         dispatch=dispatch,
         gate_entry=gate_entry,
-        builtin_tools=builtin,
         brief_row_id=brief_row_id,
         turn_id=1,
         user_id_int=int(getattr(profile, "user_id_int", None) or 1),
@@ -5801,7 +5603,7 @@ def _run_nested_delegation(
                 config=config,
                 parent_ctx=parent_ctx,
                 rollup_cost_to_parent=True,
-                **_child_bind_kwargs(scope),
+                contract=scope["child_contract"],
             )
     if child_by_idx:
         ids = list(child_by_idx.values())
@@ -5993,7 +5795,7 @@ def delegate(
     scope = _brief_scope(brief, parent_ctx=parent_ctx, config=config)
     if "error" in scope:
         return dict(scope["error"])
-    bind = _child_bind_kwargs(scope)
+    child_contract = scope["child_contract"]
     if background is None:
         # SOFT-2844: the HOST backgrounds BY DEFAULT; anything deeper never does.
         #
@@ -6061,7 +5863,7 @@ def delegate(
             parent_ctx=parent_ctx,
             tree_deadline=None,
             rollup_cost_to_parent=True,
-            **bind,
+            contract=child_contract,
         )
     if depth > 0 and config.fanout_mode != "legacy":
         # X3 + inline-stacking fix: a delegated child's own delegate runs as a fan-out child (same B
@@ -6081,7 +5883,7 @@ def delegate(
             parent_ctx=parent_ctx,
             rollup_cost_to_parent=True,
             on_session_id=lambda sid: seen_child.__setitem__("id", str(sid)),
-            **bind,
+            contract=child_contract,
         )
     finally:
         # DL-2: the foreground child's run is over — including when it raised; drop its deadline
@@ -6223,7 +6025,7 @@ def delegate_batch(briefs: list, max_iterations: int) -> dict[str, Any]:
             # SOFT-2871: keep the host governor's view of fan-out spend that the join used to provide,
             # now written one row per child as each lands. See `_log_child_cost_rollup`.
             rollup_cost_to_parent=True,
-            **_child_bind_kwargs(scope),
+            contract=scope["child_contract"],
         )
         if not handle.get("ok"):
             refusals.append({"brief_index": idx, **handle})

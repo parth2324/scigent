@@ -23,10 +23,10 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from state.ledger_support import make_sqlite_state_db
 
-from scigent.code_dev.interfaces import INVALID_PATH, OUTSIDE_PARENT_SCOPE
-from scigent.code_dev.session_dir import SessionDirectory
 from scigent.state.db import SessionDirectoryError, StateDB
 from scigent.state.models import Base
+from scigent.workspace.active_dir import row_active_dir
+from scigent.workspace.errors import INVALID_PATH, OUTSIDE_PARENT_SCOPE
 
 _ROOT = Path(__file__).resolve().parents[2]
 _REVISION_ID = "a3f7c2e9d4b1"
@@ -270,12 +270,9 @@ def test_set_active_dir_moves_the_active_dir(db: StateDB, tree: dict[str, Path])
         db.set_session_active_dir("deadbeef", str(tree["repo"]))
 
 
-def test_session_directory_reads_and_persists_through_the_store(db: StateDB, tree: dict[str, Path]) -> None:
+def test_the_stored_row_reads_as_the_session_directory(db: StateDB, tree: dict[str, Path]) -> None:
     root = db.create_session(active_dir=str(tree["repo"]))
     child = db.create_session(parent_session_id=root, spawn_kind="delegate", active_dir="pkg")
-    directory = SessionDirectory(db.get_session, persist=db.set_session_active_dir, ttl_s=0.0)
-    view = directory.resolve(child)
-    assert view is not None
-    assert view.active_dir.logical == _norm(tree["pkg"])
-    assert view.access.active_dir == _norm(tree["pkg"])
-    assert directory.resolve(db.create_session()) is None  # a non-code session has no view
+    got = row_active_dir(db.get_session(child))
+    assert got is not None and got.logical == _norm(tree["pkg"])
+    assert row_active_dir(db.get_session(db.create_session())) is None  # a session without a directory

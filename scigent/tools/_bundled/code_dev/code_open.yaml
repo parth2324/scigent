@@ -22,7 +22,7 @@ used_for:
   - getting a file's outline (every class, function and method with its lines and signature)
   - jumping from a traceback line to the enclosing function
 not_used_for:
-  - searching text (use code_search)
+  - searching text (use contract_search)
   - listing related nodes (use code_rel)
 examples:
   - input: {id: "pkg/models.py::Derived::value#2"}

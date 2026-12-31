@@ -1,7 +1,7 @@
 """Item I4: the ``fs_effect`` manifest field, its allowlist, and the code-dev flush barrier on both
 execution seams (``mcp_server.execute_and_stub`` / the MCP handler, and the kernel's ``_invoke_tool``).
 
-Fake runtime only: a real :class:`~scigent.code_dev.devd.ledger.Ledger` whose flushes are run by a
+Fake runtime only: a real :class:`~scigent.workspace.ledger.Ledger` whose flushes are run by a
 test-controlled dispatcher, installed as the process barrier. No model call, no daemon.
 """
 
@@ -19,16 +19,18 @@ from typing import Any
 
 import pytest
 
+from scigent.code_dev import interfaces as ifc
 from scigent.tools import mcp_server as ms
 from scigent.tools.dispatch_binding import DispatchContext
-from scigent.code_dev import interfaces as ifc
-from scigent.code_dev import session_dir
-from scigent.code_dev.buffer.types import FlushOutcome
-from scigent.code_dev.devd import ledger as L
-from scigent.code_dev.devd.ledger import Barrier, Ledger
-from scigent.code_dev.interfaces import CODE_DEV_TOOLS, ActiveDir, Owner
-from scigent.code_dev.workspace.context import active_dir_or_none, bind_active_dir
 from scigent.tools.format import ToolManifest
+from scigent.workspace import access
+from scigent.workspace import interfaces as workspace_interfaces
+from scigent.workspace import ledger as L
+from scigent.workspace.active_dir import ActiveDir, dir_key
+from scigent.workspace.buffer.types import FlushOutcome
+from scigent.workspace.context import active_dir_or_none, bind_active_dir
+from scigent.workspace.interfaces import Owner
+from scigent.workspace.ledger import Barrier, Ledger
 
 BUNDLED = Path(__file__).resolve().parents[2] / "scigent" / "tools" / "_bundled"
 
@@ -96,8 +98,9 @@ def test_process_spawning_impls_declare_external_or_are_reviewed() -> None:
 def test_code_dev_tools_never_declare_external() -> None:
     """Code-dev tools go through the buffer, and ``bash`` fences inside its own impl (with
     ``allow_stale``); declaring ``external`` would fence twice and drop that escape hatch."""
-    code_dev = [m for m in _manifests() if m.name in CODE_DEV_TOOLS]
-    assert {m.name for m in code_dev} >= {ifc.BASH, ifc.CODE_EDIT, ifc.CODE_READ}
+    code_dev = [m for m in _manifests() if m.name in workspace_interfaces.WORKSPACE_TOOLS | ifc.GRAPH_TOOLS]
+    wsi = workspace_interfaces
+    assert {m.name for m in code_dev} >= {wsi.CONTRACT_BASH, wsi.CONTRACT_EDIT, wsi.CONTRACT_READ}
     assert [m.name for m in code_dev if m.fs_effect == "external"] == []
 
 
@@ -153,7 +156,7 @@ def _clean_slot():
 @pytest.fixture
 def ad(tmp_path: Path) -> ActiveDir:
     real = str(tmp_path)
-    return ActiveDir(logical=real, real=real, key=ifc.dir_key(real))
+    return ActiveDir(logical=real, real=real, key=dir_key(real))
 
 
 def _install(rt: _Runtime) -> None:
@@ -215,7 +218,7 @@ def test_failed_flush_refuses_and_nothing_runs(tmp_path: Path, ad: ActiveDir) ->
 
 
 def test_barrier_timeout_refuses(tmp_path: Path, ad: ActiveDir, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ifc, "BARRIER_TIMEOUT_TOOL_S", 0.05)
+    monkeypatch.setattr(workspace_interfaces, "BARRIER_TIMEOUT_TOOL_S", 0.05)
     rt = _Runtime(delay_s=2.0)
     _install(rt)
     rt.pending_edit(str(tmp_path / "slow.py"))
@@ -226,11 +229,15 @@ def test_barrier_timeout_refuses(tmp_path: Path, ad: ActiveDir, monkeypatch: pyt
     assert json.loads(text)["error"].startswith("error: barrier_timeout")
 
 
+def _row_active_dir(monkeypatch: pytest.MonkeyPatch, active_dir_of: Any) -> None:
+    monkeypatch.setattr(access, "resolver", lambda b=None: SimpleNamespace(active_dir=active_dir_of))
+
+
 def test_non_code_session_is_never_fenced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rt = _Runtime(delay_s=5.0)
     _install(rt)
     rt.pending_edit(str(tmp_path / "a.py"))
-    monkeypatch.setattr(session_dir, "resolve", lambda sid: None)  # no active dir on the row
+    _row_active_dir(monkeypatch, lambda sid: None)  # no active dir on the row
     t0 = time.monotonic()
     text, *_rest, ok = _stub(lambda **_kw: {"ok": True})
     assert ok is True and time.monotonic() - t0 < 1.0
@@ -242,7 +249,7 @@ def test_session_row_active_dir_engages_the_barrier(tmp_path: Path, monkeypatch:
     _install(rt)
     rt.pending_edit(str(tmp_path / "a.py"))
     seen: list[str] = []
-    monkeypatch.setattr(session_dir, "resolve", lambda sid: seen.append(sid) or object())
+    _row_active_dir(monkeypatch, lambda sid: seen.append(sid) or str(tmp_path))
     text, *_rest, ok = _stub(lambda **_kw: {"ok": True}, sid="code-S")
     assert seen == ["code-S"] and ok is False and "flush_failed" in text
 
@@ -343,7 +350,7 @@ async def test_handler_without_active_dir_is_unchanged(tmp_path: Path, monkeypat
     rt = _Runtime(outcome="failed", delay_s=0.0)
     _install(rt)
     rt.pending_edit(str(tmp_path / "a.py"))
-    monkeypatch.setattr(session_dir, "resolve", lambda sid: None)
+    _row_active_dir(monkeypatch, lambda sid: None)
     tool = ms._make_sdk_tool(_spec(lambda **_kw: {"ok": True}), authoritative_session_id="plain")
     out = await tool.handler({})
     assert "is_error" not in out

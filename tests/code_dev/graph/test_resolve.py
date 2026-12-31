@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer.types import FileSnapshot
 from scigent.code_dev.graph.model import Rel
 from scigent.code_dev.graph.resolve import (
     MAX_HOPS,
@@ -28,6 +27,7 @@ from scigent.code_dev.graph.resolve import (
     source_roots_from_pyproject,
     stems_for_file,
 )
+from scigent.workspace.buffer.types import FileSnapshot
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -419,4 +419,4 @@ def test_real_package_resolves_its_own_absolute_imports(make_text_source):
         if not t.resolved
     ]
     assert bad == []
-    assert importers_index(res)["scigent/code_dev/graph/ids.py"]
+    assert importers_index(res)["scigent/code_dev/graph/model.py"]

@@ -250,10 +250,10 @@ def test_sort_keys_are_read_and_written_for_the_caller_without_locks(host: Any, 
 def test_access_contract_endpoints(host: Any, db: _ProjectDB, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
-    from scigent.permissions import access
     from scigent.permissions.broker import BrokerPorts, PermissionBroker, install_broker
     from scigent.permissions.state import PermissionState
     from scigent.session_host import HostRefused
+    from scigent.workspace import access
 
     monkeypatch.setattr(access, "_ports", access._Ports(project_of=lambda sid: str(db.sessions[sid])))  # noqa: SLF001
     monkeypatch.setattr(db, "get_session", lambda sid: {"id": sid} if sid in db.sessions else None, raising=False)

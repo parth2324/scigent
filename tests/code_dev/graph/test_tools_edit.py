@@ -1,4 +1,4 @@
-"""GR8: id-addressed edits (code_edit / code_replace / code_insert / code_delete) and code_refactor.
+"""GR8: id-addressed edits (contract_edit / contract_replace / contract_insert / contract_delete) and code_refactor.
 
 Runs on the REAL region buffer (BUF8 ``Registry``: store, leases, flush, ledger) and the REAL graph
 service (GR6) over a small TextSource adapter, in a temp directory. No devd, no model calls.
@@ -20,47 +20,43 @@ from typing import Any
 
 import pytest
 import yaml
+from support.workspace_views import fixed_view, stub_authority
 
-from scigent.code_dev import x4_adapters
-from scigent.code_dev.authority import AccessView, Scope
-from scigent.code_dev.buffer.registry import Registry
-from scigent.code_dev.buffer.types import (
+from scigent.code_dev.graph.service import GraphService
+from scigent.code_dev.interfaces import CODE_REFACTOR
+from scigent.tools.code_dev import tools_edit
+from scigent.tools.code_dev.tools_edit import code_refactor_async
+from scigent.tools.workspace import edit_tools
+from scigent.tools.workspace.edit_tools import (
+    INVALID_ARGUMENT,
+    contract_delete_async,
+    contract_edit_async,
+    contract_insert_async,
+    contract_replace_async,
+)
+from scigent.tools.workspace.file_tools import WORKSPACE_UNAVAILABLE
+from scigent.workspace import step_mode
+from scigent.workspace.authority import AccessView
+from scigent.workspace.buffer.ids import content_gen
+from scigent.workspace.buffer.registry import Registry
+from scigent.workspace.buffer.types import (
     BufferLimits,
     FileSnapshot,
     ReplaceRegion,
     Unbufferable,
     region_id,
 )
-from scigent.tools.code_dev import tools_edit
-from scigent.code_dev.graph.model import content_gen
-from scigent.code_dev.graph.service import GraphService
-from scigent.tools.code_dev.tools_edit import (
-    CODE_REFACTOR,
-    INVALID_ARGUMENT,
-    code_delete_async,
-    code_edit_async,
-    code_insert_async,
-    code_refactor_async,
-    code_replace_async,
-)
-from scigent.code_dev.interfaces import (
-    ACCESS_CONTRACT_REQUIRED,
-    AMBIGUOUS,
-    BUSY,
-    CODE_DELETE,
-    CODE_EDIT,
-    CODE_INSERT,
-    CODE_REPLACE,
-    GRAPH_EDIT_TOOLS,
-    NOT_FOUND,
-    STALE,
-    STEP_MODE_LIMIT,
+from scigent.workspace.errors import ACCESS_CONTRACT_REQUIRED, AMBIGUOUS, BUSY, NOT_FOUND, STALE, STEP_MODE_LIMIT
+from scigent.workspace.interfaces import (
+    CONTRACT_DELETE,
+    CONTRACT_EDIT,
+    CONTRACT_INSERT,
+    CONTRACT_REPLACE,
     BarrierOutcome,
     FlushTicket,
     Owner,
 )
-from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE
-from scigent.code_dev.workspace.step_policy import StepBudget
+from scigent.workspace.step_mode import StepBudget
 
 SA, SB = "sess_a", "sess_b"
 
@@ -126,7 +122,7 @@ class Backend:
     def access_view(self, session_id: str) -> AccessView | None:
         if session_id not in self.owners:
             return None
-        return AccessView(session_id, str(self.root), Scope.over(str(self.root)))
+        return fixed_view(session_id, self.root)
 
     def buffer(self) -> Registry:
         return self.reg
@@ -150,12 +146,11 @@ class Backend:
 
 
 @pytest.fixture(autouse=True)
-def _clean_seams():
-    x4_adapters.reset()
-    tools_edit.reset()
+def _clean_seams(monkeypatch: pytest.MonkeyPatch):
+    stub_authority(monkeypatch)
+    edit_tools.reset()
     yield
-    x4_adapters.reset()
-    tools_edit.reset()
+    edit_tools.reset()
 
 
 @pytest.fixture
@@ -213,13 +208,13 @@ def rid(repo: Path, *segs: str) -> str:
 
 def test_two_writers_on_two_functions_of_one_file_both_land(repo: Path, be: Backend) -> None:
     # Warm the lazy imports and the graph build first (a no-op edit), so the race is the edits.
-    assert run(code_edit_async("pkg/core.py::C::m", "self", "self", session_id=SA, backend=be))["ok"]
+    assert run(contract_edit_async("pkg/core.py::C::m", "self", "self", session_id=SA, backend=be))["ok"]
     results: dict[str, dict[str, Any]] = {}
     start = threading.Barrier(2)
 
     def writer(sid: str, node: str, old: str, new: str) -> None:
         start.wait()
-        results[sid] = run(code_edit_async(node, old, new, session_id=sid, backend=be))
+        results[sid] = run(contract_edit_async(node, old, new, session_id=sid, backend=be))
 
     threads = [
         threading.Thread(target=writer, args=(SA, "pkg/core.py::f", "return 1", "return 10")),
@@ -241,11 +236,11 @@ def test_nested_edit_locks_the_parent_region(repo: Path, be: Backend, reg: Regis
     # Someone else holds the parent region: the nested edit cannot take it.
     held = reg.claim([rid(repo, "outer")], be.owners[SB], "X")
     assert held.ok
-    out = run(code_edit_async("pkg/core.py::outer/inner", "return 1", "return 11", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::outer/inner", "return 1", "return 11", session_id=SA, backend=be))
     assert out["ok"] is False and out["error"] == BUSY
     reg.release([rid(repo, "outer")], be.owners[SB])
 
-    out = run(code_edit_async("pkg/core.py::outer/inner", "return 1", "return 11", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::outer/inner", "return 1", "return 11", session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert out["id"] == "pkg/core.py::outer/inner"
     assert "        return 11\n" in core_text(repo)
@@ -264,7 +259,7 @@ def test_nested_edit_writes_through_the_parent_region(repo: Path, be: Backend, r
         return real_apply(op, owner)
 
     reg.apply = spy  # type: ignore[method-assign]
-    out = run(code_edit_async("pkg/core.py::outer/inner", "return 1", "return 3", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::outer/inner", "return 1", "return 3", session_id=SA, backend=be))
     assert out["ok"] is True
     (op,) = seen
     assert isinstance(op, ReplaceRegion)
@@ -272,44 +267,44 @@ def test_nested_edit_writes_through_the_parent_region(repo: Path, be: Backend, r
 
 
 def test_stale_expect_gen_is_refused_with_current_text(repo: Path, be: Backend, reg: Registry) -> None:
-    first = run(code_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))
+    first = run(contract_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))
     assert first["ok"] is True
     gen_seen = first["gen"]
     # A's lease on f is sticky (Q6) until its turn ends; meanwhile B is refused BUSY.
-    assert run(code_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
+    assert run(contract_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
     reg.release_owner(be.owners[SA])  # A's turn ended
-    other = run(code_edit_async("pkg/core.py::f", "return 5", "return 6", session_id=SB, backend=be))
+    other = run(contract_edit_async("pkg/core.py::f", "return 5", "return 6", session_id=SB, backend=be))
     assert other["ok"] is True
     reg.release_owner(be.owners[SB])
     stale = run(
-        code_edit_async("pkg/core.py::f", "return 6", "return 7", expect_gen=gen_seen, session_id=SA, backend=be)
+        contract_edit_async("pkg/core.py::f", "return 6", "return 7", expect_gen=gen_seen, session_id=SA, backend=be)
     )
     assert stale["ok"] is False and stale["error"] == STALE
     assert stale["current_text"] == "def f():\n    return 6"
     assert stale["gen"] == other["gen"] == content_gen("def f():\n    return 6")
     assert "return 6" in core_text(repo)
     ok = run(
-        code_edit_async("pkg/core.py::f", "return 6", "return 7", expect_gen=stale["gen"], session_id=SA, backend=be)
+        contract_edit_async("pkg/core.py::f", "return 6", "return 7", expect_gen=stale["gen"], session_id=SA, backend=be)
     )
     assert ok["ok"] is True and "return 7" in core_text(repo)
 
 
 def test_refused_edits_give_back_the_lock_they_took(repo: Path, be: Backend) -> None:
     # Review #8: the lock is taken before the gen / text checks; a refusal must not leave it held.
-    stale = run(code_edit_async("pkg/core.py::f", "return 1", "x", expect_gen="bogus", session_id=SA, backend=be))
+    stale = run(contract_edit_async("pkg/core.py::f", "return 1", "x", expect_gen="bogus", session_id=SA, backend=be))
     assert stale["ok"] is False and stale["error"] == STALE
-    missing = run(code_edit_async("pkg/core.py::f", "not there", "x", session_id=SA, backend=be))
+    missing = run(contract_edit_async("pkg/core.py::f", "not there", "x", session_id=SA, backend=be))
     assert missing["ok"] is False and missing["error"] == NOT_FOUND
     # SB is younger than SA: a lease SA still held would refuse it at once (wait-die).
-    out = run(code_edit_async("pkg/core.py::f", "return 1", "return 9", session_id=SB, backend=be))
+    out = run(contract_edit_async("pkg/core.py::f", "return 1", "return 9", session_id=SB, backend=be))
     assert out["ok"] is True, out
 
 
 def test_a_refusal_keeps_a_lease_the_writer_already_held(repo: Path, be: Backend) -> None:
-    assert run(code_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))["ok"]
-    stale = run(code_edit_async("pkg/core.py::f", "return 5", "x", expect_gen="bogus", session_id=SA, backend=be))
+    assert run(contract_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))["ok"]
+    stale = run(contract_edit_async("pkg/core.py::f", "return 5", "x", expect_gen="bogus", session_id=SA, backend=be))
     assert stale["error"] == STALE
-    assert run(code_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
+    assert run(contract_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
 
 
 def test_edit_lock_is_the_sticky_idle_lease_not_a_ten_minute_claim(repo: Path, be: Backend, reg: Registry) -> None:
@@ -320,78 +315,97 @@ def test_edit_lock_is_the_sticky_idle_lease_not_a_ten_minute_claim(repo: Path, b
     skew = [0.0]
     reg.store.locks._clock = lambda: time.monotonic() + skew[0]  # noqa: SLF001 - drive lease time
     assert reg.store.locks.limits.idle_release_s < 30 < reg.store.locks.limits.hold_cap_s
-    assert run(code_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))["ok"]
-    assert run(code_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
+    assert run(contract_edit_async("pkg/core.py::f", "return 1", "return 5", session_id=SA, backend=be))["ok"]
+    assert run(contract_edit_async("pkg/core.py::f", "return 5", "x", session_id=SB, backend=be))["error"] == BUSY
     skew[0] = 30.0  # A idle past the sticky window, far below the hold cap
-    out = run(code_edit_async("pkg/core.py::f", "return 5", "return 6", session_id=SB, backend=be))
+    out = run(contract_edit_async("pkg/core.py::f", "return 5", "return 6", session_id=SB, backend=be))
     assert out["ok"] is True, out
 
 
 def test_gens_match_the_graph(repo: Path, be: Backend, graph: GraphService) -> None:
     for node in ("pkg/core.py::f", "pkg/core.py::outer/inner", "pkg/core.py::C", "pkg/core.py::C::m"):
         gen = graph.snapshot(heal=["pkg/core.py"]).nodes[node].gen
-        out = run(code_edit_async(node, "return", "return", expect_gen=gen, all=True, session_id=SA, backend=be))
+        out = run(contract_edit_async(node, "return", "return", expect_gen=gen, all=True, session_id=SA, backend=be))
         assert out["ok"] is True, (node, out)
         assert out["gen"] == gen and out.get("unchanged") is True
 
 
 # --------------------------------------------------------------------------------------------
-# code_edit
+# contract_edit
 # --------------------------------------------------------------------------------------------
 
 
 def test_edit_old_is_scoped_to_the_node(repo: Path, be: Backend) -> None:
     # "return 1" occurs in f and in outer/inner; scoped to f it is unique.
-    out = run(code_edit_async("pkg/core.py::f", "return 1", "return 9", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::f", "return 1", "return 9", session_id=SA, backend=be))
     assert out["ok"] is True and out["diff"] == "+1 -1"
     assert "def inner():\n        return 1" in core_text(repo)
 
 
 def test_edit_not_found_and_ambiguous(repo: Path, be: Backend) -> None:
-    out = run(code_edit_async("pkg/core.py::f", "return 42", "x", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::f", "return 42", "x", session_id=SA, backend=be))
     assert out["error"] == NOT_FOUND and out["current_text"] == "def f():\n    return 1" and out["gen"]
-    out = run(code_edit_async("pkg/core.py::C", "return", "yield", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::C", "return", "yield", session_id=SA, backend=be))
     assert out["error"] == AMBIGUOUS and out["count"] == 2
-    out = run(code_edit_async("pkg/core.py::C", "return", "yield", all=True, session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::C", "return", "yield", all=True, session_id=SA, backend=be))
     assert out["ok"] is True and out["replaced"] == 2
     assert core_text(repo).count("yield") == 2
-    out = run(code_edit_async("pkg/core.py::f", "", "x", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::f", "", "x", session_id=SA, backend=be))
     assert out["error"] == INVALID_ARGUMENT
 
 
 def test_edit_method_and_global(repo: Path, be: Backend) -> None:
-    out = run(code_edit_async("pkg/core.py::C::m", 'return "m"', 'return "M"', session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::C::m", 'return "m"', 'return "M"', session_id=SA, backend=be))
     assert out["ok"] is True
-    out = run(code_edit_async("pkg/core.py::@global", "import os", "import sys", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::@global", "import os", "import sys", session_id=SA, backend=be))
     assert out["ok"] is True
     text = core_text(repo)
     assert '        return "M"\n' in text and text.startswith("import sys\n")
 
 
 def test_unknown_and_bad_ids(repo: Path, be: Backend) -> None:
-    assert run(code_edit_async("pkg/core.py::nope", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
-    assert run(code_edit_async("pkg/core.py", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
-    assert run(code_edit_async("pkg/", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
-    assert run(code_edit_async("", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
+    assert run(contract_edit_async("pkg/core.py::nope", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
+    assert run(contract_edit_async("pkg/core.py", "zzz", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
+    assert run(contract_edit_async("pkg/", "a", "b", session_id=SA, backend=be))["error"] == "INVALID_PATH"
+    assert run(contract_edit_async("", "a", "b", session_id=SA, backend=be))["error"] == NOT_FOUND
+
+
+def test_edit_by_file_path_replaces_in_the_whole_file(repo: Path, be: Backend) -> None:
+    out = run(contract_edit_async("notes.md", "old_name here", "new_name here", session_id=SA, backend=be))
+    assert out["ok"] is True and out["id"] == "notes.md" and out["diff"] == "+1 -1", out
+    assert (repo / "notes.md").read_text(encoding="utf-8") == "# Notes\nnew_name here\n"
+    out = run(contract_edit_async("pkg/core.py", "return", "return  ", session_id=SA, backend=be))
+    assert out["error"] == AMBIGUOUS and out["count"] == 6
+    out = run(contract_edit_async("pkg/core.py", "return 1\n", "return 10\n", all=True, session_id=SA, backend=be))
+    assert out["ok"] is True and out["replaced"] == 2
+    assert core_text(repo).count("return 10\n") == 2
+    assert run(contract_edit_async("pkg", "x", "y", session_id=SA, backend=be))["error"] == "INVALID_PATH"
+
+
+def test_edit_by_file_path_keeps_crlf_line_endings(repo: Path, be: Backend) -> None:
+    (repo / "win.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    out = run(contract_edit_async("win.txt", "one\ntwo", "one\n2", session_id=SA, backend=be))
+    assert out["ok"] is True, out
+    assert (repo / "win.txt").read_bytes() == b"one\r\n2\r\nthree\r\n"
 
 
 def test_unwired_refuses() -> None:
-    out = run(code_edit_async("x.py::f", "a", "b", session_id=SA))
-    assert out["ok"] is False and out["error"] == CODE_DEV_UNAVAILABLE
+    out = run(contract_edit_async("x.py::f", "a", "b", session_id=SA))
+    assert out["ok"] is False and out["error"] == WORKSPACE_UNAVAILABLE
 
 
 # --------------------------------------------------------------------------------------------
-# code_replace
+# contract_replace
 # --------------------------------------------------------------------------------------------
 
 
 def test_replace_renames_and_the_old_id_follows_the_alias(repo: Path, be: Backend, graph: GraphService) -> None:
-    out = run(code_replace_async("pkg/core.py::g", "def g2():\n    return 22\n", session_id=SA, backend=be))
+    out = run(contract_replace_async("pkg/core.py::g", "def g2():\n    return 22\n", session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert out["id"] == "pkg/core.py::g2" and out["renamed_from"] == "pkg/core.py::g"
     assert "def g2():\n    return 22\n" in core_text(repo)
     graph.refresh([str(repo / "pkg" / "core.py")])
-    again = run(code_edit_async("pkg/core.py::g", "return 22", "return 23", session_id=SA, backend=be))
+    again = run(contract_edit_async("pkg/core.py::g", "return 22", "return 23", session_id=SA, backend=be))
     assert again["ok"] is True, again
     assert again["renamed_from"] == "pkg/core.py::g" and again["id"] == "pkg/core.py::g2"
     assert "return 23" in core_text(repo)
@@ -399,7 +413,7 @@ def test_replace_renames_and_the_old_id_follows_the_alias(repo: Path, be: Backen
 
 def test_replace_method_accepts_indented_text(repo: Path, be: Backend) -> None:
     out = run(
-        code_replace_async("pkg/core.py::C::n", "    def n(self):\n        return 'N'\n", session_id=SA, backend=be)
+        contract_replace_async("pkg/core.py::C::n", "    def n(self):\n        return 'N'\n", session_id=SA, backend=be)
     )
     assert out["ok"] is True, out
     assert "    def n(self):\n        return 'N'\n" in core_text(repo)
@@ -407,7 +421,7 @@ def test_replace_method_accepts_indented_text(repo: Path, be: Backend) -> None:
 
 def test_replace_nested_reindents(repo: Path, be: Backend) -> None:
     out = run(
-        code_replace_async("pkg/core.py::outer/inner", "def inner():\n    return 2 + 2\n", session_id=SA, backend=be)
+        contract_replace_async("pkg/core.py::outer/inner", "def inner():\n    return 2 + 2\n", session_id=SA, backend=be)
     )
     assert out["ok"] is True, out
     assert "    def inner():\n        return 2 + 2\n\n    return inner()" in core_text(repo)
@@ -415,70 +429,70 @@ def test_replace_nested_reindents(repo: Path, be: Backend) -> None:
 
 def test_replace_whole_class(repo: Path, be: Backend) -> None:
     new = 'class C:\n    """New."""\n\n    def only(self):\n        return 0\n'
-    out = run(code_replace_async("pkg/core.py::C", new, session_id=SA, backend=be))
+    out = run(contract_replace_async("pkg/core.py::C", new, session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert core_text(repo).endswith(new)
 
 
 def test_replace_syntax_error_changes_nothing(repo: Path, be: Backend) -> None:
-    out = run(code_replace_async("pkg/core.py::f", "def f(:\n    return\n", session_id=SA, backend=be))
+    out = run(contract_replace_async("pkg/core.py::f", "def f(:\n    return\n", session_id=SA, backend=be))
     assert out["ok"] is False and out["error"] == "SYNTAX"
     assert core_text(repo) == CORE
-    assert run(code_replace_async("pkg/core.py::f", "  ", session_id=SA, backend=be))["error"] == INVALID_ARGUMENT
+    assert run(contract_replace_async("pkg/core.py::f", "  ", session_id=SA, backend=be))["error"] == INVALID_ARGUMENT
 
 
 # --------------------------------------------------------------------------------------------
-# code_insert / code_delete
+# contract_insert / contract_delete
 # --------------------------------------------------------------------------------------------
 
 
 def test_insert_after_end_of_class_and_file(repo: Path, be: Backend) -> None:
-    out = run(code_insert_async("pkg/core.py::f", "after", "def h():\n    return 3\n", session_id=SA, backend=be))
+    out = run(contract_insert_async("pkg/core.py::f", "after", "def h():\n    return 3\n", session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert out["ids"] == ["pkg/core.py::h"]
     assert "def f():\n    return 1\n\n\ndef h():\n    return 3\n\n\ndef g():" in core_text(repo)
 
     out = run(
-        code_insert_async("pkg/core.py::C", "end_of", "def o(self):\n    return 'o'\n", session_id=SA, backend=be)
+        contract_insert_async("pkg/core.py::C", "end_of", "def o(self):\n    return 'o'\n", session_id=SA, backend=be)
     )
     assert out["ok"] is True, out
     assert out["ids"] == ["pkg/core.py::C::o"]
     assert core_text(repo).endswith("    def o(self):\n        return 'o'\n")
 
-    out = run(code_insert_async("pkg/core.py", "end_of", "def last():\n    pass\n", session_id=SA, backend=be))
+    out = run(contract_insert_async("pkg/core.py", "end_of", "def last():\n    pass\n", session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert core_text(repo).endswith("\n\n\ndef last():\n    pass\n")
 
-    out = run(code_insert_async("pkg/core.py::C::m", "before", "def a0(self):\n    pass\n", session_id=SA, backend=be))
+    out = run(contract_insert_async("pkg/core.py::C::m", "before", "def a0(self):\n    pass\n", session_id=SA, backend=be))
     assert out["ok"] is True and out["ids"] == ["pkg/core.py::C::a0"]
 
 
 def test_insert_refusals(repo: Path, be: Backend) -> None:
-    assert run(code_insert_async("pkg/core.py::f", "inside", "x = 1", session_id=SA, backend=be))["error"] == (
+    assert run(contract_insert_async("pkg/core.py::f", "inside", "x = 1", session_id=SA, backend=be))["error"] == (
         INVALID_ARGUMENT
     )
-    assert run(code_insert_async("pkg/core.py::f", "end_of", "x = 1", session_id=SA, backend=be))["error"] == (
+    assert run(contract_insert_async("pkg/core.py::f", "end_of", "x = 1", session_id=SA, backend=be))["error"] == (
         INVALID_ARGUMENT
     )
-    assert run(code_insert_async("pkg/core.py::@global", "after", "x = 1", session_id=SA, backend=be))["error"] == (
+    assert run(contract_insert_async("pkg/core.py::@global", "after", "x = 1", session_id=SA, backend=be))["error"] == (
         INVALID_ARGUMENT
     )
-    assert run(code_insert_async("pkg/core.py", "after", "x = 1", session_id=SA, backend=be))["error"] == NOT_FOUND
+    assert run(contract_insert_async("pkg/core.py", "after", "x = 1", session_id=SA, backend=be))["error"] == NOT_FOUND
     assert core_text(repo) == CORE
 
 
 def test_delete_member_nested_and_refusals(repo: Path, be: Backend) -> None:
-    out = run(code_delete_async("pkg/core.py::g", session_id=SA, backend=be))
+    out = run(contract_delete_async("pkg/core.py::g", session_id=SA, backend=be))
     assert out["ok"] is True and out["deleted"] is True
     assert "def g" not in core_text(repo)
-    out = run(code_delete_async("pkg/core.py::C::m", session_id=SA, backend=be))
+    out = run(contract_delete_async("pkg/core.py::C::m", session_id=SA, backend=be))
     assert out["ok"] is True
     assert "def m" not in core_text(repo) and "def n" in core_text(repo)
-    out = run(code_delete_async("pkg/core.py::outer/inner", session_id=SA, backend=be))
+    out = run(contract_delete_async("pkg/core.py::outer/inner", session_id=SA, backend=be))
     assert out["ok"] is True, out
     assert "def outer():\n\n    return inner()" in core_text(repo)
-    assert run(code_delete_async("pkg/core.py::@global", session_id=SA, backend=be))["error"] == INVALID_ARGUMENT
-    stale = run(code_delete_async("pkg/core.py::f", expect_gen="00000000", session_id=SA, backend=be))
+    assert run(contract_delete_async("pkg/core.py::@global", session_id=SA, backend=be))["error"] == INVALID_ARGUMENT
+    stale = run(contract_delete_async("pkg/core.py::f", expect_gen="00000000", session_id=SA, backend=be))
     assert stale["error"] == STALE and stale["current_text"].startswith("def f():")
     assert "def f():" in core_text(repo)
 
@@ -490,26 +504,26 @@ def test_delete_member_nested_and_refusals(repo: Path, be: Backend) -> None:
 
 def test_edit_outside_the_active_dir_needs_a_contract(repo: Path, be: Backend, tmp_path: Path) -> None:
     target = str(tmp_path / "outside" / "x.py") + "::x"
-    out = run(code_edit_async(target, "old_name", "new_name", session_id=SA, backend=be))
+    out = run(contract_edit_async(target, "old_name", "new_name", session_id=SA, backend=be))
     assert out["ok"] is False and out["error"] == ACCESS_CONTRACT_REQUIRED
     assert "old_name" in (tmp_path / "outside" / "x.py").read_text(encoding="utf-8")
 
 
-def test_mode0_caps_count_edit_calls(repo: Path, be: Backend) -> None:
-    x4_adapters.install(mode=lambda sid: 0)
-    tools_edit.install(budget=StepBudget(config={"code_dev_step_writes": 2}))
-    assert run(code_edit_async("pkg/core.py::f", "return 1", "return 2", session_id=SA, backend=be))["ok"]
-    assert run(code_edit_async("pkg/core.py::g", "return 2", "return 3", session_id=SA, backend=be))["ok"]
-    out = run(code_edit_async("pkg/core.py::C::m", '"m"', '"x"', session_id=SA, backend=be))
+def test_mode0_caps_count_edit_calls(repo: Path, be: Backend, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(step_mode, "mode_of", lambda sid: 0)
+    edit_tools.install(budget=StepBudget(config={"step_writes": 2}))
+    assert run(contract_edit_async("pkg/core.py::f", "return 1", "return 2", session_id=SA, backend=be))["ok"]
+    assert run(contract_edit_async("pkg/core.py::g", "return 2", "return 3", session_id=SA, backend=be))["ok"]
+    out = run(contract_edit_async("pkg/core.py::C::m", '"m"', '"x"', session_id=SA, backend=be))
     assert out["ok"] is False and out["error"] == STEP_MODE_LIMIT and out["limit"] == "writes"
     assert '"m"' in core_text(repo)
 
 
 def test_without_a_graph_region_ids_still_work(repo: Path, reg: Registry) -> None:
     be = Backend(repo, reg, None)
-    out = run(code_edit_async("pkg/core.py::C::m", '"m"', '"mm"', session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::C::m", '"m"', '"mm"', session_id=SA, backend=be))
     assert out["ok"] is True, out
-    out = run(code_edit_async("pkg/core.py::outer/inner", "1", "2", session_id=SA, backend=be))
+    out = run(contract_edit_async("pkg/core.py::outer/inner", "1", "2", session_id=SA, backend=be))
     assert out["ok"] is False and out["error"] == NOT_FOUND and "graph" in out["hint"]
 
 
@@ -550,7 +564,7 @@ def test_refactor_dry_run_then_apply(repo: Path, be: Backend) -> None:
 def test_refactor_apply_is_refused_when_stale_and_writes_nothing(repo: Path, be: Backend) -> None:
     prev = run(code_refactor_async("old_name", "new_name", scope=["pkg/*.py"], session_id=SA, backend=be))
     assert prev["matches"] == 8
-    other = run(code_edit_async("pkg/c.py::use_c", "+ old_name()", "+ 1", session_id=SB, backend=be))
+    other = run(contract_edit_async("pkg/c.py::use_c", "+ old_name()", "+ 1", session_id=SB, backend=be))
     assert other["ok"] is True
     out = run(
         code_refactor_async(
@@ -633,8 +647,8 @@ def test_refactor_over_limit_has_no_plan(repo: Path, be: Backend) -> None:
     assert prev["over_limit"] is True and prev["plan_id"] is None
 
 
-def test_refactor_in_mode0_above_the_caps_asks_the_user(repo: Path, be: Backend) -> None:
-    x4_adapters.install(mode=lambda sid: 0)  # default caps: 3 files per turn
+def test_refactor_in_mode0_above_the_caps_asks_the_user(repo: Path, be: Backend, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(step_mode, "mode_of", lambda sid: 0)  # default caps: 3 files per turn
     prev = run(code_refactor_async("old_name", "new_name", scope="pkg", session_id=SA, backend=be))
     assert prev["needs_approval"] is True
     out = run(
@@ -645,20 +659,14 @@ def test_refactor_in_mode0_above_the_caps_asks_the_user(repo: Path, be: Backend)
     assert out["ok"] is False and out["error"] == STEP_MODE_LIMIT and out["files"] and out["diff"]
     assert "old_name" in (repo / "pkg" / "a.py").read_text(encoding="utf-8")
 
-    asked: list[Any] = []
-
-    async def approve(request):
-        asked.append(request)
-        return x4_adapters.BrokerAnswer(allowed=True)
-
-    x4_adapters.install(broker=approve)
+    asked = stub_authority(monkeypatch, mode=0, allow=True)
     out = run(
         code_refactor_async(
             "old_name", "new_name", scope="pkg", dry_run=False, plan_id=prev["plan_id"], session_id=SA, backend=be
         )
     )
     assert out["ok"] is True, out
-    assert asked and asked[0].tool_name == CODE_REFACTOR and asked[0].detail["files"] == 4
+    assert asked and asked[0]["tool_name"] == CODE_REFACTOR and asked[0]["detail"]["files"] == 4
 
 
 # --------------------------------------------------------------------------------------------
@@ -666,12 +674,13 @@ def test_refactor_in_mode0_above_the_caps_asks_the_user(repo: Path, be: Backend)
 # --------------------------------------------------------------------------------------------
 
 _MANIFESTS = {
-    CODE_EDIT: "code_edit",
-    CODE_REPLACE: "code_replace",
-    CODE_INSERT: "code_insert",
-    CODE_DELETE: "code_delete",
-    CODE_REFACTOR: "code_refactor",
+    CONTRACT_EDIT: "workspace/contract_edit.yaml",
+    CONTRACT_REPLACE: "workspace/contract_replace.yaml",
+    CONTRACT_INSERT: "workspace/contract_insert.yaml",
+    CONTRACT_DELETE: "workspace/contract_delete.yaml",
+    CODE_REFACTOR: "code_dev/code_refactor.yaml",
 }
+_IMPLS = {CODE_REFACTOR: "scigent.tools.code_dev.tools_edit"}
 
 
 @pytest.mark.parametrize("name", sorted(_MANIFESTS))
@@ -679,12 +688,12 @@ def test_manifest_loads_volatile_capped(name: str) -> None:
     from scigent.tools.format import ToolManifest
     from scigent.tools.inventory import family_for
 
-    path = Path(tools_edit.__file__).resolve().parents[1] / "_bundled" / "code_dev" / f"{name}.yaml"
+    path = Path(tools_edit.__file__).resolve().parents[1] / "_bundled" / _MANIFESTS[name]
     raw = path.read_bytes()
     assert b"\r\n" not in raw
     m = ToolManifest.from_yaml_file(path)
     assert m.name == name
-    assert m.impl == f"scigent.tools.code_dev.tools_edit:{_MANIFESTS[name]}"
+    assert m.impl == f"{_IMPLS.get(name, 'scigent.tools.workspace.edit_tools')}:{name}"
     assert m.volatile is True and m.compute_class == "local"
     assert m.max_result_size_chars is not None and m.max_result_size_chars <= 24_000
     family_for(m.category)
@@ -696,15 +705,15 @@ def test_manifest_loads_volatile_capped(name: str) -> None:
         "scope", "flags", "max_matches", "dry_run", "plan_id",
     }  # fmt: skip
     assert yaml.safe_load(raw)["fs_effect"] == "buffered"
-    assert name in GRAPH_EDIT_TOOLS | {CODE_REFACTOR}
+    assert name in _MANIFESTS
 
 
 def test_pinned_signatures() -> None:
-    assert list(tools_edit.code_edit.input_schema["properties"]) == ["id", "old", "new", "expect_gen", "all"]
-    assert list(tools_edit.code_replace.input_schema["properties"]) == ["id", "text", "expect_gen"]
-    assert list(tools_edit.code_insert.input_schema["properties"]) == ["anchor_id", "where", "text"]
-    assert tools_edit.code_insert.input_schema["properties"]["where"]["enum"] == ["before", "after", "end_of"]
-    assert list(tools_edit.code_delete.input_schema["properties"]) == ["id", "expect_gen"]
+    assert list(edit_tools.contract_edit.input_schema["properties"]) == ["id", "old", "new", "expect_gen", "all"]
+    assert list(edit_tools.contract_replace.input_schema["properties"]) == ["id", "text", "expect_gen"]
+    assert list(edit_tools.contract_insert.input_schema["properties"]) == ["anchor_id", "where", "text"]
+    assert edit_tools.contract_insert.input_schema["properties"]["where"]["enum"] == ["before", "after", "end_of"]
+    assert list(edit_tools.contract_delete.input_schema["properties"]) == ["id", "expect_gen"]
     assert list(tools_edit.code_refactor.input_schema["properties"]) == [
         "pattern", "replacement", "scope", "flags", "max_matches", "dry_run", "plan_id",
     ]  # fmt: skip

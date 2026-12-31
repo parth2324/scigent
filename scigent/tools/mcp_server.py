@@ -35,12 +35,12 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
-from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
-from scigent.tools.wrap import prepare_tool_args
 from scigent.kernel.content_guard import unwrap_envelope_body
 from scigent.kernel.session_context import active_session_scope  # authoritative dispatch-boundary bind (SOFT-2148)
 from scigent.kernel.suspension import BriefRuntimeContext, brief_runtime_bound, current_brief_context
 from scigent.model.providers.base import _EXPAND_TOOL_NAME, make_tool_event
+from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
+from scigent.tools.wrap import prepare_tool_args
 
 if TYPE_CHECKING:
     from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool
@@ -115,8 +115,8 @@ def _attach_worker_advisory(result: dict[str, Any]) -> dict[str, Any]:
     The permission gate (``gates.build_can_use_tool``) parks an advisory-only ALLOW's text by tool_use id
     because the permission verdict has no worker-facing text field. An error result drops it, matching the
     kernel seam (the advice is about a call that ran)."""
-    from scigent.tools.dispatch_binding import current_tool_use_id
     from scigent.kernel.gates import append_reviewer_advisory, take_worker_advisory
+    from scigent.tools.dispatch_binding import current_tool_use_id
 
     advisory = take_worker_advisory(current_tool_use_id())
     if not advisory or result.get("is_error"):
@@ -295,19 +295,19 @@ FS_EFFECT_EXTERNAL = "external"
 
 
 def _session_has_active_dir(session_id: str | None) -> bool:
-    """Is the caller a code-dev session (an active dir bound for this call, or one on its row)?"""
-    from scigent.code_dev.workspace.context import active_dir_or_none
+    """Does the caller work in an active directory (one bound for this call, or one on its row)?"""
+    from scigent.workspace.context import active_dir_or_none
 
     if active_dir_or_none() is not None:
         return True
     if not session_id:
         return False
     try:
-        from scigent.code_dev import session_dir
+        from scigent.workspace import access
 
-        return session_dir.resolve(session_id) is not None
-    except Exception:  # noqa: BLE001 - an unreadable row is not a code-dev session; never break a tool call
-        logger.warning("code-dev session directory lookup failed for %r", session_id, exc_info=True)
+        return access.resolver().active_dir(session_id) is not None
+    except Exception:  # noqa: BLE001 - an unreadable row has no active dir; never break a tool call
+        logger.warning("active directory lookup failed for %r", session_id, exc_info=True)
         return False
 
 
@@ -322,7 +322,7 @@ def _run_coro_blocking(coro: Any) -> Any:
         return asyncio.run(coro)
     import concurrent.futures
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="code-dev-barrier") as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="workspace-barrier") as pool:
         return pool.submit(asyncio.run, coro).result()
 
 
@@ -332,25 +332,29 @@ def _barrier_refusal_payload(refusal: str) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def external_fs_barrier(name: str, fs_effect: str | None, session_id: str | None) -> Iterator[dict[str, Any] | None]:
-    """Fence a tool that touches disk outside the code-dev buffer (``fs_effect: external``).
+    """Fence a tool that touches disk outside the workspace buffer (``fs_effect: external``).
 
     Yields ``None`` when the tool may run, else the ``{"ok": false, "error": ...}`` payload to return
     INSTEAD of running it (a failed flush or the barrier timeout; the text is
-    ``devd.ledger.render_refusal``'s, its one authored home). Engages only when code-dev is live in this
-    process (a barrier is installed) and the calling session has an active dir; otherwise a no-op that
-    imports nothing heavy. After a fenced tool ran, the buffer re-stats its resident files
-    (``after_external_op``), because the tool may have changed any of them. Used by both execution
-    seams: :func:`execute_and_stub` and the kernel's ``ScigentAgent._invoke_tool``."""
+    ``workspace.ledger.render_refusal``'s, its one authored home). The fence engages only when a barrier
+    is installed and the calling session has an active dir; a fenced tool is followed by
+    ``after_external_op`` (the buffer re-stats its resident files, which the tool may have changed). Either
+    way the workspace change feed hears of the op. Used by both execution seams: :func:`execute_and_stub` and the
+    kernel's ``ScigentAgent._invoke_tool``."""
     if fs_effect != FS_EFFECT_EXTERNAL:
         yield None
         return
-    from scigent.code_dev.devd import ledger as _ledger
+    from scigent.workspace import changes
+    from scigent.workspace import ledger as _ledger
 
     barrier = _ledger.get_barrier()
     if barrier is None or not _session_has_active_dir(session_id):
-        yield None
+        try:
+            yield None
+        finally:
+            changes.external(None)  # nothing to fence or reconcile, but the change feed still hears of the op
         return
-    from scigent.code_dev.interfaces import BARRIER_TIMEOUT_TOOL_S
+    from scigent.workspace.interfaces import BARRIER_TIMEOUT_TOOL_S
 
     budget = BARRIER_TIMEOUT_TOOL_S
     outcome = _run_coro_blocking(barrier.fence(name, timeout_s=budget, session_id=session_id or ""))
@@ -416,7 +420,7 @@ def execute_and_stub(
     caching it would re-serve the failure for the whole TTL. Cacheability is decided on the RAW result BEFORE
     sanitize so injection-strip can't corrupt the JSON parse.
 
-    ``fs_effect`` (the manifest's, code-dev item I4): ``"external"`` runs :func:`external_fs_barrier` first.
+    ``fs_effect`` (the manifest's, item I4): ``"external"`` runs :func:`external_fs_barrier` first.
     When the barrier refuses, the tool is NOT run (no invocation / capture hooks) and its ``{ok:false}``
     payload comes back uncached with ``payload_ok`` False."""
     with external_fs_barrier(name, fs_effect, session_id) as refusal:
@@ -452,7 +456,7 @@ def _execute_and_stub_unfenced(
     on_invocation: Any,
     on_result_capture: Any,
 ) -> tuple[str, str, str, tuple, bool, bool]:
-    """:func:`execute_and_stub` past the code-dev barrier (same contract)."""
+    """:func:`execute_and_stub` past the workspace barrier (same contract)."""
     # SOFT-2148: bind the authoritative session id around the raw call at this dispatch boundary (None →
     # ambient ContextVar untouched). SOFT-2123: keep the RAW result so payload-level ok is derived (via the
     # single shared reader wrap.payload_ok) BEFORE stringify — symmetric with the kernel seam's _invoke_tool.
@@ -588,14 +592,14 @@ async def _run_in_dispatch_context(dc: Any, coro: Any) -> Any:
     """Run ``coro`` in a copy of the caller's Context (its per-child ContextVars are visible to the
     handler and to every ``asyncio.to_thread`` hop it makes). No ctx → the handler task's own.
 
-    Code-dev (I4): a resolved ``dc.active_dir`` is bound as the code-dev active-dir ContextVar inside
+    Workspace (I4): a resolved ``dc.active_dir`` is bound as the workspace active-dir ContextVar inside
     that context, so the caller's tools see ITS directory (never a sibling's) without a row lookup."""
     active_dir = getattr(dc, "active_dir", None)
     if dc.ctx is None and active_dir is None:
         return await coro
     context = dc.ctx.copy() if dc.ctx is not None else contextvars.copy_context()
     if active_dir is not None:
-        from scigent.code_dev.workspace.context import set_active_dir
+        from scigent.workspace.context import set_active_dir
 
         context.run(set_active_dir, active_dir)
     return await asyncio.get_running_loop().create_task(coro, context=context)
@@ -854,7 +858,7 @@ def _make_sdk_tool(
         _image_result: bool = getattr(spec, "image_result", False),
         _needs_project_ctx: bool = getattr(spec, "inject_project_context", False),
         _cache_content_key: bool = getattr(spec, "cache_content_key", False),
-        _fs_effect: str = getattr(spec, "fs_effect", "none"),  # I4: code-dev flush barrier for "external"
+        _fs_effect: str = getattr(spec, "fs_effect", "none"),  # I4: workspace flush barrier for "external"
         _cache_bypass: Any = tool_cache_bypass,
         _on_invocation: Any = on_invocation,
         _on_result_capture: Any = on_result_capture,
@@ -1087,7 +1091,7 @@ async def decide_registry_call(
 
 async def execute_registry_call(handler: Any, args: dict[str, Any], bound: dict[str, Any]) -> dict[str, Any]:
     """The EXECUTION half of a direct call: the tool's own MCP handler (project injection, image
-    bounding, cache get/put, the code-dev flush barrier for ``fs_effect: external``, sanitize +
+    bounding, cache get/put, the workspace flush barrier for ``fs_effect: external``, sanitize +
     envelope, ToolEvent buffering for cost/audit), with the caller's bound values (``bound`` is
     :func:`_bound_handler_kwargs` of the resolved caller, or empty on a build-time server). A direct
     call reaches the same function through its SDK tool."""

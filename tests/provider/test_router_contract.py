@@ -247,7 +247,7 @@ def test_default_provider_capabilities_and_vocabulary() -> None:
     assert not caps.supports_structured_output
     assert provider.default_model() in provider.list_models()
     assert provider.accepts_model("claude-sonnet-5[1m]") and not provider.accepts_model("gpt-5")
-    assert _text_only_capability().builtins == frozenset()
+    assert _text_only_capability().profile == "inert"
 
 
 def test_claude_code_strips_a_metered_key_from_worker_options() -> None:

@@ -9,15 +9,15 @@ from here; nobody re-implements a park.
 Per session (:func:`park_session`), in this order:
 
 1. wait for the in-flight turn to finish, up to a shared grace deadline (plan: ~30 s), then drain
-   the session's pending code-dev writes to disk (bounded; a no-op for a non-code session), so devd
-   drains BEFORE anything is stopped;
+   the session's pending workspace writes to disk (bounded; a no-op for a session that never used the
+   workspace), so the buffer drains BEFORE anything is stopped;
 2. append a ``checkpoint`` to the session ledger, built from kernel-side state only (ledger goals and
    open questions, recent ledger nodes, the children's statuses) — **no model call**, so it works when
    the quota is exhausted;
 3. set ``sessions.status`` to ``paused_quota`` / ``paused_memory`` (a NON-terminal status);
 4. interrupt / stop whatever is still running (through :class:`ParkPorts`), then wait a bounded time
    for it to unwind and re-assert the paused status if the unwind stamped ``interrupted``/``active``;
-   after an interrupt, drain code-dev writes once more (whatever the unwinding turn still queued).
+   after an interrupt, drain workspace writes once more (whatever the unwinding turn still queued).
 
 Writing the status BEFORE the interrupt matters: a fan-out child's stop finalizes through a CAS on
 ``status='active'`` and so loses to the paused row instead of stamping it terminal.
@@ -74,8 +74,8 @@ _RESUME_AFTER_LABEL: Final = "Resume after: "
 
 DEFAULT_GRACE_S: Final = 30.0
 DEFAULT_UNWIND_S: Final = 10.0
-#: Bound on each code-dev drain (``code_dev.integration.flush_session``) inside a park.
-DEFAULT_CODE_DEV_FLUSH_S: Final = 10.0
+#: Bound on each workspace drain (``workspace.integration.flush_session``) inside a park.
+DEFAULT_WORKSPACE_FLUSH_S: Final = 10.0
 #: Hard bound on the tree walk (a corrupt parent chain must not stall a park).
 MAX_TREE_NODES: Final = 2000
 MAX_TREE_DEPTH: Final = 32
@@ -362,14 +362,14 @@ def _wait_idle(
         sleep(min(poll_s, remaining))
 
 
-def _drain_code_dev(session_id: str, timeout_s: float) -> None:
-    """Wait (bounded) for the session's pending code-dev flushes. Never raises."""
+def _drain_workspace(session_id: str, timeout_s: float) -> None:
+    """Wait (bounded) for the session's pending workspace flushes. Never raises."""
     try:
-        from scigent.code_dev import integration
+        from scigent.workspace import integration
 
         integration.flush_session(session_id, timeout_s=timeout_s)
     except Exception:  # noqa: BLE001 - a failed drain must not block the park
-        logger.warning("park: code-dev drain failed for %s", session_id, exc_info=True)
+        logger.warning("park: workspace drain failed for %s", session_id, exc_info=True)
 
 
 def park_session(
@@ -387,7 +387,7 @@ def park_session(
     poll_s: float = 0.25,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
-    code_dev_flush_s: float = DEFAULT_CODE_DEV_FLUSH_S,
+    workspace_flush_s: float = DEFAULT_WORKSPACE_FLUSH_S,
 ) -> SessionParkResult:
     """Park ONE session (no tree walk; :func:`park_tree` orders the calls). Never raises.
 
@@ -420,8 +420,8 @@ def park_session(
         # 1. Let the running turn finish inside the shared grace window.
         if grace_deadline is not None:
             _wait_idle(ports, session_id, grace_deadline, poll_s=poll_s, clock=clock, sleep=sleep)
-        # 1b. devd drains first: pending code-dev writes reach disk before anything is stopped.
-        _drain_code_dev(session_id, code_dev_flush_s)
+        # 1b. The workspace drains first: pending buffered writes reach disk before anything is stopped.
+        _drain_workspace(session_id, workspace_flush_s)
         # 2. Model-free checkpoint.
         node_id = _write_checkpoint(
             state_db, session_id, status=status, park_id=park_id, resume_after=resume_after, in_progress=in_progress
@@ -443,7 +443,7 @@ def park_session(
             except Exception:  # noqa: BLE001
                 logger.warning("park: interrupt failed for %s", session_id, exc_info=True)
             unwound = _wait_idle(ports, session_id, clock() + unwind_s, poll_s=poll_s, clock=clock, sleep=sleep)
-            _drain_code_dev(session_id, code_dev_flush_s)
+            _drain_workspace(session_id, workspace_flush_s)
         after = (state_db.get_session(session_id) or {}).get("status") or "active"
         if after in _REASSERT_FROM:
             state_db.set_session_status(session_id, status)
@@ -473,12 +473,12 @@ def pause_for_budget(
     session_id: str,
     *,
     in_progress: str | None = None,
-    code_dev_flush_s: float = DEFAULT_CODE_DEV_FLUSH_S,
+    workspace_flush_s: float = DEFAULT_WORKSPACE_FLUSH_S,
 ) -> SessionParkResult:
     """Park a session whose turn ran out of its iteration budget (``paused_budget``). Never raises.
 
     Called by the session's OWN kernel once the exhausted turn has persisted, so nothing is running:
-    no grace wait and no interrupt (no :class:`ParkPorts`). Same park otherwise: code-dev drain, the
+    no grace wait and no interrupt (no :class:`ParkPorts`). Same park otherwise: workspace drain, the
     model-free checkpoint, then the paused status. No model call. Resumed like every park: the user's
     next message (:func:`unpark` in the runner) or, for a delegated child, its parent's
     ``resume_delegation``."""
@@ -498,7 +498,7 @@ def pause_for_budget(
     with _parking_lock:
         _parking[session_id] = status
     try:
-        _drain_code_dev(session_id, code_dev_flush_s)
+        _drain_workspace(session_id, workspace_flush_s)
         node_id = _write_checkpoint(
             state_db, session_id, status=status, park_id=park_id, resume_after=None, in_progress=in_progress
         )

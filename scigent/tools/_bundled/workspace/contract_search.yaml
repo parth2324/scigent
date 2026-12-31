@@ -1,0 +1,46 @@
+name: contract_search
+qualified_name: scigent.tools.workspace.file_tools.contract_search
+category: meta
+tags: [workspace, files, search]
+semantic_description: >
+  Search file contents with a Python regular expression, or find files by a glob pattern.
+
+  `root` (default: your active directory) is a directory or one file, relative or absolute. `glob`
+  filters files (`*.py` matches file names; a pattern with `/` matches the path under root, e.g.
+  `src/**/*.ts`; `{a,b}` alternatives allowed). With only a glob and no `pattern`, the result lists the
+  matching files. `mode`: `content` (default; `path:line: text` per matching line), `files` (each file
+  with a match) or `count` (`path: N` per file). `context` (0-10) adds that many lines around each
+  match, shown as `path-line- text`. `ignore_case` and `literal` (match the pattern as plain text) are
+  optional; `multiline` lets the pattern span lines (`.` matches line breaks). `max_results` caps the
+  rows (default 100, at most 500); `offset` skips that many first rows, as the header says when more
+  exist. Searches the buffered state, so accepted edits not yet on disk are found. VCS, cache,
+  virtualenv and node_modules directories are skipped. Returns a header line and then the rows, or
+  {ok: false, error, hint, path}.
+used_for:
+  - finding where a function, class or string is defined or used
+  - finding every caller before changing a signature
+  - finding files by name or extension
+  - counting matches per file
+not_used_for:
+  - reading a whole file (use contract_read)
+  - replacing text across files
+examples:
+  - input: {pattern: "def resolve_path", glob: "*.py"}
+    output: "# 1 matches in 1 files under .\nworkspace/active_dir.py:251: def resolve_path(cwd, raw):"
+    context: "Locating a definition"
+  - input: {pattern: "TODO", root: "src", ignore_case: true, mode: "count"}
+    output: "# 2 files with matches under src\nsrc/a.py: 2\nsrc/b.py: 1"
+    context: "Counting matches per file"
+  - input: {glob: "tests/**/test_*.py"}
+    output: "# 12 files under .\ntests/test_app.py\n..."
+    context: "Finding files by pattern"
+latency_ms: 50
+compute_class: local
+volatile: true  # buffered state changes between calls: never serve from the tool-result cache
+max_result_size_chars: 24000
+fs_effect: none  # read through the buffer
+requires_credentials: []
+always_available: false
+mcp_server: null
+version: "1.0.0"
+impl: "scigent.tools.workspace.file_tools:contract_search"

@@ -140,7 +140,7 @@ def test_find_golden() -> None:
         "  sub/runner.py::run   function"
     )
     assert r.render_find("nope", [], AT_PKG, kind="class") == (
-        'no node named "nope" (kind class); try a shorter name or code_search'
+        'no node named "nope" (kind class); try a shorter name or contract_search'
     )
 
 

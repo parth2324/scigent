@@ -54,7 +54,7 @@ class RecordingSupervisor:
 
 def _fake_parts(**kw: Any) -> tuple[Any, Any, Any, frozenset[str]]:
     definition = AgentDefinitionSpec(
-        name=f"scigent-w-{kw['brief_id']}", description="d", prompt="WORKERMARK", tools=("Read",)
+        name=f"scigent-w-{kw['brief_id']}", description="d", prompt="WORKERMARK", tools=()
     )
     dispatch = DispatchSpec(
         brief_id=kw["brief_id"],
@@ -67,12 +67,11 @@ def _fake_parts(**kw: Any) -> tuple[Any, Any, Any, frozenset[str]]:
         child_session_id=kw["child_session_id"],
         brief_id=kw["brief_id"],
         tool_gate=None,
-        allowed_builtin_tools=frozenset({"Read"}),
         allowed_mcp_tools=frozenset(),
         dispatch=None,  # type: ignore[arg-type]
         allow_fork_subagent=kw["context"] == "inherit",
     )
-    return definition, dispatch, entry, frozenset({"Read"})
+    return definition, dispatch, entry
 
 
 @pytest.fixture
@@ -415,14 +414,13 @@ def test_fake_db_cas_contract() -> None:
     assert db.finalize_deferred_delegate_outcome("c", **kw) is False
 
 
-def _real_parts(monkeypatch: pytest.MonkeyPatch, *, context: str, meta: bool) -> tuple[Any, Any, Any, Any]:
+def _real_parts(monkeypatch: pytest.MonkeyPatch, *, context: str, meta: bool) -> tuple[Any, Any, Any]:
     """The REAL ``spawn._fanout_child_parts`` with E's / C's builders doubled."""
     import types as _t
 
     from scigent.delegation import agent_defs, spawn
     from scigent.kernel import gates
 
-    monkeypatch.setattr(agent_defs, "persona_builtin_tools", lambda manifest, config: ("Read",))
     monkeypatch.setattr(agent_defs, "prompt_inputs_from_agent", lambda child: None)
     monkeypatch.setattr(
         agent_defs,
@@ -456,20 +454,20 @@ def _real_parts(monkeypatch: pytest.MonkeyPatch, *, context: str, meta: bool) ->
 def test_inherit_brief_dispatches_the_fork_subagent_with_the_persona_directive(monkeypatch: pytest.MonkeyPatch) -> None:
     from scigent.delegation import spawn
 
-    _definition, dispatch, entry, _ = _real_parts(monkeypatch, context="inherit", meta=False)
+    _definition, dispatch, entry = _real_parts(monkeypatch, context="inherit", meta=False)
     assert dispatch.subagent_type == spawn.FORK_SUBAGENT_TYPE == "fork"
     assert dispatch.prompt.startswith("PERSONA-PROMPT") and dispatch.prompt.endswith("THE BRIEF")
     assert entry.allow_fork_subagent is True
-    _definition, fresh, entry, _ = _real_parts(monkeypatch, context="fresh", meta=False)
+    _definition, fresh, entry = _real_parts(monkeypatch, context="fresh", meta=False)
     assert fresh.subagent_type == "scigent-data" and fresh.prompt == "THE BRIEF" and not entry.allow_fork_subagent
 
 
 def test_fanout_child_dispatch_context_is_the_childs_and_request_tool_is_gated(monkeypatch: pytest.MonkeyPatch) -> None:
     from scigent.delegation import spawn
 
-    _d, _s, entry, _ = _real_parts(monkeypatch, context="fresh", meta=True)
+    _d, _s, entry = _real_parts(monkeypatch, context="fresh", meta=True)
     ctx = entry.dispatch.ctx
     assert ctx.run(spawn.resolve_parent_context)["parent_session_id"] == "child-x"
     assert entry.dispatch.run_tool_on_behalf is not None  # request_tool is wired (and gated)
-    _d, _s, entry, _ = _real_parts(monkeypatch, context="fresh", meta=False)
+    _d, _s, entry = _real_parts(monkeypatch, context="fresh", meta=False)
     assert entry.dispatch.run_tool_on_behalf is None  # no meta pair → nothing to run on behalf

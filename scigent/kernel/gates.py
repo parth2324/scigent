@@ -1,18 +1,15 @@
 """Review Gates — layered tool-call review.
 
-Layer 0: builtin write/exec hard gate (d1) — ``build_can_use_tool`` routes the
-         worker's builtin ``Write``/``Edit``/``Bash`` through ``WritePolicy`` /
-         ``command_policy`` when a policy is wired. Deny is absolute.
 Layer 1: ``soul_check`` — fast-fail regex against the hard rules. No LLM call.
 Layer 2: ``review_plan_with_llm`` — reviewer agent (OpenAI gpt-5.6-sol) does
          the full methodology dialog. Returns a structured verdict the kernel
          can act on (green/yellow/red + issues + suggested revisions).
 
-Polarity is not uniform: Layers 0a, 0 and 1 fail CLOSED **on a finding**. Layer 2 fails OPEN on
+Polarity is not uniform: Layer 1 fails CLOSED **on a finding**. Layer 2 fails OPEN on
 reviewer infrastructure failure (see :class:`ReviewerUnavailable`).
 
-The layered design is the L1 spec's intent: Layer 0 is hard containment (the worker
-cannot write outside its sandbox or run a destructive/exfil shell command); the
+Containment of files and the shell is not a gate layer: the worker has no native file or shell
+tool, and the ``contract_*`` tools are judged by :mod:`scigent.workspace.authority`. The
 programmatic soul check catches obvious violations cheaply; the LLM reviewer catches
 subtler methodology issues that need biology context (FDR thresholds, multi-line
 aggregation strategy, cross-validation completeness).
@@ -24,7 +21,6 @@ import asyncio
 import copy
 import json
 import logging
-import os
 import re
 import threading
 from collections.abc import Callable
@@ -32,13 +28,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import replace as _dc_replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from scigent.kernel import command_policy, fuse_scope
-from scigent.kernel.secret_paths import secret_read_denial
-from scigent.kernel.policy_types import ALLOW
 from scigent.kernel.skill_gate import SkillGate, SkillGateBatch
 from scigent.review import (
     Reviewer,
@@ -48,9 +41,6 @@ from scigent.review import (
     ReviewerTruncated,
 )
 from scigent.skills.index import normalize_tool_name as normalize_skill_tool_name
-
-if TYPE_CHECKING:
-    from scigent.kernel.fs_policy import WritePolicy
 
 Verdict = Literal["green", "yellow", "red"]
 # SOFT-2518: the terminal-blocking outcomes that ESCALATE on an unattended wake. A closed set so a
@@ -209,8 +199,8 @@ _BAD_PATTERNS = [
 # THE CALL-SITE TABLE — every soul_check consumer, and what it sees. Keep this closed: a new
 # consumer picks its policy deliberately rather than inheriting one by accident.
 #
-#   gates.py    Layer-0 raw Bash command       ALWAYS   the command IS the artifact
 #   gates.py    Layer-1 CONSEQUENTIAL args     ALWAYS   the args ARE the artifact
+#   workspace/authority.py  contract_bash command  ALWAYS   the command IS the artifact
 #   agent.py    run_conversation entry gate    UNLESS origin=="composed"  (prose, not artifact)
 #
 # and the three texts reaching that entry gate, by origin:
@@ -237,7 +227,7 @@ _BAD_PATTERNS = [
 # the parent's own entry gate saw the HUMAN's turn, not the brief its model then wrote, and
 # `delegate_task` is not CONSEQUENTIAL (agent.py `CONSEQUENTIAL`), so Layer 1 never renders the
 # brief. "The parent's turn was gated" is therefore true and irrelevant — it constrains the ask,
-# not the brief. What actually holds is Layer 0 / Layer 1 on what the child RUNS, plus Layer 2's
+# not the brief. What actually holds is Layer 1 on what the child RUNS, plus Layer 2's
 # methodology review; both read launchers rather than bytes (SOFT-2480). Argue the residual from
 # those, never from the parent's gate.
 TurnOrigin = Literal["human", "composed"]
@@ -557,77 +547,11 @@ _SCIGENT_TOOLS_PREFIX = "mcp__scigent_tools__"
 
 def _normalize_tool_name(tool_name: str) -> str:
     """Strip the in-process ``mcp__scigent_tools__`` prefix so MCP tool calls match the bare
-    CONSEQUENTIAL names. The SDK delivers scigent_tools as ``mcp__scigent_tools__<name>``; built-in
-    tools (Bash/Read/...) and other servers' tools pass through unchanged (CONSEQUENTIAL is a
-    scigent_tools allowlist, so we only collapse the scigent_tools prefix).
+    CONSEQUENTIAL names. The SDK delivers scigent_tools as ``mcp__scigent_tools__<name>``; other
+    servers' tools pass through unchanged (CONSEQUENTIAL is a scigent_tools allowlist, so we only
+    collapse the scigent_tools prefix).
     """
     return tool_name.removeprefix(_SCIGENT_TOOLS_PREFIX)
-
-
-# Layer 0 (d1): the builtin file-write tools and the arg key carrying their target
-# path. NotebookEdit is SDK-disallowed today (decision a) but kept here so the gate
-# governs it defensively if it is ever re-enabled.
-_WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
-_WRITE_PATH_ARG = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
-
-# Layer 0r: every path-bearing builtin is judged by the session's reach (``permissions/access.py``).
-_REACH_PATH_ARG = {**_WRITE_PATH_ARG, "Read": "file_path", "Glob": "path", "Grep": "path"}
-_GLOB_CHARS = re.compile(r"[*?\[{]")
-
-
-def reach_verdict(
-    tool_name: str,
-    args: dict[str, Any],
-    reach: Callable[[str, bool], Any],
-    *,
-    cwd: str | os.PathLike[str] | None,
-    roots: tuple[str | os.PathLike[str], ...] = (),
-) -> tuple[str, str, str] | None:
-    """``(allow|ask|deny, reason, path)`` of a session's ``reach`` over one path-bearing builtin call, or
-    ``None`` for a tool with no paths. Relative paths resolve against ``cwd``; a target inside ``roots``
-    (the write policy's sanctioned roots) is in reach."""
-    if tool_name not in _REACH_PATH_ARG and tool_name != "Bash":
-        return None
-    from scigent.kernel.fs_policy import is_within_any
-
-    write = tool_name in _WRITE_TOOLS
-    result = ("allow", "", "")
-    for raw in _reach_targets(tool_name, args):
-        path = raw if cwd is None or os.path.isabs(raw) else os.path.join(cwd, raw)
-        if roots and is_within_any(path, roots):
-            continue
-        verdict = reach(path, write)
-        if verdict.verdict == "deny":
-            return "deny", verdict.reason, path
-        if verdict.verdict == "ask":
-            result = ("ask", verdict.reason, path)
-    return result
-
-
-def _reach_targets(tool_name: str, args: dict[str, Any]) -> list[str]:
-    """The paths one call touches: its path argument (a search root defaults to ``.``) and, for ``Glob``,
-    the fixed prefix of an absolute pattern; for ``Bash``, the command's path-looking words."""
-    if tool_name == "Bash":
-        command = args.get("command")
-        return list(command_policy.path_arguments(command)) if isinstance(command, str) else []
-    raw = args.get(_REACH_PATH_ARG[tool_name])
-    targets = [raw if isinstance(raw, str) and raw else "."]
-    pattern = args.get("pattern")
-    if tool_name == "Glob" and isinstance(pattern, str) and os.path.isabs(pattern):
-        targets.append(os.path.dirname(pattern[: m.start()]) if (m := _GLOB_CHARS.search(pattern)) else pattern)
-    return targets
-
-# Layer 0a (SOFT-3290): the shell tools that carry a filesystem-reaching STRING the FUSE scope guard
-# judges, and the arg key each one carries it in. The code-dev ``bash`` tool (scigent_tools MCP, a
-# pooled shell; plan 3.3) is a shell door like ``Bash`` and is judged the same way.
-_FUSE_SCOPED_TOOLS = {"Bash": "command", "bash": "command"}
-
-
-# Layer 0s (TL-1): ``secret_read_denial`` (imported above, re-exported for callers) judges a
-# Read/Glob/Grep against the protected secret locations. Its logic and its model-facing refusal both
-# live in :mod:`scigent.kernel.secret_paths`, the one home; on the Claude Code CLI backend the
-# worker's PreToolUse hook calls the same function (Read/Glob/Grep are auto-allowed there, so
-# ``can_use_tool`` — and this gate — never sees them).
 
 
 # SOFT-2516 (removal): the Layer-2 fail-open MARKER. No longer stored anywhere (the per-turn
@@ -680,7 +604,7 @@ def _reset_reviewer_advisory_allowed_counts_for_tests() -> None:
 # permission verdict (``PermissionResultAllow``) has no worker-facing text field, so the advisory rides
 # the tool RESULT instead: ``build_can_use_tool`` parks it by tool_use id (``park_worker_advisory``) and
 # the MCP worker seam appends it to that call's result (``take_worker_advisory``). Only a call whose
-# result never passes through the MCP seam (a provider builtin such as Bash) has no carrier; that drop
+# result never passes through the MCP seam (a foreign MCP tool) has no carrier; that drop
 # is logged and counted here so it stays observable.
 _reviewer_advisory_dropped_counts: dict[str, int] = {}
 
@@ -754,14 +678,14 @@ class GateDecision:
     ``allow`` — may the tool execute? ``message`` — the denial text fed back to the caller (an
     ``is_error`` tool_result on the kernel tool loop; the ``PermissionResultDeny`` message on an
     in-provider loop). ``result_summary`` — a short audit tag the kernel records in
-    ``tool_audit``. SOFT-2470: a gated call is audited by exactly ONE row **from Layers 0/1/2**,
-    whose tag is a COMPOSITE of those layers' outcomes (``"layer0:deny"``, ``"soul:red"``,
+    ``tool_audit``. SOFT-2470: a gated call is audited by exactly ONE row **from Layers 1/2**,
+    whose tag is a COMPOSITE of those layers' outcomes (``"precheck:deny"``, ``"soul:red"``,
     ``"soul:green+reviewer:red"``, ``"soul:green+reviewer:unavailable-timeout"``, …), so both the soul
     and reviewer verdicts survive in a single record — reversing SOFT-1227's two contradicting rows.
     NOT folded in: on the kernel loop an EXECUTED call adds its result row from ``_finish_tool_call``.
     So the invariant is one row per gate VERDICT, not one row per call. ``gate_red`` — the EXPLICIT §6
     skill-failure signal (a soul-red or reviewer-red deny), replacing the kernel's old inference
-    from row shape (``not success and result_summary is None``); yellow / layer0 denies do NOT set it.
+    from row shape (``not success and result_summary is None``); yellow / precheck denies do NOT set it.
     """
 
     allow: bool
@@ -791,8 +715,6 @@ class GateDecision:
     # in-provider callback then waits on the permission broker (``scigent.permissions``). A deny is final
     # and never asks.
     ask: bool = False
-    # Set with ``ask`` for a root's write outside its reach: the path only the user may approve (never a tool grant).
-    ask_path: str = ""
 
 
 def _compose_tag(soul: str | None, reviewer: str | None, *, skill: str | None = None) -> str:
@@ -874,8 +796,8 @@ def _emit_verdict(
 class ToolGate:
     """The single tool-call governance orchestrator — SDK-free, synchronous.
 
-    Composes the layers (Layer 0a FUSE scope guard, Layer 0 builtin write/exec sandbox, Layer 1
-    soul gate on CONSEQUENTIAL calls, Layer 2 gpt-5 reviewer on ``expensive`` calls) and
+    Composes the layers (Layer 1 soul gate on CONSEQUENTIAL calls, Layer 2 gpt-5 reviewer on
+    ``expensive`` calls) and
     returns a :class:`GateDecision`. BOTH
     tool loops use this one implementation:
 
@@ -891,19 +813,8 @@ class ToolGate:
     counts plus unattended advisory metrics) is guarded by a lock, so :meth:`decide_batch` can evaluate a batch in
     parallel — Layers 0/1 are pure functions; only the reviewer layer touches shared state.
 
-    Layer semantics (0/1/2 unchanged from the pre-refactor inline gate):
+    Layer semantics:
 
-    Layer 0 (d1, SOFT-1306): active only when ``write_policy`` is wired. ``Write``/``Edit``/
-    ``NotebookEdit`` → ``write_policy.check_write``; ``Bash`` → ``command_policy.evaluate_bash`` (+ a
-    ``soul_check`` on the command). ``allow``→allow, ``deny``→deny — **two outcomes, no third**. An
-    ``escalate``→audited-allow branch existed until SOFT-2372 step 2; it was generic over *both*
-    Layer-0 producers, so a decision from the **write** path carrying that flag would have been
-    allowed without review too. Read/Glob/Grep + ``mcp__scigent_tools__*`` have no Layer-0 opinion → fall
-    through — except Layer 0s (TL-1, unconditional): a Read/Glob/Grep aimed at a protected secret
-    location (:mod:`scigent.kernel.secret_paths`) is denied as ``layer0:secret-read``.
-    Layer 0r (when ``reach`` is wired): Read/Write/Edit/NotebookEdit/Glob/Grep targets and Bash path
-    arguments outside the session's reach are denied for a delegated child (``layer0:reach-deny``); a
-    root's write there that the write policy does not sanction is an ALLOW with ``ask`` (the user decides).
     Layer 1 (Phase C): CONSEQUENTIAL calls are soul-checked; red→deny; green falls THROUGH to
     Layer 2 (a tool can be both). Layer 2 (SOFT-1172/2471): attended red/yellow verdicts deny, while an
     unattended non-green verdict may proceed only when every issue is advisory. It ALWAYS reviews
@@ -925,7 +836,6 @@ class ToolGate:
         user_message_id: int | None = None,
         bypass_review: bool = False,
         on_gate_dialog: Callable[[ReviewedPlan, str], None] | None = None,
-        write_policy: WritePolicy | None = None,
         max_revise_rounds: int = 3,
         unattended: bool = False,
         budget_policy: Callable[[str, dict[str, Any], int], tuple[str, str]] | None = None,
@@ -935,7 +845,6 @@ class ToolGate:
         skill_gate: SkillGate | None = None,
         tool_precheck: Callable[[str, dict[str, Any]], None] | None = None,
         tool_precondition: Callable[[str, dict[str, Any]], None] | None = None,
-        reach: Callable[[str, bool], Any] | None = None,
     ) -> None:
         self._consequential = consequential
         self._audit = audit
@@ -951,7 +860,6 @@ class ToolGate:
         self._user_message_id = user_message_id
         self._bypass_review = bypass_review
         self._on_gate_dialog = on_gate_dialog
-        self._write_policy = write_policy
         self._max_revise_rounds = max_revise_rounds
         # SOFT-2471 Part C: on an UNATTENDED turn (headless daemon wake, nobody on the callbacks)
         # the reviewer gate blocks only on BLOCKING-severity concerns; an advisory-only non-green
@@ -988,12 +896,10 @@ class ToolGate:
         self._cost_arm = cost_arm
         self._skill_gate = skill_gate
         # Generic fail-closed policy hooks. The precheck runs before every
-        # Layer-0 decision; the consuming precondition runs after the governing
+        # other decision; the consuming precondition runs after the governing
         # manual has been resolved/delivered for this call.
         self._tool_precheck = tool_precheck
         self._tool_precondition = tool_precondition
-        # Layer 0r: ``(path, write) -> AccessVerdict`` of this session's reach (``access.reach_check``).
-        self._reach = reach
 
     def _reviewer_packet_namespaces_locked(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Return request-cached namespaces while the caller holds ``self._lock``.
@@ -1170,9 +1076,8 @@ class ToolGate:
         return None
 
     def decide_batch(self, tool_calls: list[tuple[str, dict[str, Any]]], *, max_workers: int = 8) -> list[GateDecision]:
-        """Evaluate a batch of ``(tool_name, args)`` calls, order-preserving. Layers 0/1 (write/command
-        sandbox + soul) are pure and run **fully in parallel** across the batch — that's the common
-        case (Read/Glob/Grep/Write/Edit/Bash/scigent_tools). The reviewer layer (Layer 2) is **serialized**
+        """Evaluate a batch of ``(tool_name, args)`` calls, order-preserving. Layer 1 (soul) is pure and
+        runs **fully in parallel** across the batch — that's the common case. The reviewer layer (Layer 2) is **serialized**
         by ``self._lock`` — the gpt-5 call runs under it — so 2+ ``expensive`` tools in one batch would
         review one-at-a-time. That's fine in practice: a batch realistically has at most one expensive
         tool, so the lock is effectively uncontended. See SOFT-1915."""
@@ -1183,33 +1088,6 @@ class ToolGate:
         with ThreadPoolExecutor(max_workers=min(len(calls), max_workers), thread_name_prefix="scigent-gate") as ex:
             return list(ex.map(lambda c: self.decide(c[0], c[1], _skill_batch=skill_batch), calls))
 
-    def _reach_verdict(self, tool_name: str, args: dict[str, Any]) -> tuple[str, str, str] | None:
-        policy = self._write_policy
-        if self._reach is None:
-            return None
-        return reach_verdict(
-            tool_name, args, self._reach, cwd=policy.cwd if policy else None, roots=policy.roots if policy else ()
-        )
-
-    def _reach_outcome(
-        self, tool_name: str, args: dict[str, Any], reach: tuple[str, str, str], audit: Callable[..., None] | None
-    ) -> GateDecision:
-        """The audited Layer-0r verdict: a deny, or (a root's write outside its reach) an allow that asks."""
-        verdict, reason, path = reach
-        tag = f"layer0:reach-{verdict}"
-        if audit:
-            audit(
-                tool_name=tool_name,
-                args=args,
-                success=verdict == "ask",
-                error=reason,
-                result_summary=tag,
-                effective_ok=None if verdict == "ask" else False,
-            )
-        if verdict == "ask":
-            return GateDecision(True, reason, tag, ask=True, ask_path=path)
-        return GateDecision(False, reason, tag)
-
     def new_skill_batch(self) -> SkillGateBatch | None:
         """A fresh skill-claim batch for this gate (``None`` when no skill gate is wired). The per-agent
         rotation seam (:class:`AgentSkillBatches`) uses this instead of reaching into the gate."""
@@ -1218,14 +1096,14 @@ class ToolGate:
     def cheap_decide(self, tool_name: str, args: dict[str, Any]) -> GateDecision:
         """The deterministic, side-effect-free subset of :meth:`decide` (wave 2, fan-out PreToolUse).
 
-        Runs the SAME code as :meth:`decide` — tool precheck, dry-run allowlist, Layer 0a FUSE scope, Layer 0 write/command sandbox (+ Bash soul), Layer 1 soul —
+        Runs the SAME code as :meth:`decide` — tool precheck, dry-run allowlist, Layer 1 soul —
         on a shallow view of this gate with every stateful or networked collaborator detached: no
         audit row, no reviewer (Layer 2), no skill claim, no budget/revise counters, no precondition,
         no gate dialog. So it never blocks on the network and never writes, and a later full
         :meth:`decide` for the same call (the ``can_use_tool`` second layer) audits exactly once.
 
-        Used by ``FanoutGate.pre_tool_use``: PreToolUse is the only gate that sees auto-allowed child
-        tools (Read/Glob/Grep, read-only Bash; spike S1c), and S10 forbids awaiting the network there.
+        Used by ``FanoutGate.pre_tool_use``: PreToolUse sees every child call (spike S1c), and S10
+        forbids awaiting the network there.
         """
         view = copy.copy(self)
         view._audit = None
@@ -1280,145 +1158,13 @@ class ToolGate:
                         effective_ok=False,
                     )
                 return GateDecision(False, message, "precheck:deny")
-        # Layer 0s — secret-read guard (TL-1). UNCONDITIONAL, like Layer 0a: protecting the secret
-        # store is not a per-session sandbox choice, and Read/Glob/Grep are not write-policy tools.
-        # This is the door for a worker provider's own builtins (the CLI's PreToolUse hook calls the same
-        # predicate for auto-allowed reads). One tag, so forensics can separate
-        # a secret refusal from a scope or destructive-command refusal.
-        _secret_reason = secret_read_denial(
-            normalized, args, cwd=self._write_policy.cwd if self._write_policy is not None else None
-        )
-        if _secret_reason is not None:
-            if _audit:
-                _audit(
-                    tool_name=normalized,
-                    args=args,
-                    success=False,
-                    error=_secret_reason,
-                    result_summary="layer0:secret-read",
-                    effective_ok=False,
-                )
-            return GateDecision(False, _secret_reason, "layer0:secret-read")
-
-        # Layer 0a — FUSE scope guard (SOFT-3290). ``/dbfs`` is a FUSE mount over object storage; a
-        # ``/``-rooted or mount-enumerating walk can wedge it into unkillable D-state for EVERY lane
-        # on the host, recoverable only by an operator remount. SOFT-2991 scoped the agent's own
-        # file tools (Glob/Grep/Read) inside their implementations; Bash command strings never pass
-        # through those, and live audit rows show specialists walking the mount through that door
-        # under ``layer0:allow``.
-        #
-        # POSITION AND CONDITIONALITY ARE BOTH LOAD-BEARING:
-        #  * BEFORE Layer 0, so the hazard is judged before the write/command sandbox and cannot be
-        #    reached by a shape that sandbox happens to have no opinion on.
-        #  * UNCONDITIONAL on ``write_policy``, unlike Layer 0 itself. This is a cluster-safety
-        #    interlock, not a per-session sandbox: a gate constructed without a write policy must
-        #    not silently run with the mount unguarded.
-        #
-        # The guard decides by STRING ANALYSIS ONLY and fails OPEN on internal analyzer errors — see
-        # :mod:`scigent.kernel.fuse_scope` for why probing the mount to decide is the one thing it must
-        # never do. Constructible nesting-budget exhaustion is a normal DENY, not an exception path.
-        # Its denial carries its own tag so forensics can separate a scope refusal from a destructive-
-        # command refusal.
-        _fuse_name = _normalize_tool_name(tool_name)
-        if _fuse_name in _FUSE_SCOPED_TOOLS:
-            _raw_text = args.get(_FUSE_SCOPED_TOOLS[_fuse_name], "")
-            _raw_text = _raw_text if isinstance(_raw_text, str) else ""
-            _fuse = fuse_scope.evaluate_bash_scope(_raw_text)
-            if not _fuse.allow:
-                if _audit:
-                    _audit(
-                        tool_name=_fuse_name,
-                        args=args,
-                        success=False,
-                        error=_fuse.reason,
-                        result_summary="layer0:fuse-deny",
-                        effective_ok=False,
-                    )
-                return GateDecision(False, _fuse.reason, "layer0:fuse-deny")
-
-        # Layer 0r — the session's reach (``permissions/access.py``). A read or a shell path argument
-        # outside it is refused only for a delegated child (a root keeps reading as before); a write
-        # outside it is refused for a child and asks the user for a root (below, after the write policy).
-        policy_writes = tool_name in _WRITE_TOOLS and self._write_policy is not None
-        reach = None if policy_writes else self._reach_verdict(tool_name, args)
-        if reach is not None and (reach[0] == "deny" or (reach[0] == "ask" and tool_name in _WRITE_TOOLS)):
-            return self._reach_outcome(tool_name, args, reach, _audit)
-
-        # Layer 0 — builtin write/exec hard gate (d1). Active only when a WritePolicy is wired.
-        if self._write_policy is not None:
-            decision = None
-            if tool_name in _WRITE_TOOLS:
-                raw_path = args.get(_WRITE_PATH_ARG[tool_name], "")
-                raw_path = raw_path if isinstance(raw_path, str) else ""
-                decision = self._write_policy.check_write(raw_path)
-                if not decision.allow and self._write_policy.protected(raw_path) is None:
-                    reach = self._reach_verdict(tool_name, args)
-                    if reach is not None and reach[0] != "allow":
-                        return self._reach_outcome(tool_name, args, reach, _audit)
-                    if reach is not None:
-                        decision = ALLOW
-            elif tool_name == "Bash":
-                raw_cmd = args.get("command", "")
-                raw_cmd = raw_cmd if isinstance(raw_cmd, str) else ""
-                # KR-5: a plain (non-recursive) delete by absolute path is allowed inside the
-                # session's sanctioned write roots — the same roots Write/Edit may touch.
-                decision = command_policy.evaluate_bash(
-                    raw_cmd,
-                    allowed_roots=(*self._write_policy.roots, self._write_policy.cwd),
-                )
-                # SOFT-1369(b): methodology hard-rules cover native Bash too — deny a soul-violating
-                # command even when command-safety would allow it (only on the command-policy ALLOW path).
-                if decision is not None and decision.allow:
-                    _bash_soul = soul_check(raw_cmd)
-                    if not _bash_soul.passed:
-                        msg = "; ".join(_bash_soul.issues)
-                        if _audit:
-                            _audit(
-                                tool_name=tool_name,
-                                args=args,
-                                success=False,
-                                error=msg,
-                                result_summary="layer0:soul-deny",
-                                effective_ok=False,
-                            )
-                        return GateDecision(False, msg, "layer0:soul-deny")
-            if decision is not None:
-                if decision.allow:
-                    if _audit:
-                        _audit(
-                            tool_name=tool_name,
-                            args=args,
-                            success=True,
-                            error=None,
-                            result_summary="layer0:allow",
-                            effective_ok=None,
-                        )
-                    return GateDecision(True, "", "layer0:allow")
-                # An `escalate` -> audited-ALLOW branch lived here (SOFT-2372 step 2 removed it).
-                # It was reached from BOTH Layer-0 producers, so any escalating decision — including
-                # one from `WritePolicy.check_write` — became an allow with no review. Layer 0 now
-                # has exactly two outcomes: allow, or deny. A human-in-the-loop channel re-adds an
-                # approval step; it does not re-add an auto-allow.
-                if _audit:
-                    _audit(
-                        tool_name=tool_name,
-                        args=args,
-                        success=False,
-                        error=decision.reason,
-                        result_summary="layer0:deny",
-                        effective_ok=False,
-                    )
-                return GateDecision(False, decision.reason, "layer0:deny")
-            # builtin with no Layer-0 opinion (Read/Glob/Grep) -> fall through to L1/L2.
-
         # Skill precondition — after every hard local safety decision above, before soul/reviewer
         # work. A successful first delivery rides the eventual tool result; fail-open defects
         # contribute a leading audit segment and continue through later gates.
         skill_segment: str | None = None
         present_skill_name: str | None = None
         skill_manual: str = ""
-        # SDK builtins (Read/Glob/Grep/...) and foreign MCP tools keep their existing
-        # ungoverned behavior. Bare lowercase names are kernel-loop SCIGENT tools; the prefixed
+        # Foreign MCP tools keep their existing ungoverned behavior. Bare lowercase names are kernel-loop SCIGENT tools; the prefixed
         # spelling is the same registry over the MCP worker transport.
         _skill_applicable = tool_name.startswith(_SCIGENT_TOOLS_PREFIX) or (
             not tool_name.startswith("mcp__") and normalize_skill_tool_name(normalized) is not None
@@ -1743,7 +1489,6 @@ def build_can_use_tool(
     user_message_id: int | None = None,
     bypass_review: bool = False,
     on_gate_dialog: Callable[[ReviewedPlan, str], None] | None = None,
-    write_policy: WritePolicy | None = None,
     max_revise_rounds: int = 3,
     unattended: bool = False,
     budget_policy: Callable[[str, dict[str, Any], int], tuple[str, str]] | None = None,
@@ -1754,7 +1499,6 @@ def build_can_use_tool(
     tool_batch_precheck: Callable[[list[tuple[str, dict[str, Any]]]], None] | None = None,
     tool_precondition: Callable[[str, dict[str, Any]], None] | None = None,
     permission_broker: Any | None = None,
-    reach: Callable[[str, bool], Any] | None = None,
 ) -> Callable:
     """Return an async ``can_use_tool`` callback for ClaudeSDKClient — a thin adapter over
     :class:`ToolGate`. The gate holds all the layer logic; this shell offloads the (blocking) decision
@@ -1765,7 +1509,6 @@ def build_can_use_tool(
     ``permission_broker`` (throttling plan §D; a ``scigent.permissions.broker.GateBinding``): after a gate
     ALLOW, its mode policy may deny (final) or mark the decision ``ask``; an ``ask`` waits here, inside
     the turn, on the broker's resolution chain (ancestor walk, then the user; 60 minutes, then deny).
-    A root's write outside its reach (``GateDecision.ask_path``) asks only the user, by path.
     ``None`` keeps the gate's verdict as the whole answer.
     """
     from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
@@ -1780,7 +1523,6 @@ def build_can_use_tool(
         user_message_id=user_message_id,
         bypass_review=bypass_review,
         on_gate_dialog=on_gate_dialog,
-        write_policy=write_policy,
         max_revise_rounds=max_revise_rounds,
         unattended=unattended,
         budget_policy=budget_policy,
@@ -1789,7 +1531,6 @@ def build_can_use_tool(
         skill_gate=skill_gate,
         tool_precheck=tool_precheck,
         tool_precondition=tool_precondition,
-        reach=reach,
     )
 
     # Claude Code consults each tool_use separately even when one AssistantMessage proposed a
@@ -1895,10 +1636,7 @@ def build_can_use_tool(
         if decision.ask and permission_broker is None:
             return PermissionResultDeny(message=decision.message or f"{tool_name}: needs the user's approval")
         if decision.ask:
-            if decision.ask_path:
-                outcome = await permission_broker.resolve_outside(tool_name, args, decision.ask_path, _ctx)
-            else:
-                outcome = await permission_broker.resolve(tool_name, args, _ctx)
+            outcome = await permission_broker.resolve(tool_name, args, _ctx)
             if not outcome.allow:
                 return PermissionResultDeny(message=outcome.message, interrupt=bool(outcome.interrupt))
             if outcome.updated_input is not None:
@@ -1910,7 +1648,7 @@ def build_can_use_tool(
         # ``decision.advisory``. ``PermissionResultAllow`` has NO field that reaches the worker as a
         # note (``updated_input`` would corrupt the call), so the advisory rides the tool RESULT: a
         # scigent MCP tool call parks it by tool_use id and the MCP worker seam appends it to that
-        # call's result. A call whose result bypasses the MCP seam (a provider builtin) has no carrier:
+        # call's result. A call whose result bypasses the MCP seam (a foreign MCP tool) has no carrier:
         # log it loud and count it. (No deny is fabricated — the gate's own severity policy already
         # decided this call may proceed.)
         if getattr(decision, "advisory", ""):

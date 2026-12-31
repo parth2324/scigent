@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from scigent.kernel import gates
-from scigent.kernel.fs_policy import WritePolicy
 from scigent.kernel.gates import ReviewedPlan, ToolGate, build_child_tool_gate
 
 
@@ -26,17 +25,6 @@ def _red_review(plan_text: str, tool_name: str = "") -> ReviewedPlan:
         rationale="red",
         original_plan=plan_text,
     )
-
-
-def _layer0_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:
-    root = tmp_path / "sandbox"
-    root.mkdir()
-    gate = ToolGate(
-        consequential=set(),
-        write_policy=WritePolicy(roots=(root.resolve(),), cwd=root.resolve()),
-    )
-    outside = (tmp_path / "elsewhere.txt").resolve()
-    return gate, "Write", {"file_path": str(outside), "content": "x"}
 
 
 def _layer1_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:
@@ -58,7 +46,7 @@ def _layer2_case(tmp_path: Path) -> tuple[ToolGate, str, dict[str, Any]]:
 
 @pytest.mark.parametrize(
     ("build", "layer"),
-    [(_layer0_case, "layer0"), (_layer1_case, "layer1"), (_layer2_case, "layer2-attended-red")],
+    [(_layer1_case, "layer1"), (_layer2_case, "layer2-attended-red")],
 )
 def test_surviving_layers_still_deny(tmp_path: Path, build: Any, layer: str) -> None:
     gate, tool, args = build(tmp_path)

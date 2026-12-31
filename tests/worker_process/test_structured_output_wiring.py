@@ -20,7 +20,7 @@ def _live(**cfg: Any) -> wp.LiveSession:
 def test_structured_output_is_whitelisted_on_the_main_thread_only() -> None:
     live = _live()
     try:
-        live.host_builtins = frozenset({"Read"})  # Q-11 widened tools: other builtins are refused
+        live.host_builtins = frozenset()  # Q-11 widened tools: the host's own CLI tools are refused
         assert live._host_builtin_denied(STRUCTURED_OUTPUT_TOOL, None) is False
         assert live._host_builtin_denied("Write", None) is True
         assert live._host_builtin_denied(STRUCTURED_OUTPUT_TOOL, "agent-1") is True  # subagents: unchanged
@@ -35,7 +35,7 @@ def test_structured_output_is_whitelisted_on_the_main_thread_only() -> None:
 def test_the_pretooluse_trampoline_lets_structured_output_through() -> None:
     live = _live()
     try:
-        live.host_builtins = frozenset({"Read"})
+        live.host_builtins = frozenset()
         live._install(wp.TurnBinding())
 
         async def scenario() -> Any:

@@ -1,14 +1,15 @@
 """Wave 6 E2E: one code-dev session driven end to end on the REAL runtime, no model.
 
-The process runtime (``runtime.get_runtime``) is the real composition (``code_dev.assembly``): the
-buffer registry, the devd daemon registry (writer pools run the flushes, bash pools run a real
-shell), the barrier and one graph per owning root. Session rows live in the sqlite ``StateDB``
-harness; the gateway's startup wiring (``integration.install``) binds the session directory, the
-throttling permission broker and the autonomy mode, and installs the tool backends. Tools are
+The process runtime (``workspace.runtime.get_runtime``) is the real composition: the buffer
+registry, the daemon registry (writer pools run the flushes, bash pools run a real shell), the
+barrier and one graph per owning root (the code layer's runtime index). Session rows live in the
+sqlite ``StateDB`` harness; the gateway's startup wiring (``workspace.integration.install``, then
+``code_dev.integration.install``) wires the access ports and installs the graph and the tool backends; the
+workspace authority asks the throttling permission broker and reads the autonomy mode. Tools are
 resolved from their manifests and called through the worker seam (``mcp_server.execute_and_stub``),
 as the in-process ``scigent_tools`` server calls them. A fake user answers the broker.
 
-Covered: a root with an active dir; ``code_open`` / ``code_find`` / ``code_edit`` / ``code_refactor``
+Covered: a root with an active dir; ``code_open`` / ``code_find`` / ``contract_edit`` / ``code_refactor``
 (dry run, then apply by ``plan_id``); ``bash`` behind the flush barrier; a child spawned into a
 narrowed dir; mode 0 refusing a child; a write outside the active dir refused until the user grants
 a contract; park draining pending flushes before it interrupts.
@@ -30,12 +31,13 @@ import pytest
 import sqlalchemy as sa
 from state.ledger_support import add_session, make_sqlite_state_db
 
-from scigent.code_dev import assembly, session_dir, x4_adapters
+from scigent.code_dev import assembly
 from scigent.code_dev import integration as cdi
-from scigent.code_dev.buffer.registry import Registry
-from scigent.code_dev.interfaces import dir_key
-from scigent.code_dev.runtime import get_runtime, set_runtime
-from scigent.code_dev.workspace.active_dir import make_active_dir
+from scigent.workspace import access, step_mode
+from scigent.workspace import integration as wi
+from scigent.workspace.active_dir import dir_key, make_active_dir, persist_root_dir, validate_root_dir
+from scigent.workspace.buffer.registry import Registry
+from scigent.workspace.runtime import get_runtime, set_runtime
 
 ROOT = "root-session"
 
@@ -112,7 +114,6 @@ def _ancestors(db: Any) -> Callable[[str], list[str]]:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
-    from scigent.permissions import access
     from scigent.permissions.broker import EVT_PERMISSION_REQUESTED, BrokerPorts, PermissionBroker, install_broker
     from scigent.permissions.state import PermissionState
     from scigent.runtime import autonomy
@@ -139,6 +140,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
     modes: dict[str, int | None] = {ROOT: 2}
     monkeypatch.setattr(autonomy, "effective_mode", lambda sid, **_k: modes.get(sid, modes[ROOT]))
+    monkeypatch.setattr(step_mode, "mode_of", lambda sid: modes.get(sid, modes[ROOT]))
     monkeypatch.setattr(access, "_ports", access._Ports())  # noqa: SLF001 - restored after
 
     w: World
@@ -156,19 +158,19 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     config = SimpleNamespace(scigent_home=str(tmp_path / "home"), max_delegation_depth=3)
     prev = set_runtime(None)
     get_runtime(config)  # the real composition, built once with this config
-    cdi.install(db, config=config)
+    wi.install(db, config=config)
+    cdi.install(config=config)
     w = World(repo, outside, db, modes, config, broker)
     w.publish = publish  # type: ignore[attr-defined]
 
-    cdi.persist_root_dir(db, ROOT, cdi.validate_root_dir(str(repo)))
-    assert cdi.attach(ROOT, make_active_dir(str(repo)), config=config) == dir_key(str(repo))
+    persist_root_dir(db, ROOT, validate_root_dir(str(repo)))
+    assert wi.attach(ROOT, make_active_dir(str(repo))) == dir_key(str(repo))
     try:
         yield w
     finally:
-        cdi.shutdown(flush_timeout_s=5.0)
-        assembly.reset_tool_backends()
-        x4_adapters.reset()
-        session_dir.reset()
+        wi.shutdown(flush_timeout_s=5.0)
+        assembly.reset_graph()
+        wi.reset_tools()
         install_broker(None)
         set_runtime(prev)
         db._engine.dispose()  # type: ignore[attr-defined]
@@ -210,7 +212,7 @@ def _commit_in_background(fn: Callable[[], Any], reg: Registry) -> tuple[threadi
 
 
 def _shell_available() -> bool:
-    from scigent.code_dev.devd import shell_discovery
+    from scigent.workspace.daemons import shell_discovery
 
     try:
         return bool(shell_discovery.discover_shell())
@@ -224,19 +226,16 @@ def _shell_available() -> bool:
 
 
 def test_real_runtime_is_composed_and_wired(world: World) -> None:
-    from scigent.tools.code_dev import file_tools
-    from scigent.tools.code_dev import bash_tool
-    from scigent.code_dev.devd import ledger as devd_ledger
-    from scigent.code_dev.devd.registry import DaemonRegistry
-    from scigent.tools.code_dev import tools_edit, tools_read
-    from scigent.tools.code_dev import cd_tool
+    from scigent.tools.code_dev import tools_read
+    from scigent.tools.workspace import bash_tool, edit_tools, file_tools
+    from scigent.workspace import ledger as ws_ledger
+    from scigent.workspace.daemons.registry import DaemonRegistry
 
     rt = get_runtime()
     assert isinstance(rt.daemon_registry, DaemonRegistry)
-    assert devd_ledger.get_barrier() is not None and devd_ledger.get_barrier().ledger is world.reg.ledger
-    for mod in (file_tools, tools_edit, tools_read, bash_tool, cd_tool):
+    assert ws_ledger.get_barrier() is not None and ws_ledger.get_barrier().ledger is world.reg.ledger
+    for mod in (file_tools, edit_tools, tools_read, bash_tool):
         assert not mod.is_stubbed(), mod.__name__
-    assert x4_adapters.is_stubbed() == {"broker": False, "mode": False, "contracts": False}
     assert world.db.get_session(ROOT)["active_dir"] == os.path.normpath(str(world.repo))
     groups = rt.daemon_registry.gauges()["groups"]  # attach is a refcount: one group, no worker
     assert list(groups) == [dir_key(str(world.repo))], groups
@@ -250,7 +249,7 @@ def test_read_edit_and_refactor_through_the_buffer(world: World) -> None:
     found = call(ROOT, "code_find", name="old_name")
     assert isinstance(found, str) and "pkg/core.py::old_name" in found
 
-    edited = call(ROOT, "code_edit", id="pkg/core.py::f", old="old_name() + 1", new="old_name() + 2")
+    edited = call(ROOT, "contract_edit", id="pkg/core.py::f", old="old_name() + 1", new="old_name() + 2")
     assert edited["ok"] is True and edited["flushed"] is True, edited
     assert "return old_name() + 2" in world.text("pkg/core.py")  # acked after flush (Q7)
 
@@ -277,7 +276,7 @@ def test_read_edit_and_refactor_through_the_buffer(world: World) -> None:
 
 def test_stale_plan_id_is_refused(world: World) -> None:
     preview = call(ROOT, "code_refactor", pattern="old_name", replacement="other")
-    assert call(ROOT, "code_edit", id="pkg/util.py::helper", old="old_name()", new="old_name() * 2")["ok"] is True
+    assert call(ROOT, "contract_edit", id="pkg/util.py::helper", old="old_name()", new="old_name() * 2")["ok"] is True
     stale = call(
         ROOT, "code_refactor", pattern="old_name", replacement="other", dry_run=False, plan_id=preview["plan_id"]
     )
@@ -289,10 +288,10 @@ def test_stale_plan_id_is_refused(world: World) -> None:
 def test_bash_waits_for_pending_flushes(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     flushed = _slow_flushes(monkeypatch, world.reg, 0.6)
     t, out = _commit_in_background(
-        lambda: call(ROOT, "code_edit", id="pkg/core.py::f", old="old_name() + 1", new="old_name() + 41"), world.reg
+        lambda: call(ROOT, "contract_edit", id="pkg/core.py::f", old="old_name() + 1", new="old_name() + 41"), world.reg
     )
     started = time.monotonic()
-    shown = call(ROOT, "bash", command="cat pkg/core.py", timeout_ms=60_000, description="show core")
+    shown = call(ROOT, "contract_bash", command="cat pkg/core.py", timeout_ms=60_000, description="show core")
     t.join(30)
     assert isinstance(shown, str) and "old_name() + 41" in shown, shown  # read-your-writes through bash
     assert flushed and flushed[0] <= time.monotonic() and flushed[0] - started < 30
@@ -301,14 +300,18 @@ def test_bash_waits_for_pending_flushes(world: World, monkeypatch: pytest.Monkey
 
 def test_child_in_a_narrowed_dir_and_mode_zero(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     from scigent.delegation import spawn
+    from scigent.delegation.child_contract import ChildContract, ChildContractError
 
     monkeypatch.setattr(spawn, "_delegation_depth", lambda ctx: 0)
     parent_ctx = {"parent_session_id": ROOT}
 
-    child_dir, _parent_dir, refusal = spawn._child_active_dir(parent_ctx, "pkg")  # noqa: SLF001
-    assert refusal is None and child_dir.key == dir_key(str(world.repo / "pkg"))
-    _, _, refused = spawn._child_active_dir(parent_ctx, "../outside")  # noqa: SLF001
-    assert refused is not None and refused["error"] == "OUTSIDE_PARENT_SCOPE"
+    contract = ChildContract.for_child(ROOT, active_dir="pkg")
+    assert contract is not None and contract.active_dir is not None
+    child_dir = contract.active_dir
+    assert child_dir.key == dir_key(str(world.repo / "pkg"))
+    with pytest.raises(ChildContractError) as refused:
+        ChildContract.for_child(ROOT, active_dir="../outside")
+    assert refused.value.code == "OUTSIDE_PARENT_SCOPE"
 
     assert spawn._spawn_gate(parent_ctx, world.config)[1] is None  # noqa: SLF001 - mode 2 may delegate
     kid = world.db.create_session(
@@ -319,17 +322,17 @@ def test_child_in_a_narrowed_dir_and_mode_zero(world: World, monkeypatch: pytest
 
     # The child addresses relative to its own dir and shares the parent's daemon group.
     assert "def f():" in call(kid, "code_open", id="core.py::f")
-    assert call(kid, "code_edit", id="core.py::f", old="+ 1", new="+ 7")["ok"] is True
+    assert call(kid, "contract_edit", id="core.py::f", old="+ 1", new="+ 7")["ok"] is True
     assert "old_name() + 7" in world.text("pkg/core.py")
     assert get_runtime().owning_root(get_runtime().attached(kid)) == dir_key(str(world.repo))
 
     # Above its dir, outside its own reach: denied.
-    up = call(kid, "code_write_file", path="../README.md", text="# clobbered\n")
+    up = call(kid, "contract_write_file", path="../README.md", text="# clobbered\n")
     assert up["ok"] is False and up["error"] == "OUTSIDE_PARENT_SCOPE", up
     assert world.text("README.md").startswith("# Demo")
     # Beyond the parent's reach too: denied outright, no ask.
     _ui(world, allow=True)
-    beyond = call(kid, "code_write_file", path=str(world.outside / "x.py"), text="X = 3\n")
+    beyond = call(kid, "contract_write_file", path=str(world.outside / "x.py"), text="X = 3\n")
     assert beyond["ok"] is False and beyond["error"] == "OUTSIDE_PARENT_SCOPE" and not world.answers, beyond
     _ui(world, allow=None)
 
@@ -340,21 +343,19 @@ def test_child_in_a_narrowed_dir_and_mode_zero(world: World, monkeypatch: pytest
 
 
 def test_write_outside_needs_a_user_contract(world: World) -> None:
-    from scigent.permissions import code_dev as perm
-
     target = world.outside / "x.py"
     _ui(world, allow=None)  # no UI: an ask cannot reach the user
-    refused = call(ROOT, "code_write_file", path=str(target), text="X = 2\n")
+    refused = call(ROOT, "contract_write_file", path=str(target), text="X = 2\n")
     assert refused["ok"] is False and refused["error"] in {"BROKER_DENIED", "ACCESS_CONTRACT_REQUIRED"}, refused
     _ui(world, allow=False)  # the user says no
-    denied = call(ROOT, "code_write_file", path=str(target), text="X = 2\n")
+    denied = call(ROOT, "contract_write_file", path=str(target), text="X = 2\n")
     assert denied["ok"] is False and world.answers and world.answers[-1]["user_only"] is True
     assert target.read_text(encoding="utf-8") == "X = 1\n"
 
-    perm.resolver().grant("session", ROOT, str(world.outside), write=True, granted_by="user")  # the Settings grant
+    access.resolver().grant("session", ROOT, str(world.outside), write=True, granted_by="user")  # the Settings grant
     _ui(world, allow=None)
     asked = len(world.answers)
-    ok = call(ROOT, "code_write_file", path=str(target), text="X = 2\n")
+    ok = call(ROOT, "contract_write_file", path=str(target), text="X = 2\n")
     assert ok["ok"] is True, ok
     assert target.read_text(encoding="utf-8") == "X = 2\n" and len(world.answers) == asked  # no new ask
 
@@ -377,7 +378,7 @@ def test_park_drains_pending_flushes_before_interrupting(world: World, monkeypat
             return True
 
     t, out = _commit_in_background(
-        lambda: call(ROOT, "code_edit", id="pkg/core.py::f", old="+ 1", new="+ 99"), world.reg
+        lambda: call(ROOT, "contract_edit", id="pkg/core.py::f", old="+ 1", new="+ 99"), world.reg
     )
     assert "+ 99" not in world.text("pkg/core.py")  # committed in the buffer, not yet on disk
     result = park.park_session(world.db, ROOT, reason="quota", ports=Ports(), unwind_s=0.1, poll_s=0.01)
@@ -394,7 +395,7 @@ def test_new_root_dir_binding_on_the_real_store(world: World) -> None:
     are refused."""
     from scigent.state.db import SessionDirectoryError
 
-    cdi.persist_root_dir(world.db, ROOT, cdi.validate_root_dir(str(world.repo)))  # idempotent
+    persist_root_dir(world.db, ROOT, validate_root_dir(str(world.repo)))  # idempotent
     with pytest.raises(SessionDirectoryError):
         world.db.bind_root_session_dir(ROOT, str(world.outside))
     kid = world.db.create_session(parent_session_id=ROOT, spawn_kind="delegate")

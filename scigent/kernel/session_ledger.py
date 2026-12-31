@@ -4,9 +4,12 @@ The session ledger (``scigent/state/session_ledger.py``) exists for every sessio
 nothing here creates it. Ledger v2 drives the graph from structured reply envelopes
 (``scigent.kernel.ledger_units``): ideas, questions and contracts. Tool calls and delegations no
 longer become ledger nodes (they live in the Subagents tab), and user asks no longer become
-``goal`` nodes. What stays here is the turn-end workspace scan: each newly seen workspace file
+``goal`` nodes. What stays here is the turn-end workspace record: each newly seen workspace file
 becomes one ``artifact`` node (the Artifacts tab derives from them), parented under the open
-contract when one exists. After a write the deterministic fold pass runs (``plan_ledger_folds`` via
+contract when one exists. Files written through the workspace are learned from its change feed
+(:mod:`scigent.workspace.changes`); the directory walk is the fallback for a session's first record in
+this process, after an external op (a shell or ``fs_effect: external`` tool) whose scope may touch
+the workspace, and when the feed's bounded log overflowed. After a write the deterministic fold pass runs (``plan_ledger_folds`` via
 ``StateDB.apply_ledger_folds``).
 
 The collector is downstream of persistence. It never receives model prose or controls turn success:
@@ -18,8 +21,8 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from collections import Counter
-from collections.abc import Collection
+from collections import Counter, deque
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,8 @@ from scigent.state.session_ledger import (
     ledger_title,
     plan_ledger_folds,
 )
+from scigent.workspace import changes
+from scigent.workspace.active_dir import is_within, realpath
 
 logger = logging.getLogger(__name__)
 
@@ -119,17 +124,123 @@ def scan_workspace_artifacts(root: Path, *, skip_top_dirs: Collection[str] = ())
                     if not prefix and name in skip:
                         continue
                     subdirs.append((Path(entry.path), rel + "/"))
-                elif entry.is_file(follow_symlinks=False):
-                    if os.path.splitext(name)[1].lower() not in ARTIFACT_FILE_EXTS:
-                        continue
-                    if len(_FILE_REF_PREFIX) + len(rel) > MAX_LEDGER_SOURCE_REF_CHARS:
-                        continue
+                elif entry.is_file(follow_symlinks=False) and _is_artifact_rel(rel, skip_top_dirs=()):
                     found.append(rel)
             except OSError:
                 continue
         # Depth-first in sorted order: push in reverse so the smallest name is walked first.
         stack.extend(reversed(subdirs))
     return sorted(found)
+
+
+def _is_artifact_rel(rel: str, *, skip_top_dirs: Collection[str]) -> bool:
+    """The scan's filters for one POSIX relpath: no hidden or ``__pycache__`` component, not under a
+    skipped top-level directory, an artifact suffix, and a ``file:<rel>`` ref within the limit."""
+    parts = rel.split("/")
+    if any(not part or part.startswith(".") or part == "__pycache__" for part in parts):
+        return False
+    if len(parts) > 1 and parts[0] in skip_top_dirs:
+        return False
+    if os.path.splitext(parts[-1])[1].lower() not in ARTIFACT_FILE_EXTS:
+        return False
+    return len(_FILE_REF_PREFIX) + len(rel) <= MAX_LEDGER_SOURCE_REF_CHARS
+
+
+def written_workspace_artifacts(root: Path, paths: Iterable[str], *, skip_top_dirs: Collection[str] = ()) -> list[str]:
+    """Sorted POSIX relpaths of the artifact-like regular files among ``paths`` under ``root``, with the
+    same filters as :func:`scan_workspace_artifacts` (no symlinked file or directory on the way)."""
+    real_root = realpath(os.path.abspath(os.fspath(root)))
+    root_key = os.path.normcase(real_root)
+    found: set[str] = set()
+    for path in paths:
+        try:
+            real = realpath(os.path.abspath(path))
+        except OSError:
+            continue
+        if not is_within(os.path.normcase(real), root_key) or os.path.normcase(real) == root_key:
+            continue
+        rel = real[len(real_root) :].lstrip("\\/").replace(os.sep, "/")
+        if not _is_artifact_rel(rel, skip_top_dirs=skip_top_dirs):
+            continue
+        parts = rel.split("/")
+        hops = [os.path.join(real_root, *parts[: i + 1]) for i in range(len(parts))]
+        try:
+            if any(os.path.islink(h) for h in hops) or not os.path.isfile(hops[-1]):
+                continue
+        except OSError:
+            continue
+        found.add(rel)
+    return sorted(found)
+
+
+class _ChangeLog:
+    """The workspace change feed since each session's last record (bounded, thread-safe)."""
+
+    MAX_CHANGES = 4096
+    MAX_SESSIONS = 4096
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._log: deque[tuple[int, changes.FileChange]] = deque(maxlen=self.MAX_CHANGES)
+        self._seq = 0
+        self._cursors: dict[str, int] = {}
+        self._unsubscribe: Any = None
+
+    def start(self) -> None:
+        """Subscribe to the feed once; idempotent."""
+        with self._lock:
+            if self._unsubscribe is None:
+                self._unsubscribe = changes.subscribe(self._on_change)
+
+    def stop(self) -> None:
+        """Unsubscribe and forget everything (tests)."""
+        with self._lock:
+            unsubscribe, self._unsubscribe = self._unsubscribe, None
+            self._log.clear()
+            self._cursors.clear()
+        if unsubscribe is not None:
+            unsubscribe()
+
+    def _on_change(self, change: changes.FileChange) -> None:
+        with self._lock:
+            self._seq += 1
+            self._log.append((self._seq, change))
+
+    def take(self, session_id: str) -> list[changes.FileChange] | None:
+        """The changes since the session's last call, advancing its cursor; ``None`` when they are not
+        all known (its first call, or the bounded log dropped some), so the caller must walk."""
+        with self._lock:
+            cursor = self._cursors.pop(session_id, None)
+            self._cursors[session_id] = self._seq
+            if len(self._cursors) > self.MAX_SESSIONS:
+                del self._cursors[next(iter(self._cursors))]
+            if cursor is None or (self._log and self._log[0][0] > cursor + 1):
+                return None
+            return [change for seq, change in self._log if seq > cursor]
+
+    def forget(self, session_id: str) -> None:
+        """Make the session's next :meth:`take` return ``None`` (some changes were not recorded)."""
+        with self._lock:
+            self._cursors.pop(session_id, None)
+
+
+_change_log = _ChangeLog()
+
+
+def _needs_walk(seen: list[changes.FileChange] | None, root: Path) -> bool:
+    """Whether the workspace must be walked: unknown changes, or an external op that may touch ``root``."""
+    if seen is None:
+        return True
+    root_key = os.path.normcase(realpath(os.path.abspath(os.fspath(root))))
+    for change in seen:
+        if change.stage != "external":
+            continue
+        if change.path is None:
+            return True
+        scope = os.path.normcase(realpath(os.path.abspath(change.path)))
+        if is_within(scope, root_key) or is_within(root_key, scope):
+            return True
+    return False
 
 
 def _workspace_root(session_id: str) -> Path:
@@ -174,17 +285,29 @@ def _turn_anchor(db: Any, session_id: str, stage: str) -> tuple[int | None, int 
 
 
 def _record_new_files(db: Any, session_id: str, stage: str) -> int:
-    """Turn-end scan: write one ``artifact`` node per newly seen workspace file; return the count."""
+    """Turn-end record: write one ``artifact`` node per newly seen workspace file; return the count."""
     try:
-        rels = scan_workspace_artifacts(_workspace_root(session_id), skip_top_dirs=_child_session_ids(db, session_id))
+        _change_log.start()
+        seen = _change_log.take(session_id)
+        root = _workspace_root(session_id)
+        skip = _child_session_ids(db, session_id)
+        if _needs_walk(seen, root):
+            rels = scan_workspace_artifacts(root, skip_top_dirs=skip)
+        else:
+            written = [c.path for c in seen or () if c.stage == "written" and c.path]
+            rels = written_workspace_artifacts(root, written, skip_top_dirs=skip) if written else []
         if not rels:
             return 0
         refs = [_FILE_REF_PREFIX + rel for rel in rels]
         existing = set(db.ledger_existing_source_refs(session_id, "file", refs))
     except Exception as exc:  # noqa: BLE001 - ledger health must never decide turn success
+        _change_log.forget(session_id)
         _record_failure(session_id, stage, "file_scan", exc)
         return 0
-    missing = [ref for ref in refs if ref not in existing][:FILE_SCAN_MAX_NEW]
+    missing = [ref for ref in refs if ref not in existing]
+    if len(missing) > FILE_SCAN_MAX_NEW:
+        _change_log.forget(session_id)  # the rest are recorded by the next turn's walk
+        missing = missing[:FILE_SCAN_MAX_NEW]
     if not missing:
         return 0
     parent = _open_contract(db, session_id, stage)

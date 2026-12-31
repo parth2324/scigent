@@ -218,7 +218,7 @@ def delegate_task(
         immediately. ``launch_campaign`` (``scigent/tools/campaign.py``) passes ``background=False``.
     active_dir
         The child's fixed active directory, resolved against the parent's; empty inherits it. Bounded
-        by the parent's reach and refused synchronously otherwise (:func:`_child_active_dir`).
+        by the parent's reach and refused synchronously otherwise (:meth:`ChildContract.for_child`).
     contract
         A :class:`ChildContract` argument (``{access: [{path, access}]}``) that narrows the reach the
         child inherits. A code-dev persona child always runs on the fan-out substrate

@@ -52,7 +52,6 @@ __all__ = [
     "compose_child_brief",
     "definition_tool_names",
     "host_agent_definitions",
-    "persona_builtin_tools",
     "prompt_inputs_for_persona",
     "prompt_inputs_from_agent",
     "render_child_runtime_block",
@@ -292,18 +291,8 @@ def _capability(manifest: Any) -> Any:
     return resolve_capability(_child_manifest(manifest))
 
 
-def persona_builtin_tools(manifest: Any, *, config: ScigentConfig) -> tuple[str, ...]:
-    """The persona's builtin Claude Code tools after ``_resolve_child_scope`` /
-    ``_bounded_persona_manifest`` / capability derivation (``claude_code._build_worker_options``).
-    Never contains ``Agent``. Feeds S1c: B's session ``tools`` = {Agent} ∪ union of these."""
-    del config  # the capability profile is config-independent today; kept for the pinned signature
-    return tuple(sorted(set(_capability(manifest).builtins) - _FORBIDDEN_BUILTINS))
-
-
-def definition_tool_names(
-    *, builtins: Iterable[str], scigent_tool_names: Iterable[str], meta: bool, expand: bool = True
-) -> tuple[str, ...]:
-    """A child's full definition tool list: builtins + ``mcp__scigent_tools__*`` names.
+def definition_tool_names(*, scigent_tool_names: Iterable[str], meta: bool, expand: bool = True) -> tuple[str, ...]:
+    """A child's full definition tool list: ``mcp__scigent_tools__*`` names (no native CLI tool).
 
     ``scigent_tool_names`` are the child's scoped ToolSpec names; ``meta`` adds ``find_tools`` /
     ``request_tool`` (the claude_code worker wires them only when the capability grants the meta
@@ -317,7 +306,7 @@ def definition_tool_names(
         names |= set(META_TOOL_NAMES)
     if expand:
         names.add(expand_tool_name)
-    return tuple(sorted(set(builtins))) + tuple(f"{MCP_TOOL_PREFIX}{n}" for n in sorted(names))
+    return tuple(f"{MCP_TOOL_PREFIX}{n}" for n in sorted(names))
 
 
 def _check_tools(tools: Sequence[str], *, delegation_granted: Iterable[str] = ()) -> None:
@@ -372,8 +361,8 @@ def build_agent_definition(
 ) -> AgentDefinitionSpec:
     """Compile one persona (``manifest``; ``None`` = ad-hoc ``delegated_worker``) to a definition.
 
-    ``tools``: the child's full tool-name list (builtins from :func:`persona_builtin_tools` plus
-    ``mcp__scigent_tools__*`` names of its scoped ToolSpecs); never ``Agent``/``delegate_*``/host-only.
+    ``tools``: the child's full tool-name list (``mcp__scigent_tools__*`` names of its scoped ToolSpecs,
+    :func:`definition_tool_names`); never ``Agent``/``delegate_*``/host-only.
     ``prompt``: an already composed prompt (tests / callers that composed it); else composed here from
     ``brief.prompt_inputs`` (per-brief) or :func:`prompt_inputs_for_persona` (``brief=None``).
 
@@ -439,7 +428,7 @@ def host_agent_definitions(
     Keyed by the definition name (``scigent-<persona>``). Prompts are the static L1–L9 snapshot at
     host spawn; the fingerprint uses only ``structural_digest`` (§6.3). ``parent_tools`` (additive)
     are the host's advertised ToolSpecs, from which the ad-hoc worker's MCP tools are derived exactly
-    as ``_resolve_child_scope``'s persona-less path does (empty → builtins only).
+    as ``_resolve_child_scope``'s persona-less path does.
     """
     from scigent.agents.registry import get_agents_registry
     from scigent.kernel import prompt_assembly
@@ -474,7 +463,6 @@ def host_agent_definitions(
         )
         capability = _capability(manifest)
         tools = definition_tool_names(
-            builtins=persona_builtin_tools(manifest, config=config),
             scigent_tool_names=scoped,
             meta=bool(capability.meta),
         )

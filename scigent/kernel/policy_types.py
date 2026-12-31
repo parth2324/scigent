@@ -1,8 +1,7 @@
 """Shared policy-decision result for the containment gate (d1 shared contract).
 
-``Decision`` is the single canonical result type returned by every gate policy —
-``fs_policy.WritePolicy.check_write``, ``command_policy.evaluate_bash``, and the
-``resource_governor`` checks. It is deliberately tiny and frozen so it is cheap to
+``Decision`` is the single canonical result type returned by every containment policy —
+``command_policy.evaluate_bash``, the workspace authority and the ``resource_governor`` checks. It is deliberately tiny and frozen so it is cheap to
 construct in the hot ``can_use_tool`` path and safe to cache.
 
 Per the shared-contracts ruling (spec §5), this module is the **single home** of

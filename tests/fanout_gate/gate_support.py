@@ -72,8 +72,7 @@ def make_rig(
     briefs: tuple[str, ...] = ("b0", "b1"),
     *,
     policy: str = "coordinator",
-    builtins: frozenset[str] = frozenset({"Read", "Write", "Bash"}),
-    mcp: frozenset[str] = frozenset({"probe"}),
+    mcp: frozenset[str] = frozenset({"probe", "contract_read", "contract_write_file", "contract_bash"}),
     host_only: frozenset[str] = frozenset({"host_only_probe"}),
     consequential: frozenset[str] = frozenset({"probe"}),
     run_in_background: bool = True,
@@ -113,7 +112,6 @@ def make_rig(
             child_session_id=sid,
             brief_id=b,
             tool_gate=gate_for_child,
-            allowed_builtin_tools=builtins,
             allowed_mcp_tools=mcp,
             dispatch=DispatchContext(
                 session_id=sid,

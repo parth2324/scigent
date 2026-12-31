@@ -119,7 +119,7 @@ def load_suite(path: str | Path) -> Suite:
     A prompt may reference ``$cwd`` to hand the agent an ABSOLUTE path anchored at the
     harness cwd (repo root, where ``scigent livetest`` runs) — e.g. ``$cwd/livetest/fixtures/d``.
     This is substituted once, at load. It exists because since SOFT-2139 no persona is given a
-    read working directory — a relative Read/Glob/Grep path is rejected outright — so any SOURCE
+    read working directory — a relative file-tool path is rejected outright — so any SOURCE
     file must be named as an absolute path; ``$cwd`` lets a suite express that absolute source path
     portably instead of hardcoding a machine-specific one.
     """

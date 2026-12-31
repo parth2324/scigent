@@ -61,7 +61,7 @@ def _child(brief: str, *, mode: str, probe: Any, audits: list[dict[str, Any]]) -
         name=f"scigent-worker-{brief}",
         description="scigent fan-out child",
         prompt="WORKERMARK you are a delegated scigent child.",
-        tools=("Read", PROBE),
+        tools=(PROBE,),
     )
     ctx = contextvars.copy_context()
     ctx.run(CHILD_MARK.set, sid)
@@ -69,7 +69,6 @@ def _child(brief: str, *, mode: str, probe: Any, audits: list[dict[str, Any]]) -
         child_session_id=sid,
         brief_id=brief,
         tool_gate=ToolGate(consequential=set(), audit=lambda _s=sid, **kw: audits.append({"child": _s, **kw})),
-        allowed_builtin_tools=frozenset({"Read"}),
         allowed_mcp_tools=frozenset({"probe"}),
         dispatch=DispatchContext(
             session_id=sid,
@@ -91,12 +90,11 @@ def _child(brief: str, *, mode: str, probe: Any, audits: list[dict[str, Any]]) -
         dispatch=DispatchSpec(
             brief_id=brief,
             subagent_type=definition.name,
-            prompt=f"CHILD={brief} full brief: read data.txt and probe.",
+            prompt=f"CHILD={brief} full brief: probe.",
             description=f"task {brief}",
             run_in_background=True,
         ),
         gate_entry=entry,
-        builtin_tools=frozenset({"Read"}),
         tool_specs=(probe,),
     )
 
@@ -119,12 +117,12 @@ def _assistant_tool_names(req: MockRequest) -> list[str]:
     ]
 
 
-def _script(api: Any, data_file: Path) -> None:
+def _script(api: Any) -> None:
     def coordinator(req: MockRequest) -> Reply:
         # Fork mode inherits A's history (A's own delegate tool_use): only B's tools count here.
-        called = [t for t in _assistant_tool_names(req) if t in ("Read", "Agent")]
+        called = [t for t in _assistant_tool_names(req) if t in (PROBE, "Agent")]
         if not called:
-            return tool_use(("Read", {"file_path": str(data_file)}))  # must be denied (S1c)
+            return tool_use((PROBE, {"child": "coordinator"}))  # must be denied (S1c)
         if "Agent" not in called:
             rows = list(dict.fromkeys(ROW_RE.findall(req.system_text + "\n" + req.all_text)))
             return tool_use(
@@ -136,7 +134,7 @@ def _script(api: Any, data_file: Path) -> None:
         m = CHILD_RE.search(req.all_text)
         brief = m.group(1) if m else "?"
         if not turn_has_tool_result(req):
-            return tool_use(("Read", {"file_path": str(data_file)}), (PROBE, {"child": brief}))
+            return tool_use((PROBE, {"child": brief}))
         return text(f"RESULT {brief}: DATA-SENTINEL")
 
     def host(req: MockRequest) -> Reply:
@@ -165,7 +163,7 @@ async def test_real_gate_fanout_binds_every_call_to_its_child(
     specs = [_child(f"b{k}", mode=mode, probe=probe, audits=audits) for k in range(n)]
     for s in specs:
         h.store.mint(s.child_session_id)
-    _script(mock_api, h.data)
+    _script(mock_api)
     async with ClaudeSDKClient(h.host_options(specs, mode)) as host:
         host_pid = host._transport._process.pid
         assert "HOST_DONE" in await h.host_turn(host, "please delegate the briefs")
@@ -184,8 +182,6 @@ async def test_real_gate_fanout_binds_every_call_to_its_child(
     coord = [r for r in mock_api.requests() if _is_coordinator(r)]
     coord_results = [tool_result_text(b) for r in coord for b in turn_tool_results(r)]
     assert any(DENY_COORDINATOR in t for t in coord_results), coord_results
-    # S2/S3b: every child saw its full brief, never the tag; its Read returned the file.
+    # S2/S3b: every child saw its full brief, never the tag.
     workers = [r for r in mock_api.requests() if _is_worker(r)]
     assert not any("BRIEF:" in r.all_text for r in workers)
-    results = [tool_result_text(b) for r in workers for b in turn_tool_results(r)]
-    assert sum("DATA-SENTINEL" in t for t in results) == n, results

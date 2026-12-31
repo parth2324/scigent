@@ -36,8 +36,8 @@ semantic_description: >
   tokens}]}`. Pass the ids you want to process_document(path, sections=[...]). Section ids are
   opaque strings the owning format assigns (page ranges like `p3-7` for PDF, sheet ids like `s3`
   for XLSX, `##`-heading slices elsewhere); pass them back verbatim, never invent one.
-  `supported: false` means no extractor is registered for that extension — use Read (text) or
-  view_as_image (images).
+  `supported: false` means no extractor is registered for that extension — use contract_read (text)
+  or view_as_image (images).
   `needs_vision: true` means the file has no usable text layer (a scanned PDF): skip conversion and
   open the pages with view_as_image.
   Cheap for PDF and XLSX ONLY, where it reads metadata (~4 ms) against a multi-second convert.
@@ -54,7 +54,7 @@ used_for:
   - triaging a directory of PDFs and workbooks (as the analyst specialist)
 not_used_for:
   - reading a document's actual contents (that is process_document, with the ids this returns)
-  - plain text, markdown, JSON, CSV, or source code (use Read with a line cap)
+  - plain text, markdown, JSON, CSV, or source code (use contract_read with a line cap)
   - viewing scanned pages, figures, or standalone images (use view_as_image)
   - DOCX, PPTX or HTML, where outlining costs a full extraction (call process_document directly)
   - remote documents over http(s) — paths must be on the local filesystem

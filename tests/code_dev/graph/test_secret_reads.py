@@ -6,20 +6,19 @@ Disk-backed source over a tmp repo; no model calls.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
+from support.workspace_views import fixed_view, stub_authority
 
-from scigent.code_dev import x4_adapters
-from scigent.code_dev.authority import AccessView, Scope
-from scigent.tools.code_dev.file_tools import SECRET_DENIED_CODE
-from scigent.tools.code_dev import tools_read
 from scigent.code_dev.graph.disk_source import DiskTextSource
 from scigent.code_dev.graph.mcp_stdio import GraphReadTools
 from scigent.code_dev.graph.service import GraphService
-from scigent.tools.code_dev.tools_read import GraphReader
 from scigent.kernel.secret_paths import SECRET_DENIED
+from scigent.tools.code_dev import tools_read
+from scigent.tools.code_dev.tools_read import GraphReader
+from scigent.tools.workspace.file_tools import SECRET_DENIED_CODE
+from scigent.workspace.authority import AccessView
 
 SID = "sess_graph_secret"
 SENTINEL = "sk-SENTINEL-graph-leak"
@@ -29,10 +28,9 @@ SENTINEL = "sk-SENTINEL-graph-leak"
 def _clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path / "scigent_home"))
     monkeypatch.setenv("SCIGENT_CLAUDE_CONFIG_DIR", str(tmp_path / "claude_cfg"))
-    x4_adapters.reset()
+    stub_authority(monkeypatch)
     tools_read.reset()
     yield
-    x4_adapters.reset()
     tools_read.reset()
 
 
@@ -61,7 +59,7 @@ class _Backend:
 
 def _wire(root: str) -> None:
     src = DiskTextSource()
-    view = AccessView(SID, os.path.normpath(root), Scope.over(os.path.normpath(root)))
+    view = fixed_view(SID, root)
     tools_read.install(backend=_Backend(view, GraphService(root, src), src), session_id=lambda: SID)
 
 

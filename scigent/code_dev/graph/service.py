@@ -54,26 +54,15 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from scigent.code_dev.buffer.types import (
-    GLOBAL_SEGMENT,
-    SEP,
-    ChangeEvent,
-    FileSnapshot,
-    Unbufferable,
-    region_id,
-)
 from scigent.code_dev.graph.extract import RegionFacts, extract_region, is_python_path
-from scigent.code_dev.graph.ids import NESTED_SEP, ROOT_DIR_ID, IdError, IdKind, from_region_id, parse
 from scigent.code_dev.graph.model import (
     Edge,
     FileRecord,
     GraphSnapshot,
     Kind,
     Node,
-    RegionRef,
     Rel,
     TextSource,
-    content_gen,
 )
 from scigent.code_dev.graph.resolve import (
     FileFacts,
@@ -83,6 +72,25 @@ from scigent.code_dev.graph.resolve import (
     Resolver,
     affected_files,
     region_lines,
+)
+from scigent.workspace.buffer.ids import (
+    NESTED_SEP,
+    ROOT_DIR_ID,
+    GraphRefError,
+    IdError,
+    IdKind,
+    RegionRef,
+    content_gen,
+    from_region_id,
+    parse,
+)
+from scigent.workspace.buffer.types import (
+    GLOBAL_SEGMENT,
+    SEP,
+    ChangeEvent,
+    FileSnapshot,
+    Unbufferable,
+    region_id,
 )
 
 __all__ = [
@@ -131,15 +139,6 @@ def _gc_paused():
 # --------------------------------------------------------------------------------------------
 # Public helpers and results
 # --------------------------------------------------------------------------------------------
-
-
-class GraphRefError(LookupError):
-    """An id the graph cannot resolve. ``reason``: ``not_found``, ``not_region``, ``bad_id``."""
-
-    def __init__(self, node_id: str, reason: str, message: str = "") -> None:
-        super().__init__(message or f"{reason}: {node_id}")
-        self.node_id = node_id
-        self.reason = reason
 
 
 @dataclass(frozen=True, slots=True)

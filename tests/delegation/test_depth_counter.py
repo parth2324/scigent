@@ -276,7 +276,6 @@ def test_fanout_child_parts_carry_the_grant_and_one_depth(monkeypatch: pytest.Mo
         captured["granted"] = tuple(delegation_granted)
         return SimpleNamespace(name="scigent-data", prompt="P", tools=tools)
 
-    monkeypatch.setattr(agent_defs, "persona_builtin_tools", lambda manifest, config: ("Read",))
     monkeypatch.setattr(agent_defs, "prompt_inputs_from_agent", lambda child: None)
     monkeypatch.setattr(agent_defs, "build_agent_definition", build)
     monkeypatch.setattr(gates, "build_child_tool_gate", lambda child, **kw: SimpleNamespace(decide=None))
@@ -297,7 +296,7 @@ def test_fanout_child_parts_carry_the_grant_and_one_depth(monkeypatch: pytest.Mo
         "child_agent_id": "data",
         "delegation_granted": ["delegate_task"],
     }
-    definition, _dispatch, entry, _ = spawn._fanout_child_parts(
+    definition, _dispatch, entry = spawn._fanout_child_parts(
         child=_Child(), scope=scope, config=SimpleNamespace(delegate_child_timeout_s=60), brief_id="b",
         child_session_id="g", dispatch_prompt="BRIEF", description="d", context="fresh",
         run_in_background=True, bounded=8, brief_row_id=None, tree_deadline=None, depth=2,

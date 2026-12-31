@@ -19,8 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from scigent.code_dev.buffer.segment_py import segment
-from scigent.code_dev.buffer.types import FileSnapshot, RegionId, RegionView, Segment, region_id
 from scigent.code_dev.graph import extract as ex
 from scigent.code_dev.graph.extract import (
     DefFact,
@@ -31,6 +29,8 @@ from scigent.code_dev.graph.extract import (
     extract_region,
     extract_snapshot,
 )
+from scigent.workspace.buffer.segment_py import segment
+from scigent.workspace.buffer.types import FileSnapshot, RegionId, RegionView, Segment, region_id
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -325,7 +325,7 @@ def test_line_endings_and_indented_input_agree() -> None:
 
 def test_never_raises_on_mangled_source() -> None:
     rng = random.Random(20261224)
-    base = FUNC + (REPO / "scigent" / "code_dev" / "graph" / "ids.py").read_text(encoding="utf-8")
+    base = FUNC + (REPO / "scigent" / "workspace" / "buffer" / "ids.py").read_text(encoding="utf-8")
     alphabet = "()[]{}'\"\\#:=\n\t @"
     for _ in range(150):
         chars = list(base[: rng.randrange(1, len(base))])
@@ -422,7 +422,7 @@ def test_non_python_and_markdown_give_empty_facts() -> None:
 # oracle: a focused slice of the repo against ast (imports, defs, bases) and symtable (locals)
 # --------------------------------------------------------------------------------------------
 
-ORACLE_DIRS = ("scigent/code_dev", "scigent/tool_cache")
+ORACLE_DIRS = ("scigent/code_dev", "scigent/workspace", "scigent/tool_cache")
 
 
 def _oracle_files() -> list[Path]:

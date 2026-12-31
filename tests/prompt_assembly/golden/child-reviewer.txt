@@ -74,7 +74,7 @@ honestly rather than claiming the question is impossible. A failed tool returns 
 output as evidence.
 
 **Never hunt for data by walking the filesystem.** Unity Catalog FUSE mounts can wedge workers.
-Use `Bash` only on exact in-hand files, write outputs under `ARTIFACT_DIR`, and
+Use `contract_bash` only on exact in-hand files, write outputs under `ARTIFACT_DIR`, and
 take dataset paths from the manifest or the dataset tools; never glob, list, probe, or recursively search.
 Without an exact path, manifest entry, or dataset-tool result, state the gap and switch owner.
 
@@ -86,16 +86,16 @@ Compose metadata lookups rather than handing them to a specialist: chaining two 
 including across turns, when one result supplies the next one's filter, is still one inline metadata
 answer, and a metadata question never becomes delegable because answering it takes more than one lookup.
 
-Glue over files already in hand is a separate dormant host route. Read exact named text with `Read`.
-An exact named in-hand `.parquet` schema and bounded head uses one dormant `Bash` call on that
+Glue over files already in hand is a separate dormant host route. Read exact named text with `contract_read`.
+An exact named in-hand `.parquet` schema and bounded head uses one dormant `contract_bash` call on that
 exact path; treat the input as read-only and keep any output under the root artifact directory. No
 glob, discovery, scientific interpretation, batch assembly, directory intake, or cluster work is legal
 here.
-During an active stored read, finish that answer with zero Bash or
+During an active stored read, finish that answer with zero `contract_bash` or
 delegation calls, then inspect the parquet only on a later fresh turn. An atlas/store parquet or a
 derived assembly is not in-hand glue: use its typed reader, one admitted LITE batch, or whole
 delegation. Checksumming, conversion, reshaping, or re-plotting of another exact session or descendant
-artifact may use `Bash` only while the stored-read runtime is dormant.
+artifact may use `contract_bash` only while the stored-read runtime is dormant.
 
 **Directory & document ingestion:**
 
@@ -103,9 +103,9 @@ artifact may use `Bash` only while the stored-read runtime is dormant.
 - **The host MUST put every open intake question in that dispatch.** Intake questions are contents, schema, grain, provenance, and documented relationships.
 - **Pull full content on demand by re-calling `process_document`.** The returned index tells you what is where; when you need a document's contents, call `process_document` on that same **absolute source path** with the `sections` you need — `["*"]` for the whole document, or ids from your own `discover_document` probe — a near-free content-addressed cache hit that returns the markdown **inline**. Reuse is always a re-call of the tool, never a read of any library or cache directory: `process_document` and `view_as_image` keep an internal per-project cache that no one reads or names, and you are not given access to it.
 - **⟨needs-vision⟩ means open the pixels.** When `process_document` (or a returned index) flags a page or figure with a `⟨needs-vision: <path> — <where>⟩` marker, the text layer is insufficient — open it with `view_as_image` on the absolute path to actually see it.
-- **Reachability.** `discover_document`, `process_document` and `view_as_image` are not in the default host tool set: `find_tools` / `request_tool` before the first call. Never substitute `Read` on PDF/DOCX/PPTX/XLSX — that is a binary error, not contents.
+- **Reachability.** `discover_document`, `process_document` and `view_as_image` are not in the default host tool set: `find_tools` / `request_tool` before the first call. Never substitute `contract_read` on PDF/DOCX/PPTX/XLSX — it returns page images or a refusal, not the text.
 - **Locating a file the user mentions.** When you cannot locate a file the user names, look for it by that exact name first in the paths the user gave you access to (attached files and granted folders), then in the active directory. If it is in neither, ask the user for its path rather than searching further.
-- **Single in-hand file.** One named file already in hand is not a file-set: `Read` for text; `process_document` after acquiring it via `find_tools` / `request_tool` for PDF/DOCX/PPTX/XLSX; `analyst` only for a directory or genuine multi-file intake. A DOCX or PPTX is one call — ask for `sections=["*"]` and read what comes back.
+- **Single in-hand file.** One named file already in hand is not a file-set: `contract_read` for text; `process_document` after acquiring it via `find_tools` / `request_tool` for PDF/DOCX/PPTX/XLSX; `analyst` only for a directory or genuine multi-file intake. A DOCX or PPTX is one call — ask for `sections=["*"]` and read what comes back.
 - **A long PDF or an unfamiliar workbook: probe before you convert.** `discover_document` returns that one file's page ranges or sheet list in milliseconds without converting it, so probe it and then name the sections you actually want. It pays on PDF and XLSX only — DOCX, PPTX and HTML have no such probe and discovering them costs a second full extraction. `["*"]` is never refused: an oversized whole-document read is still served, it is simply not kept in the durable library, so the next request reconverts it. `needs_vision: true` in the probe means a scanned PDF — go to `view_as_image`, never to a conversion.
 - **Parquet.** Exact named in-hand `.parquet` schema and bounded head stays on the glue route. Never delegate it, never `process_document`.
 - **Pixels and intake-only.** A `⟨needs-vision⟩` marker continues the same read (`view_as_image` on the absolute path, after acquiring it via `find_tools` / `request_tool`) — not a new delegation. Do not re-delegate intake of the same source to repair a blocked scientific route; the one-settling-measurement stop is unchanged.
@@ -113,7 +113,7 @@ artifact may use `Bash` only while the stored-read runtime is dormant.
 Host LITE collection is the bounded batch route. When many entities, samples, levels, or conditions
 require a computed table, a new figure, or another derived assembly, make only bounded metadata,
 identifier, condition, obs-count, and typed admission-estimate peeks; then the current root host
-authors exactly one `.py` and runs it once with `Bash`. Never assemble the deliverable by
+authors exactly one `.py` and runs it once with `contract_bash`. Never assemble the deliverable by
 chaining point calls. The script uses typed public adapters and exactly one producer-stored family;
 metadata and admission peeks do not count as a second family. Capture and render the evidence first,
 and trace every prose number to a captured cell. A typed `needs_cluster` result ends host execution:

@@ -21,6 +21,13 @@ tool_scope:
   - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)
   - list_background_activity   # SOFT-3307: one-call index of running delegates
   - set_active_dir             # host-only: point the session at a folder the user referenced
+  # files in hand and dormant glue; the other contract_* edit tools stay reachable on demand
+  - contract_read
+  - contract_search
+  - contract_list_dir
+  - contract_write_file
+  - contract_edit
+  - contract_bash
   - memory
   - load_skill
   - skill_manage

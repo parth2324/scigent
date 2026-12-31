@@ -1,4 +1,4 @@
-"""Map each capability profile to the built-in and meta tools it may use."""
+"""Map each capability profile to the meta tools it may use; no profile grants a native CLI tool."""
 
 from __future__ import annotations
 from dataclasses import dataclass
@@ -7,20 +7,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # avoid an agents <-> agents.registry import cycle; type-level only
     from scigent.agents.registry import AgentManifest
 PROFILES: tuple[str, ...] = ('orchestrator', 'analyst', 'retrieval', 'inert', 'code_dev')
-READ_BUILTINS: tuple[str, ...] = ('Read', 'Glob', 'Grep')
-WRITE_BUILTINS: tuple[str, ...] = ('Write', 'Edit', 'Bash')
-ALL_BUILTINS: tuple[str, ...] = READ_BUILTINS + WRITE_BUILTINS
+NATIVE_TOOLS: tuple[str, ...] = ('Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Glob', 'Grep', 'LS', 'Bash', 'PowerShell', 'KillShell', 'KillBash', 'BashOutput')
 META_TOOL_NAMES: frozenset[str] = frozenset({'find_tools', 'request_tool'})
 EXEMPT_TOOL_NAMES: frozenset[str] = frozenset({'expand_tool_result'})
 HOST_ONLY_TOOL_NAMES: frozenset[str] = frozenset({'set_active_dir'})
-DENIED_SDK_TOOLS: tuple[str, ...] = ('WebFetch', 'WebSearch', 'Agent', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', 'NotebookEdit')
-_PROFILE_BUILTINS: dict[str, frozenset[str]] = {
-    'orchestrator': frozenset(ALL_BUILTINS),
-    'analyst': frozenset(ALL_BUILTINS),
-    'retrieval': frozenset(),
-    'inert': frozenset(),
-    'code_dev': frozenset(),
-}
+DENIED_SDK_TOOLS: tuple[str, ...] = ('WebFetch', 'WebSearch', 'Agent', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite', 'ToolSearch', *NATIVE_TOOLS)
 _PROFILE_META: dict[str, bool] = {
     'orchestrator': True,
     'analyst': False,
@@ -39,14 +30,6 @@ class Namespace(str, Enum):
     UNKNOWN = 'unknown'
 
 
-def profile_builtins(profile: str) -> frozenset[str]:
-    """Return the built-in tools a profile grants."""
-    try:
-        return _PROFILE_BUILTINS[profile]
-    except KeyError:
-        raise ValueError(f'Unknown capability profile {profile!r}: expected one of {PROFILES} (closed taxonomy).') from None
-
-
 def profile_grants_meta(profile: str) -> bool:
     """Return whether a profile may use find_tools and request_tool."""
     try:
@@ -61,9 +44,7 @@ def profile_grants_meta(profile: str) -> bool:
 class Capability:
     """The resolved tool permissions for one agent."""
     profile: str
-    builtins: frozenset[str]
     meta: bool
-    denied_builtins: frozenset[str]
     denied_sdk: frozenset[str]
     adhoc_allowlist: frozenset[str] | None
 
@@ -73,7 +54,7 @@ class Capability:
             return Namespace.INTERNAL
         if tool_name in META_TOOL_NAMES:
             return Namespace.META
-        if tool_name in ALL_BUILTINS:
+        if tool_name in NATIVE_TOOLS:
             return Namespace.BUILTIN
         if self.adhoc_allowlist is not None and tool_name in self.adhoc_allowlist:
             return Namespace.REGISTRY
@@ -88,8 +69,6 @@ class Capability:
             return True
         if namespace is Namespace.META:
             return self.meta
-        if namespace is Namespace.BUILTIN:
-            return tool_name in self.builtins
         if namespace is Namespace.REGISTRY:
             return True
         return False
@@ -100,18 +79,17 @@ class CapabilityDeclarationError(ValueError):
 
 
 def unsatisfied_declarations(manifest: AgentManifest, *, shipped_tool_names: frozenset[str], supplied_tool_names: frozenset[str]=frozenset()) -> tuple[str, ...]:
-    """Return the declared tool names that no shipped, built-in or supplied tool backs."""
+    """Return the declared tool names that no shipped or supplied tool backs."""
     if manifest.tool_scope == ['*']:
         return ()
     declared = [name for name in manifest.tool_scope if name != '*']
-    granted_builtins = profile_builtins(manifest.capability_profile)
     missing: list[str] = []
     seen: set[str] = set()
     for name in declared:
         if name in seen:
             continue
         seen.add(name)
-        if (name in shipped_tool_names) or (name in granted_builtins) or (name in supplied_tool_names):
+        if name in shipped_tool_names or name in supplied_tool_names:
             continue
         missing.append(name)
     return tuple(missing)
@@ -130,6 +108,5 @@ def resolve_capability(manifest: AgentManifest | None, *, policy: str | None=Non
         if policy is None:
             raise ValueError(f'manifest-less agent must declare its capability explicitly via policy=...; valid profiles: {PROFILES}.')
         profile = policy
-    builtins = profile_builtins(profile)
     meta = profile_grants_meta(profile)
-    return Capability(profile=profile, builtins=builtins, meta=meta, denied_builtins=frozenset(ALL_BUILTINS) - builtins, denied_sdk=frozenset(DENIED_SDK_TOOLS), adhoc_allowlist=frozenset(adhoc_allowlist) if adhoc_allowlist is not None else None)
+    return Capability(profile=profile, meta=meta, denied_sdk=frozenset(DENIED_SDK_TOOLS), adhoc_allowlist=frozenset(adhoc_allowlist) if adhoc_allowlist is not None else None)

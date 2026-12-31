@@ -15,13 +15,13 @@ semantic_description: >
   arguments, `dry_run: false` and that `plan_id`; if any matched code changed since the preview the
   call is refused as STALE (preview again). Applying is all-or-nothing across files. Files outside
   your directory or that are not text are listed as skipped and never written. `max_matches`
-  (default 500) caps the matches. To only search, use code_search.
+  (default 500) caps the matches. To only search, use contract_search.
 used_for:
   - renaming a function, variable or import across files
   - mechanical changes repeated in many places
 not_used_for:
-  - searching without replacing (use code_search)
-  - a change to one function (use code_edit)
+  - searching without replacing (use contract_search)
+  - a change to one function (use contract_edit)
 examples:
   - input: {pattern: "\\bold_name\\(", replacement: "new_name(", scope: "src"}
     output: '{ok: true, dry_run: true, plan_id: "9c1e0f2ab34d5e67", matches: 6, files: [{path: "src/a.py", matches: 2, regions: {"src/a.py::run": 2}}], diff: "..."}'

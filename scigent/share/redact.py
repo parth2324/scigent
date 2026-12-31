@@ -42,9 +42,9 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from scigent.code_dev.workspace.active_dir import OUTSIDE_SHARE_PREFIX, relativize_for_share
 from scigent.share.contract import RedactionPolicy
 from scigent.telemetry.redact import redact_secrets
+from scigent.workspace.active_dir import OUTSIDE_SHARE_PREFIX, relativize_for_share
 
 if TYPE_CHECKING:
     from typing import Protocol

@@ -53,9 +53,9 @@ from scigent.tools.registry import get_tools_registry
 
 if TYPE_CHECKING:
     from scigent.agents.registry import AgentManifest
-    from scigent.code_dev.interfaces import ActiveDir
     from scigent.kernel.agent import SteerOutcome
     from scigent.state.db import StateDB
+    from scigent.workspace.active_dir import ActiveDir
 
 logger = logging.getLogger(__name__)
 
@@ -268,11 +268,8 @@ def _bounded_delegate_manifest(persona: str) -> AgentManifest:
     * ``name`` carries the stored persona so the manifest and ``active_agent_id`` match, which is what
       ``ScigentAgent.__init__`` asks of an explicitly-passed manifest.
     * ``capability_profile="inert"`` (SOFT-2400) is now an EXPLICIT argument, not left to ride a
-      default. This manifest exists to CONTAIN, yet until this field a resumed delegate still
-      received all six kernel file builtins plus the meta pair from ``ScigentAgent``'s unconditional
-      post-narrowing append — the field makes the "CONTAINS" claim above true once Tasks 4-6 wire
-      ``capability_policy.resolve_capability`` into that append; ``inert`` grants no builtins and no
-      meta pair, matching the empty ``tool_scope``/``tool_reachable`` this manifest already declares.
+      default. This manifest exists to CONTAIN: ``inert`` grants no meta pair, matching the empty
+      ``tool_scope``/``tool_reachable`` this manifest already declares.
     """
     from scigent.agents.registry import AgentManifest  # runtime import: module-level is TYPE_CHECKING-only
 
@@ -913,11 +910,14 @@ class ScigentGateway:
             },
         )
         self._wire_worker_processes(gateway_owner_generation)
-        # Code-dev plan I6: session directories read/persist through this State DB, the broker's
-        # code-dev binding gets ``active_dir_of``, and leftover ``dev_bash`` shells are reaped.
+        # The workspace lifecycle: the access resolver's session ports read this State DB's rows and leftover
+        # workspace shells are reaped; then the code layer installs its graph and the tool backends.
         from scigent.code_dev import integration as code_dev_integration
+        from scigent.workspace import integration as workspace_integration
 
-        code_dev_integration.install(self._state_db, config=self.config, owner_generation=str(gateway_owner_generation))
+        generation = str(gateway_owner_generation)
+        workspace_integration.install(self._state_db, config=self.config, owner_generation=generation)
+        code_dev_integration.install(config=self.config)
         # Containment d6.A (SOFT-1360): resolve the install's access scope once (role
         # today; per-user entitlements later) and filter every registry surface through
         # the exposure layer, so a `user` session never even SEES a developer-only
@@ -1271,8 +1271,8 @@ class ScigentGateway:
             persona = row.get("active_agent_id")
             spawn_kind = row.get("spawn_kind")
         persona, manifest = self._effective_persona(persona, spawn_kind=spawn_kind, session_id=session_id)
-        # Code-dev plan I6: validate a new root's directory BEFORE anything is created.
-        new_root_dir = self._code_dev_root_dir(ctx, session_id=session_id, manifest=manifest)
+        # Validate a new root's directory BEFORE anything is created.
+        new_root_dir = self._new_root_dir(ctx, session_id=session_id, manifest=manifest)
         # SOFT-2378 + SOFT-2464 (durable): RESTORE a cold-rehydrated delegate's spawn-time runtime state
         # from the persisted ``delegate_runtime`` blob, instead of the fail-closed defaults. NULL blob
         # (legacy / non-delegate row) → runtime is None → nothing changes, SOFT-2364's empty-grant
@@ -1373,73 +1373,55 @@ class ScigentGateway:
                         session_id,
                         cap,
                     )
-        self._code_dev_bind(agent.session_id, manifest=manifest, row=row, new_root_dir=new_root_dir)
+        if new_root_dir is not None:
+            from scigent.workspace.active_dir import persist_root_dir
+
+            persist_root_dir(self._state_db, agent.session_id, new_root_dir)
         return agent
 
-    # ---------- code-dev sessions (plan I6) ----------
+    # ---------- session directories ----------
 
-    def _code_dev_root_dir(
+    def _new_root_dir(
         self, ctx: GatewayContext, *, session_id: str | None, manifest: AgentManifest | None
     ) -> ActiveDir | None:
         """The validated starting directory of a NEW root, else ``None``; refuses (``ActiveDirError``) a
         code-dev root without one, a directory on a resume, and a store that cannot persist it."""
         from scigent.code_dev import integration as cdi
+        from scigent.workspace import active_dir as ws
 
         if session_id is not None:
             if ctx.active_dir is not None:
-                raise cdi.ActiveDirError(
-                    cdi.ACTIVE_DIR_UNEXPECTED, "active_dir is valid only when creating a new session"
-                )
+                raise ws.ActiveDirError(ws.ACTIVE_DIR_UNEXPECTED, "active_dir is valid only when creating a new session")
             return None
         if ctx.active_dir is None and not cdi.is_code_dev_manifest(manifest):
             return None
-        active_dir = cdi.validate_root_dir(ctx.active_dir)
-        if not cdi.can_persist(self._state_db):
-            raise cdi.ActiveDirError(cdi.ACTIVE_DIR_NOT_SAVED, "This install cannot store session directories yet.")
+        active_dir = ws.validate_root_dir(ctx.active_dir)
+        if not ws.can_persist(self._state_db):
+            raise ws.ActiveDirError(ws.ACTIVE_DIR_NOT_SAVED, "This install cannot store session directories yet.")
         return active_dir
 
-    def _code_dev_bind(
-        self,
-        session_id: str,
-        *,
-        manifest: AgentManifest | None,
-        row: Mapping[str, Any] | None,
-        new_root_dir: ActiveDir | None,
-    ) -> None:
-        """Persist a new root's directory, then attach a code-dev persona's session (refcount only)."""
-        from scigent.code_dev import integration as cdi
-
-        if new_root_dir is not None:
-            cdi.persist_root_dir(self._state_db, session_id, new_root_dir)
-        if not cdi.is_code_dev_manifest(manifest):
-            return
-        if new_root_dir is not None:
-            cdi.attach(session_id, new_root_dir, config=self.config)
-        elif row is not None:
-            cdi.attach_row(session_id, row, config=self.config)
-
     @staticmethod
-    def _code_dev_detach(session_id: str | None) -> None:
-        """Lifecycle hook -> drop the session's hold on its code-dev daemon group. Never raises."""
-        from scigent.code_dev import integration as cdi
+    def _workspace_detach(session_id: str | None) -> None:
+        """Lifecycle hook -> drop the session's hold on its workspace daemon group. Never raises."""
+        from scigent.workspace import integration
 
-        cdi.detach(session_id)
+        integration.detach(session_id)
 
     def set_active_dir(self, session_id: str, path: str) -> str:
         """User-driven change of a session's active directory; returns the stored logical path (refused
         mid-turn with ``SessionBusyError``, for an unusable directory with ``ActiveDirError``)."""
-        from scigent.code_dev import integration as cdi
+        from scigent.workspace.active_dir import move_session, validate_root_dir
 
         if self._state_db.get_session(session_id) is None:
             raise SessionNotFoundError(session_id)
-        new_dir = cdi.validate_root_dir(path)
+        new_dir = validate_root_dir(path)
         lock = self.lock_for(session_id)
         if not lock.acquire(blocking=False):
             raise SessionBusyError(session_id)
         try:
             if self.has_active_ingress(session_id):
                 raise SessionBusyError(session_id)
-            cdi.move_session(self._state_db, session_id, new_dir, config=self.config)
+            move_session(self._state_db, session_id, new_dir)
         finally:
             lock.release()
         return new_dir.logical
@@ -3479,7 +3461,7 @@ class ScigentGateway:
                 pass
         # Plan 1.6: close the session's persistent CLI process (no-op when flags off).
         self._release_live_session(session_id)
-        self._code_dev_detach(session_id)  # code-dev plan I6: release its daemon group hold
+        self._workspace_detach(session_id)  # release its workspace daemon group hold
         # Prune any live span for this session unconditionally (a no-op if absent, so the
         # already-evicted / unknown branch prunes too), so a turn that died without a terminal
         # beat doesn't leak an entry in the live index (obs4 / SOFT-1709 nit).
@@ -3852,7 +3834,7 @@ class ScigentGateway:
         # An LRU eviction is a cache decision, so a host whose in-host background children are live
         # keeps its process (the manager's sweeper reclaims it once they are terminal).
         self._release_live_session(agent.session_id, if_idle_only=True)
-        self._code_dev_detach(agent.session_id)  # code-dev plan I6: release its daemon group hold
+        self._workspace_detach(agent.session_id)  # release its workspace daemon group hold
         # Prune the live span so an evicted session can't leak a stale entry (obs4 / SOFT-1709 nit).
         from scigent.kernel.activity import live_span_index
 
@@ -4213,7 +4195,7 @@ class ScigentGateway:
                         logger.exception("force close could not stamp %s ended", session_id)
                 # Plan 1.6: the closed session's persistent CLI process (no-op when flags off).
                 self._release_live_session(session_id)
-                self._code_dev_detach(session_id)  # code-dev plan I6: release its daemon group hold
+                self._workspace_detach(session_id)  # release its workspace daemon group hold
                 from scigent.kernel.activity import live_span_index
 
                 live_span_index.discard(session_id)
@@ -4277,7 +4259,7 @@ class ScigentGateway:
             lock.release()
         # Plan 1.6: the closed session's persistent CLI process (no-op when flags off).
         self._release_live_session(session_id)
-        self._code_dev_detach(session_id)  # code-dev plan I6: release its daemon group hold
+        self._workspace_detach(session_id)  # release its workspace daemon group hold
         from scigent.kernel.activity import live_span_index
 
         live_span_index.discard(session_id)
@@ -4460,11 +4442,11 @@ class ScigentGateway:
             workers = min(_CLOSE_MAX_WORKERS, len(agents))
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ScigentClose") as ex:
                 list(ex.map(_close_one, agents))
-        # Code-dev plan I6: drain pending code-dev flushes, THEN close the daemons (shells are killed),
-        # before the CLI teardown below. A no-op when no code session ran in this process.
-        from scigent.code_dev import integration as code_dev_integration
+        # Drain pending workspace flushes, THEN close the daemons (shells are killed), before the CLI
+        # teardown below. A no-op when no session used the workspace in this process.
+        from scigent.workspace import integration as workspace_integration
 
-        code_dev_integration.shutdown(flush_timeout_s=code_dev_integration.DEFAULT_SHUTDOWN_FLUSH_S)
+        workspace_integration.shutdown(flush_timeout_s=workspace_integration.DEFAULT_SHUTDOWN_FLUSH_S)
         # Plan 1.6: the drained sessions' persistent CLI processes (no-op when flags off).
         for agent in agents:
             self._release_live_session(getattr(agent, "session_id", None))

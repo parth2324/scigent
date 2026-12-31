@@ -7,20 +7,18 @@ import itertools
 
 import pytest
 
-from scigent.code_dev.buffer.types import FileSnapshot, RegionId, RegionView, Unbufferable, parse_region_id
-from scigent.code_dev.graph import ids
-from scigent.code_dev.graph.ids import IdError, IdKind
 from scigent.code_dev.graph.model import (
     Edge,
     FileRecord,
     GraphSnapshot,
     Kind,
     Node,
-    RegionRef,
     Rel,
     TextSource,
-    content_gen,
 )
+from scigent.workspace.buffer import ids
+from scigent.workspace.buffer.ids import IdError, IdKind, RegionRef, content_gen
+from scigent.workspace.buffer.types import FileSnapshot, RegionId, RegionView, Unbufferable, parse_region_id
 
 W_ROOT = "C:\\Users\\dev\\repo"
 W_PKG = "C:\\Users\\dev\\repo\\pkg"

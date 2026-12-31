@@ -22,9 +22,9 @@ running its loop here.
    question is a direct hit. Work spanning many inputs or producing a computed table, figures,
    ranking, or derived assembly is batch-shaped: author exactly one `.py`; chaining point tool calls
    is explicitly wrong.
-3. **Run the one script once.** `Write` the `.py` into the session workspace and run it with `Bash`.
-   A run that fails on memory or time is reported, not worked around with a smaller or different
-   run.
+3. **Run the one script once.** `contract_write_file` the `.py` into the session workspace and run
+   it with `contract_bash`. A run that fails on memory or time is reported, not worked around with a
+   smaller or different run.
 4. **Visualize claim-bearing results.** Render figures inside the one authored script, following
    `publication_figures_guide`. Persist figures and tables to your artifact directory and report
    their paths — do not inline large tables. **On request, add an interactive rendition**: the

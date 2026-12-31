@@ -4,12 +4,12 @@ Owner decisions (``docs/plans/DECISIONS_2026-12-24.md``):
 
 * **Q12, addressing only.** ``code_rel`` offers containment (``parent`` / ``children`` /
   ``siblings``) and explicit imports (``imports`` / ``importers``). There are no callers, callees,
-  bases or inferred edges; finding callers is ``code_search``'s job.
+  bases or inferred edges; finding callers is ``contract_search``'s job.
 * **Q14.** ``code_find`` ranks four deterministic tiers: exact name, qualified suffix
   (``Agent::run``, ``agent.run``, ``core/engine.py``), case-insensitive name, subtoken run
   (``run_child`` finds ``_run_child_session``). Ties sort by path distance from the caller's active
   directory, then by canonical id.
-* **Q1/Q2.** Every opened target passes :func:`scigent.code_dev.authority.authorize` (``read``);
+* **Q1/Q2.** Every opened target passes :func:`scigent.workspace.authority.authorize` (``read``);
   related nodes and find hits the caller may not read are left out and counted.
 * **TL-1.** A target in a protected secret location (:mod:`scigent.kernel.secret_paths`) is refused
   ``SECRET_DENIED`` before authority; secret files count as unreadable for hits, and the reader
@@ -22,11 +22,11 @@ Two layers:
   no authority, no I/O besides the text source; the stdio MCP server (GR9) reuses it with a disk
   source. Output is byte-identical for the same text state, whatever order files were listed in.
 * the tools - resolve the calling session through :class:`GraphToolsBackend` (Wave 5 wires the
-  runtime's ``graph_for`` and the buffer; until then the tools refuse ``CODE_DEV_UNAVAILABLE``),
+  runtime's ``graph_for`` and the buffer; until then the tools refuse ``WORKSPACE_UNAVAILABLE``),
   authorize the target, then call the reader on a worker thread.
 
 Every model-facing answer text comes from :mod:`scigent.code_dev.graph.render`; refusal hints
-shared with the file tools come from :mod:`scigent.tools.code_dev.file_tools`.
+shared with the file tools come from :mod:`scigent.tools.workspace.file_tools`.
 
 Result shapes (pinned)::
 
@@ -44,29 +44,28 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from scigent.tools.wrap import wrap_tool
-from scigent.code_dev import authority
-from scigent.code_dev.buffer.types import FileSnapshot
-from scigent.tools.code_dev.file_tools import _HINTS as _FILE_HINTS
-from scigent.tools.code_dev.file_tools import _split_denial, secret_refusal
-from scigent.code_dev.graph import ids, render
-from scigent.code_dev.graph.ids import IdError, IdKind
+from scigent.code_dev.graph import render
 from scigent.code_dev.graph.model import FileRecord, Kind, Node, Rel, TextSource
 from scigent.code_dev.graph.render import DEFAULT_CAPS, Caps, DirEntry, FindHit, RelHit, Speller
 from scigent.code_dev.graph.service import GraphService, ServiceSnapshot, subtokens
-from scigent.code_dev.interfaces import (
+from scigent.code_dev.interfaces import CODE_OPEN, CODE_REL
+from scigent.kernel.secret_paths import SecretPaths
+from scigent.tools.workspace.file_tools import _HINTS as _FILE_HINTS
+from scigent.tools.workspace.file_tools import WORKSPACE_UNAVAILABLE, _run_sync, _split_denial, secret_refusal
+from scigent.tools.wrap import wrap_tool
+from scigent.workspace import authority
+from scigent.workspace.active_dir import make_active_dir
+from scigent.workspace.buffer import ids
+from scigent.workspace.buffer.ids import IdError, IdKind
+from scigent.workspace.buffer.types import FileSnapshot
+from scigent.workspace.context import active_dir_or_none
+from scigent.workspace.errors import (
     ACCESS_CONTRACT_REQUIRED,
     ACTIVE_DIR_MISSING,
     BROKER_DENIED,
-    CODE_OPEN,
-    CODE_REL,
     INVALID_PATH,
     OUTSIDE_PARENT_SCOPE,
 )
-from scigent.code_dev.workspace.active_dir import make_active_dir
-from scigent.tools.code_dev.cd_tool import CODE_DEV_UNAVAILABLE, _run_sync
-from scigent.code_dev.workspace.context import active_dir_or_none
-from scigent.kernel.secret_paths import SecretPaths
 
 __all__ = [
     "FIND_KINDS",
@@ -130,7 +129,7 @@ class GraphReader:
     """Answers ``code_open`` / ``code_rel`` / ``code_find`` for one active directory.
 
     ``readable(path)`` (absolute path) filters related nodes and find hits; ``None`` shows all.
-    Raises :class:`~scigent.code_dev.graph.ids.IdError` for an id that does not parse and
+    Raises :class:`~scigent.workspace.buffer.ids.IdError` for an id that does not parse and
     ``ValueError`` for an out-of-range enum; every other outcome is an answer string."""
 
     def __init__(
@@ -605,11 +604,11 @@ class GraphToolsBackend(Protocol):
     """What the graph read tools need from the runtime (Wave 5 wires the real one)."""
 
     def access_view(self, session_id: str) -> authority.AccessView | None:
-        """The session's directory and privileges (RT2 ``session_dir.resolve``); ``None`` = not code-dev."""
+        """The session's directory and reach (``workspace.authority.view``); ``None`` = no workspace."""
         ...
 
     def graph(self, session_id: str) -> GraphService | None:
-        """The graph of the session's owning root (RT2 ``CodeDevRuntime.graph_for``), built lazily."""
+        """The graph of the session's owning root (RT2 ``WorkspaceRuntime.graph_for``), built lazily."""
         ...
 
     def source(self, session_id: str) -> TextSource:
@@ -666,7 +665,7 @@ def is_stubbed() -> bool:
 # --------------------------------------------------------------------------------------------
 
 _HINTS: dict[str, str] = {
-    CODE_DEV_UNAVAILABLE: "the code graph tools work only in a code-dev session with an active directory",
+    WORKSPACE_UNAVAILABLE: "the code graph tools work only in a session with a workspace (an active directory or a scratchpad)",
     INVALID_PATH: (
         "not a usable id ({detail}); pass path, path::Class::method or path/ relative to your active "
         "directory (.. allowed), //path from the graph root, or an absolute path"
@@ -694,7 +693,7 @@ def _context(sid: str | None, backend: GraphToolsBackend | None, raw: object) ->
     view = be.access_view(sid) if sid else None
     graph = be.graph(sid) if view is not None else None
     if view is None or graph is None:
-        return _refuse(CODE_DEV_UNAVAILABLE, raw)
+        return _refuse(WORKSPACE_UNAVAILABLE, raw)
     cur = active_dir_or_none()
     if cur is None:
         try:

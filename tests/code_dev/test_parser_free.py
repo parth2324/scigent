@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 
 import scigent
-from scigent.code_dev.buffer import textcodec as tc
-from scigent.code_dev.buffer.store import BufferStore
-from scigent.code_dev.buffer.types import BufferLimits
+from scigent.workspace.buffer import textcodec as tc
+from scigent.workspace.buffer.store import BufferStore
+from scigent.workspace.buffer.types import BufferLimits
 
 CODE_DEV = Path(scigent.__file__).resolve().parent / "code_dev"
 

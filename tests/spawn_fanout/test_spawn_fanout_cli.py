@@ -65,13 +65,13 @@ class _Cap:
 
 
 def _parts(**kw: Any) -> Any:
-    definition, dispatch, entry, builtin = _fake_parts(**kw)
+    definition, dispatch, entry = _fake_parts(**kw)
     definition = AgentDefinitionSpec(
         name=definition.name, description="scigent fan-out child", prompt="WORKERMARK delegated child.", tools=()
     )
     from dataclasses import replace
 
-    return definition, replace(dispatch, subagent_type=definition.name), entry, frozenset()
+    return definition, replace(dispatch, subagent_type=definition.name), entry
 
 
 def _script(api: Any) -> None:
