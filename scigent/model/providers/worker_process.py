@@ -661,14 +661,14 @@ def _uuid_set(uuids: str | Iterable[str] | None) -> set[str]:
     return {str(u) for u in uuids if u}
 
 
-def user_message_stream(message_uuid: str, text: str) -> Any:
+def user_message_stream(message_uuid: str, content: str | list[dict[str, Any]]) -> Any:
     """One uuid-stamped user message for ``client.query`` (S11 matching; plan §5 steer)."""
 
     async def _one() -> Any:
         yield {
             "type": "user",
             "uuid": message_uuid,
-            "message": {"role": "user", "content": text},
+            "message": {"role": "user", "content": content},
             "parent_tool_use_id": None,
         }
 
@@ -1523,7 +1523,7 @@ class LiveSession:
 
     async def turn(
         self,
-        prompt: str,
+        prompt: str | list[dict[str, Any]],
         binding: TurnBinding,
         *,
         options: Any | None = None,
@@ -1569,7 +1569,7 @@ class LiveSession:
             if self._turns_waiting == 0:
                 self._pending_interrupt = False
 
-    async def _write(self, prompt: str) -> None:
+    async def _write(self, prompt: str | list[dict[str, Any]]) -> None:
         """Send ``prompt`` stamped with a fresh ``uuid`` (S11): the CLI echoes it on the result
         that answers it, so :meth:`_read` can tell this prompt's turn from a CLI-injected one."""
         if not self.alive():
@@ -1617,7 +1617,7 @@ class LiveSession:
         self._last_activity = time.monotonic()
         return True
 
-    async def _turn_locked(self, prompt: str, binding: TurnBinding) -> TurnResult:
+    async def _turn_locked(self, prompt: str | list[dict[str, Any]], binding: TurnBinding) -> TurnResult:
         try:
             await self._write(prompt)
         except _CRASH_ERRORS as exc:
@@ -2197,7 +2197,7 @@ class WorkerProcessManager:
         self,
         session_key: str,
         options: Any,
-        prompt: str,
+        prompt: str | list[dict[str, Any]],
         *,
         binding: TurnBinding | None = None,
         model: str | None = None,

@@ -34,7 +34,7 @@ commit hash. So:
 The module is pure apart from that injected oracle, so the pass is testable without a database.
 
 ORDERING — this pass runs **after** the absolute-path rewrite in ``redact.py``. The other way
-round, ``/Users/x/TARASessions/<real id>/out.csv`` becomes ``[workspace]/TARASessions/<real
+round, ``/Users/x/sessions/<real id>/out.csv`` becomes ``[workspace]/sessions/<real
 id>/out.csv`` *after* the ids were masked, and the share ships the raw id in a surviving path
 segment. Path rewriting shortens paths but never rewrites their trailing segments, so
 path-then-ids is the only safe order.
@@ -102,7 +102,7 @@ _PERSONA_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]+")
 #: Matching maximal RUNS (rather than 8 characters with lookarounds) is what makes a full-length
 #: SHA safe by construction: ``a3f9c2e1b2d4…`` is one 40-character run, so no 8-character window
 #: inside it is ever offered to the oracle. An id glued to non-hex text
-#: (``msg_a3f9c2e1``, ``/TARASessions/a3f9c2e1/out.csv``, ``data-session="a3f9c2e1"``) still
+#: (``msg_a3f9c2e1``, ``/sessions/a3f9c2e1/out.csv``, ``data-session="a3f9c2e1"``) still
 #: yields a run of exactly 8, because none of ``_ / " =`` are hex.
 _HEX_RUN_RE = re.compile(r"[0-9a-f]+")
 
@@ -300,7 +300,7 @@ def pseudonymise(
     ``members``. Pass the same dict for the whole document.
 
     RUNS AFTER THE PATH REWRITE — see the module docstring. Running it first leaves the real id
-    in the trailing segments of ``[workspace]/TARASessions/<id>/out.csv``.
+    in the trailing segments of ``[workspace]/sessions/<id>/out.csv``.
     """
     if not text:
         return text, {}

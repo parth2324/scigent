@@ -191,6 +191,7 @@ from scigent.tool_cache import (
 from scigent.tool_cache.cache import flush_project_cache
 from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
 from scigent.tools.wrap import prepare_tool_args
+from scigent.whiteboard import feed as board_feed
 
 logger = logging.getLogger(__name__)
 
@@ -1168,7 +1169,10 @@ _API_TEXT_OVERLAYS: tuple[tuple[str, str], ...] = (
     # scigent.runtime.autonomy.turn_overlay ("" when no mode is configured on the delegation chain).
     ("autonomy-mode", "_turn_autonomy_context"),
 )
-_API_STRUCTURED_OVERLAYS: tuple[tuple[str, str], ...] = (("attachments", "_turn_resolved_attachment_blocks"),)
+_API_STRUCTURED_OVERLAYS: tuple[tuple[str, str], ...] = (
+    ("attachments", "_turn_resolved_attachment_blocks"),
+    ("whiteboard", "_turn_board_blocks"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1838,6 +1842,7 @@ class ScigentAgent:
         # the memory-context block above) -- immutable for the turn's duration. The kernel only
         # stashes this today; injecting it into the model's turn is A3c, not yet wired.
         self._turn_resolved_attachment_blocks: list[dict[str, Any]] | None = None
+        self._turn_board_blocks: list[dict[str, Any]] | None = None
         # SOFT-2802: this turn's own durable user-row id (`_persist_and_ack`) — the ledger anchor.
         # `None` is a real value: a best-effort flush that produced no row leaves no id.
         self._turn_user_message_id: int | None = None
@@ -2930,6 +2935,7 @@ class ScigentAgent:
             and not self._force_worker_reseed
             and _is_uuid(self._worker_sdk_session_id)
         )
+        self._turn_board_blocks = board_feed.blocks_for_send(self.session_id, resend=not resuming)
         composition = self._compose_api_messages()
         if resuming:
             last_index = len(composition.messages) - 1
@@ -3070,6 +3076,7 @@ class ScigentAgent:
             self._force_worker_reseed = True
             # REBOUND, not retained from the raised attempt: only the successful attempt's exact
             # composition can prove which overlays were injected.
+            self._turn_board_blocks = board_feed.blocks_for_send(self.session_id, resend=True)
             composition = self._compose_api_messages()
             worker_messages = composition.messages
             # Fresh extra from the contract, like the first attempt (never the resume handle).
@@ -7067,6 +7074,7 @@ class ScigentAgent:
         # turn, no per-send recomputation needed. A turn
         # called with no attachments must not see a PRIOR turn's stashed value.
         self._turn_resolved_attachment_blocks = resolved_attachment_blocks
+        self._turn_board_blocks = None
         # b3 (SOFT-1330): advance the run generation so a pending async close from a prior run can
         # detect it's been superseded (see _do_close). Bumped alongside the other per-turn resets,
         # before the early returns below, so every new run — even one that early-outs — marks a generation.

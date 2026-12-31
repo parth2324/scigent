@@ -101,6 +101,7 @@ from scigent.platforms.qt.contracts import (
     profiles_for,
     sorted_by_sort_key,
 )
+from scigent.whiteboard.model import Board
 
 ASSETS_DIR = Path(__file__).resolve().parent / "_fake_assets"
 
@@ -274,6 +275,8 @@ class FakeCore:
         #: (scope, id) -> memory entry, in listing order (``_seed_memory``)
         self._memory: dict[tuple[str, int], MemoryEntry] = _seed_memory()
         self._memory_ids = itertools.count(100)
+        self._whiteboards: dict[str, Board] = {}
+        self.whiteboard_pushes: list[tuple[str, Board]] = []
 
     # ============================================================================== lifecycle
     def start(self, hub: Any) -> None:
@@ -1294,6 +1297,25 @@ class FakeCore:
             if old is None:
                 raise CoreError("That memory entry no longer exists")
             self._memory[(scope, old.id)] = dataclasses.replace(old, pinned=bool(pinned))
+
+    def load_whiteboard(self, session_id: str) -> Board:
+        self._log("load_whiteboard", session_id)
+        with self._lock:
+            self._require_session(session_id)
+            board = self._whiteboards.get(session_id)
+            return board.copy() if board is not None else Board.new()
+
+    def save_whiteboard(self, session_id: str, board: Board) -> None:
+        self._log("save_whiteboard", session_id, board.seq)
+        with self._lock:
+            self._require_session(session_id)
+            self._whiteboards[session_id] = board.copy()
+
+    def push_whiteboard(self, session_id: str, board: Board) -> None:
+        self._log("push_whiteboard", session_id, board.seq)
+        with self._lock:
+            self._require_session(session_id)
+            self.whiteboard_pushes.append((session_id, board.copy()))
 
     def raise_permission(
         self,

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeAlias, TypeVar, 
 
 if TYPE_CHECKING:  # pragma: no cover - import only for typing; keeps this module Qt-free at runtime
     from scigent.platforms.qt.events import EventHub
+    from scigent.whiteboard.model import Board
 
 # --------------------------------------------------------------------------------------------------
 # Vocabularies
@@ -1390,6 +1391,18 @@ class CoreFacade(Protocol):
     def set_memory_entry_pinned(self, scope: MemoryScope, entry_id: int, pinned: bool) -> None:
         """USER-ONLY: pin or unpin one project fact through the memory API. :class:`CoreError` when
         refused (a USER.md preference, gone, not the user's)."""
+        ...
+
+    def load_whiteboard(self, session_id: str) -> Board:
+        """The session's saved whiteboard (a new empty board when none is saved)."""
+        ...
+
+    def save_whiteboard(self, session_id: str, board: Board) -> None:
+        """Persist ``board`` (a copy the caller no longer mutates) as the session's whiteboard."""
+        ...
+
+    def push_whiteboard(self, session_id: str, board: Board) -> None:
+        """Hand the board's current picture and its events after ``board.pushed_seq`` to the session's next model call."""
         ...
 
 

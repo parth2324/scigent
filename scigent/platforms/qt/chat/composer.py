@@ -1,7 +1,9 @@
 """The composer: multi-line input, ``/`` command menu, ``@`` file mentions, attachments, one action button.
 
 A rounded :class:`~scigent.platforms.qt.panes.PaneFrame` nested in the chat pane (UI_POLISH §5/§5a,
-UI_PHASE_B §2.4): chips → edit (frameless, ``bare``) → action row ``[+ | accessory | stretch | action]``.
+UI_PHASE_B §2.4): chips → edit (frameless, ``bare``) → action row ``[+ | ✎ | accessory | stretch | action]``.
+The checkable **✎** button toggles the whiteboard pane (``whiteboardToggled``), over which
+:meth:`Composer.set_collapsible` folds the composer to its action row while it is not hovered, focused or holding a draft.
 The accessories are the profile label, the context ring and the delegation status the chat view docks
 (:meth:`Composer.add_accessory`). The ONE
 :class:`~.action_button.ActionButton` sends when idle (its glyph shows the session's throttle mode),
@@ -23,8 +25,9 @@ message sent in this session.
 browser fed by ``search_files`` / ``list_files``: Enter on a folder drills in, Tab attaches it whole;
 a file attaches on Enter/Tab/click. Attachments ride in ``send_message(attachments=...)`` as
 workspace-relative paths and show as removable chips. The **+** button picks files or a folder anywhere
-on disk: each pick is granted to the session as a read access contract and attached as its absolute
-path. While a turn runs the message is queued by the
+on disk in one chooser: each pick is granted to the session as a read access contract and attached as
+its absolute path. ``/dir <path> [read only]`` is handled here: it sets the session's active directory
+(a relative path is taken from the current one) and grants it (read and write unless read only). While a turn runs the message is queued by the
 core (``SendResult.queued``) and listed under the composer until the core consumes it. Enter / Send
 while the previous ``send_message`` is still in flight is never dropped: the message is cleared from the
 edit, listed as queued at once and sent (in order) when the in-flight call returns; if that call fails,
@@ -34,24 +37,44 @@ the focus to the edit.
 
 from __future__ import annotations
 
+import logging
 import math
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFontMetrics, QKeyEvent, QKeySequence, QPainter, QPalette, QShortcut, QTextCursor
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPalette,
+    QPixmap,
+    QShortcut,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListView,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QPlainTextEdit,
     QSizePolicy,
     QStyle,
@@ -77,13 +100,29 @@ from scigent.platforms.qt.workers import run_async
 if TYPE_CHECKING:  # pragma: no cover
     from scigent.platforms.qt.contracts import CoreFacade
 
+logger = logging.getLogger(__name__)
+
 SLASH_RE = re.compile(r"^/(\S+)(?:\s+(.*))?$", re.DOTALL)
+DIR_COMMAND = SlashCommand("dir", "Set the active directory (no path: choose a folder; add ro for read only)")
+DIR_MODES: dict[str, str] = {
+    "rw": "rw",
+    "wr": "rw",
+    "readwrite": "rw",
+    "writeread": "rw",
+    "ro": "ro",
+    "readonly": "ro",
+    "wo": "wo",
+    "writeonly": "wo",
+}
+DIR_USAGE = "Usage: /dir <path> [rw | ro]"
+WRITE_ONLY_REFUSED = "Write-only access is not available: write access always allows reading. Use rw or ro."
 MAX_LINES = 10
 #: An empty composer is one line tall; it grows upward with its content (throttling plan §7).
 MIN_LINES = 1
 #: The edit never grows past this fraction of the height reference (the chat view).
 MAX_HEIGHT_FRACTION = 0.40
 MENTION_DEBOUNCE_MS = 120
+COLLAPSE_DELAY_MS = 600
 MODE_PICKER_SHORTCUT = "Ctrl+Shift+M"
 #: QSS margin every button variant reserves for its focus ring (``focus_gap + 1``, UI_POLISH §4.1).
 _RING_MARGIN = int(SHAPE.focus_gap) + 1
@@ -328,15 +367,146 @@ class AttachmentChips(QWidget):
         self.changed.emit()
 
 
-def pick_files(parent: QWidget | None) -> list[str]:
-    """The file chooser (several at once); empty when cancelled."""
-    return QFileDialog.getOpenFileNames(parent, "Attach files")[0]
+class PathDialog(QFileDialog):
+    """A non-native chooser that accepts existing files or a selected folder."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, "Attach files or a folder")
+        self.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        self.setFileMode(QFileDialog.FileMode.ExistingFiles)
+        self.setLabelText(QFileDialog.DialogLabel.Accept, "Attach")
+        self._view = self.findChild(QListView, "listView")
+        self._edit = self.findChild(QLineEdit, "fileNameEdit")
+        self._button = self.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Open)
+        self._view.selectionModel().selectionChanged.connect(self._name_selection)
+        self._edit.textChanged.connect(self._relabel)
+
+    def _name_selection(self) -> None:
+        """Put every selected row, folders included, into the file name field."""
+        names = [str(i.data()) for i in self._view.selectionModel().selectedRows()]
+        if names and not self._edit.hasFocus():
+            self._edit.setText(names[0] if len(names) == 1 else " ".join(f'"{n}"' for n in names))
+        self._relabel()
+
+    def _relabel(self) -> None:
+        """Keep the accept button reading Attach, also when a folder is selected."""
+        self._button.setText("Attach")
+
+    def accept(self) -> None:
+        picked = self.selectedFiles()
+        if picked and all(os.path.exists(p) for p in picked):
+            QDialog.accept(self)
+        else:
+            super().accept()
 
 
-def pick_folder(parent: QWidget | None) -> list[str]:
-    """The folder chooser; empty when cancelled."""
-    picked = QFileDialog.getExistingDirectory(parent, "Attach a folder", "", QFileDialog.Option.ShowDirsOnly)
-    return [picked] if picked else []
+def pick_folder(parent: QWidget | None, start: str = "") -> str:
+    """A folder chosen in a folder browser starting at ``start``; empty when cancelled."""
+    folder = QFileDialog.getExistingDirectory(parent, "Choose the active directory", start)
+    return os.path.normpath(folder) if folder else ""
+
+
+def pick_paths(parent: QWidget | None) -> list[str]:
+    """Files or a folder from :class:`PathDialog`; empty when cancelled."""
+    dialog = PathDialog(parent)
+    return [os.path.normpath(p) for p in dialog.selectedFiles()] if dialog.exec() else []
+
+
+def _dir_mode(words: list[str]) -> str | None:
+    """The access mode the words spell (``rw``, ``ro`` or ``wo``), ignoring case, dashes, underscores and spaces."""
+    key = re.sub(r"[-_\s]", "", "".join(words).lower())
+    return DIR_MODES.get(key)
+
+
+def _split_dir_mode(text: str) -> tuple[str, str]:
+    """Split an access-mode word or flag off either end of ``text``; ``rw`` when there is none."""
+    if mode := _dir_mode(text.split()):
+        return "", mode
+    for n in (2, 1):
+        parts = text.rsplit(None, n)
+        if len(parts) == n + 1 and (mode := _dir_mode(parts[1:])):
+            return parts[0], mode
+        parts = text.split(None, n)
+        if len(parts) == n + 1 and (mode := _dir_mode(parts[:n])):
+            return parts[n], mode
+    return text, "rw"
+
+
+def parse_dir_args(args: str, base: str | None = None) -> tuple[str, bool]:
+    """The ``/dir`` arguments as ``(path, write)``; ``ValueError`` for write-only, a relative path joins ``base``."""
+    text, mode = _split_dir_mode(args.strip())
+    if mode == "wo":
+        raise ValueError(WRITE_ONLY_REFUSED)
+    write, text = mode == "rw", text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    if not text:
+        return "", write
+    path = os.path.expanduser(os.path.expandvars(text))
+    if base and not os.path.isabs(path):
+        path = os.path.normpath(os.path.join(base, path))
+    return path, write
+
+
+def _set_dir(core: CoreFacade, session_id: str, args: str) -> tuple[SendResult, str]:
+    """Run ``/dir``: set the active directory and grant it, restoring the previous one if the grant fails."""
+    status = core.get_code_dev_status(session_id)
+    previous = status.active_dir if status is not None else None
+    path, write = parse_dir_args(args, previous)
+    if not path:
+        return SendResult(False, reason=DIR_USAGE), ""
+    target = core.set_active_dir(session_id, path).active_dir or path
+    try:
+        core.grant_access_contract(session_id, target, write=write)
+    except Exception:
+        if previous and previous != target:
+            core.set_active_dir(session_id, previous)
+        raise
+    return SendResult(True), f"{target} ({'read and write' if write else 'read only'})"
+
+
+def pen_icon(size: int, color: QColor) -> QIcon:
+    """A pen over a baseline (the whiteboard glyph) in ``color``, at 1x and 2x."""
+    outline = QPainterPath(QPointF(4.5, 19.5))
+    for x, y in ((5.8, 14.6), (15.2, 5.2), (18.8, 8.8), (9.4, 18.2)):
+        outline.lineTo(x, y)
+    outline.closeSubpath()
+    outline.moveTo(12.8, 7.6)
+    outline.lineTo(16.4, 11.2)
+    outline.moveTo(13.5, 20.0)
+    outline.lineTo(20.0, 20.0)
+    stroker = QPainterPathStroker()
+    stroker.setWidth(2.0)
+    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+    stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    shape = stroker.createStroke(outline).simplified()
+    icon = QIcon()
+    for dpr in (1.0, 2.0):
+        px = round(size * dpr)
+        img = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.scale(px / 24.0, px / 24.0)
+        p.fillPath(shape, color)
+        p.end()
+        pm = QPixmap.fromImage(img)
+        pm.setDevicePixelRatio(dpr)
+        icon.addPixmap(pm)
+    return icon
+
+
+def _after(job: Callable[[], None], fn: Callable[..., Any]) -> Callable[..., Any]:
+    """``fn`` run after ``job``, whose failure is logged and ignored."""
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            job()
+        except Exception:
+            logger.exception("before-send job failed")
+        return fn(*args, **kwargs)
+
+    return run
 
 
 def _merge_drafts(draft: str, restored: str) -> str:
@@ -356,6 +526,8 @@ class Composer(PaneFrame):
     sendFailed = Signal(str)  # user-presentable reason
     interruptRequested = Signal()
     throttleModeChanged = Signal(int)  # the shown mode changed (optimistic, confirmed or reverted)
+    whiteboardToggled = Signal(bool)
+    noticePosted = Signal(str, str)
 
     def __init__(self, core: CoreFacade, parent: QWidget | None = None, *, popup_host: QWidget | None = None) -> None:
         super().__init__(parent, fill_role="window_base", radius=SHAPE.radius_input + 2, rings=True)
@@ -377,28 +549,24 @@ class Composer(PaneFrame):
         self._throttle_gen = 0
         self._popup_host = popup_host
         self._height_ref: QWidget | None = None
+        self._collapsible = False
+        self._hovered = False
 
         self.edit = ComposerEdit(self)
         self.edit.setPlaceholderText("Message Scigent…")  # the / and @ hints live in the tooltip
         self.edit.setAccessibleName("Message")  # a placeholder is not a name for screen readers
         self.edit.setToolTip("Enter to send · Shift+Enter for a new line · / for commands · @ to attach files")
         self.chips = AttachmentChips(self)
-        #: the choosers behind the + button (tests replace them): absolute paths, empty when cancelled
-        self.pick_files: Callable[[QWidget | None], list[str]] = pick_files
-        self.pick_folder: Callable[[QWidget | None], list[str]] = pick_folder
-        self.attach_button = QToolButton(self)
-        self.attach_button.setObjectName("attachButton")
-        chrome.set_variant(self.attach_button, "flat")
-        self.attach_button.setText("+")
-        self.attach_button.setToolTip("Attach files or a folder")
-        self.attach_button.setAccessibleName("Attach files or a folder")
-        self.attach_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.attach_menu = QMenu(self.attach_button)
-        self.attach_menu.setObjectName("attachMenu")
-        self.attach_menu.addAction("Attach Files…", lambda: self.attach(self.pick_files(self.window())))
-        self.attach_menu.addAction("Attach Folder…", lambda: self.attach(self.pick_folder(self.window())))
-        self.attach_button.setMenu(self.attach_menu)
-        self.attach_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.pick_paths: Callable[[QWidget | None], list[str]] = pick_paths
+        self.pick_folder: Callable[[QWidget | None, str], str] = pick_folder
+        self.attach_button = self._icon_button("attachButton", "Attach files or a folder")
+        chrome.set_glyph(self.attach_button, "plus", size=SHAPE.primary_glyph)
+        self.attach_button.clicked.connect(lambda: self.attach(self.pick_paths(self.window())))
+        self.whiteboard_button = self._icon_button("whiteboardButton", "Whiteboard")
+        self.whiteboard_button.setCheckable(True)
+        self._paint_whiteboard_icon()
+        self.whiteboard_button.toggled.connect(self.whiteboardToggled.emit)
+        self.before_send: Callable[[str], Callable[[], None] | None] | None = None
         self.queued_label = QLabel(self)
         self.queued_label.setObjectName("queuedLabel")
         self.queued_label.setWordWrap(True)
@@ -425,6 +593,7 @@ class Composer(PaneFrame):
         self._accessories.setContentsMargins(0, 0, 0, 0)
         self._accessories.setSpacing(SHAPE.space_xs)
         row.addWidget(self.attach_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.whiteboard_button, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addLayout(self._accessories)
         row.addStretch(1)
         row.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignBottom)
@@ -444,6 +613,11 @@ class Composer(PaneFrame):
         self._mention_timer.setInterval(MENTION_DEBOUNCE_MS)
         self._mention_timer.timeout.connect(self._query_mentions)
 
+        self._collapse_timer = QTimer(self)
+        self._collapse_timer.setSingleShot(True)
+        self._collapse_timer.setInterval(COLLAPSE_DELAY_MS)
+        self._collapse_timer.timeout.connect(self._sync_collapsed)
+
         self.mode_shortcut = QShortcut(QKeySequence(MODE_PICKER_SHORTCUT), self)
         self.mode_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.mode_shortcut.activated.connect(self.open_mode_picker)
@@ -456,6 +630,11 @@ class Composer(PaneFrame):
         self.edit.cursorPositionChanged.connect(self._update_completion)
         self.edit.textChanged.connect(self._update_send_enabled)
         self.chips.changed.connect(self._update_send_enabled)
+        self.edit.textChanged.connect(self._schedule_collapse)
+        self.chips.changed.connect(self._schedule_collapse)
+        app = QApplication.instance()
+        if app is not None:
+            app.focusChanged.connect(self._on_focus_changed)
         self._update_send_enabled()
         self.setEnabled(False)
 
@@ -518,6 +697,87 @@ class Composer(PaneFrame):
     def _set_commands(self, session_id: str, commands: list[SlashCommand]) -> None:
         if session_id == self.session_id:
             self._commands = list(commands)
+
+    def set_whiteboard_checked(self, checked: bool) -> None:
+        """Show the whiteboard button as checked or not, without emitting ``whiteboardToggled``."""
+        self.whiteboard_button.blockSignals(True)
+        self.whiteboard_button.setChecked(checked)
+        self.whiteboard_button.blockSignals(False)
+
+    def _icon_button(self, name: str, label: str) -> QToolButton:
+        """A glyph-only action-row button as tall as its neighbours."""
+        button = QToolButton(self)
+        button.setObjectName(name)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        chrome.set_variant(button, "icon")
+        button.setFixedSize(SHAPE.button_h, SHAPE.button_h)
+        return button
+
+    def _paint_whiteboard_icon(self) -> None:
+        """Set the whiteboard button's pen glyph in the current muted colour."""
+        self.whiteboard_button.setIcon(pen_icon(SHAPE.primary_glyph, QColor(palette().muted)))
+        self.whiteboard_button.setIconSize(QSize(SHAPE.primary_glyph, SHAPE.primary_glyph))
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        palette_change = event.type() in (QEvent.Type.ApplicationPaletteChange, QEvent.Type.PaletteChange)
+        if palette_change and hasattr(self, "whiteboard_button"):
+            self._paint_whiteboard_icon()
+
+    def set_collapsible(self, on: bool) -> None:
+        """Fold to the action row while idle (hover, focus or a draft unfolds it), or always stay open."""
+        self._collapsible = bool(on)
+        self._collapse_timer.stop()
+        self._sync_collapsed()
+
+    @property
+    def collapsible(self) -> bool:
+        """Whether the composer folds to its action row while idle."""
+        return self._collapsible
+
+    @property
+    def collapsed(self) -> bool:
+        """Whether the message field is folded away."""
+        return self.edit.isHidden()
+
+    def _wants_open(self) -> bool:
+        focus = QApplication.focusWidget()
+        popups = (self.edit.popup, self.action_button.picker)
+        return (
+            not self._collapsible
+            or self._hovered
+            or (focus is not None and self.isAncestorOf(focus))
+            or bool(self.edit.toPlainText())
+            or bool(self.chips.paths())
+            or any(p is not None and p.isVisible() for p in popups)
+        )
+
+    def _schedule_collapse(self) -> None:
+        if self._wants_open():
+            self._collapse_timer.stop()
+            self._sync_collapsed()
+        elif not self.collapsed:
+            self._collapse_timer.start()
+
+    def _sync_collapsed(self) -> None:
+        self.edit.setVisible(self._wants_open())
+
+    def _on_focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
+        if self._collapsible and any(w is not None and (w is self or self.isAncestorOf(w)) for w in (old, new)):
+            self._schedule_collapse()
+
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001 - Qt override
+        self._hovered = True
+        self._schedule_collapse()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001 - Qt override
+        self._hovered = False
+        self._schedule_collapse()
+        super().leaveEvent(event)
 
     def add_accessory(self, widget: QWidget) -> None:
         """Dock a compact control (profile label, context ring, delegation status) at the LEFT of the action row, in order."""
@@ -610,7 +870,9 @@ class Composer(PaneFrame):
         return self._busy
 
     def focus_input(self) -> None:
+        self.edit.show()
         self.edit.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._schedule_collapse()
 
     def insert_ledger_ref(self, node_id: str) -> str:
         """'Ask about this' on a ledger node: insert ``@ledger:<node_id> `` at the cursor and focus.
@@ -680,6 +942,9 @@ class Composer(PaneFrame):
             return
         if not text:
             text = "Please look at the attached files."
+        text = self._choose_dir_folder(text, attachments)
+        if not text:
+            return
         self.hide_popup()
         self.error_label.hide()
         session_id = self.session_id
@@ -694,19 +959,42 @@ class Composer(PaneFrame):
             return
         self._dispatch(session_id, text, attachments)
 
+    def _choose_dir_folder(self, text: str, attachments: list[str]) -> str:
+        """Fill a path-less ``/dir`` with a folder from the folder browser; empty when the browser is cancelled."""
+        match = SLASH_RE.match(text)
+        if not match or match.group(1) != DIR_COMMAND.name or attachments:
+            return text
+        args = match.group(2) or ""
+        try:
+            path, write = parse_dir_args(args)
+        except ValueError:
+            return text
+        if path:
+            return text
+        status = self.core.get_code_dev_status(self.session_id)
+        folder = self.pick_folder(self.window(), (status.active_dir if status is not None else None) or "")
+        if not folder:
+            return ""
+        return f'/dir "{folder}" {"rw" if write else "ro"}'
+
     def _dispatch(self, session_id: str, text: str, attachments: list[str]) -> None:
         match = SLASH_RE.match(text)
         known = {c.name for c in self._commands}
-        if match and match.group(1) in known and not attachments:
+        builtin = bool(match) and match.group(1) == DIR_COMMAND.name and not attachments
+        if builtin:
+            fn, args, kwargs = _set_dir, (self.core, session_id, match.group(2) or ""), {}
+        elif match and match.group(1) in known and not attachments:
             fn, args, kwargs = self.core.run_slash_command, (session_id, match.group(1), match.group(2) or ""), {}
         else:
             fn, args, kwargs = self.core.send_message, (session_id, text), {"attachments": tuple(attachments)}
+        job = self.before_send(session_id) if self.before_send and not builtin else None
         self._sending = True
         self._update_send_enabled()
+        on_result = partial(self._on_dir_set if builtin else self._on_sent, session_id, text, attachments)
         run_async(
-            fn,
+            fn if job is None else _after(job, fn),
             *args,
-            on_result=lambda res: self._on_sent(session_id, text, attachments, res),
+            on_result=on_result,
             on_error=lambda exc: self._on_send_error(session_id, text, attachments, exc),
             context=self,
             **kwargs,
@@ -725,6 +1013,13 @@ class Composer(PaneFrame):
         if self._pending:  # the next held submit, in order
             self._dispatch(*self._pending.pop(0))
             self._render_queued()
+
+    def _on_dir_set(self, session_id: str, text: str, attachments: list[str], outcome: tuple[SendResult, str]) -> None:
+        """Finish ``/dir`` like a send and, when it worked, post the new active directory as a notice."""
+        result, note = outcome
+        self._on_sent(session_id, text, attachments, result)
+        if result.accepted:
+            self.noticePosted.emit("Active directory", note)
 
     def _on_send_error(self, session_id: str, text: str, attachments: list[str], exc: BaseException) -> None:
         self._sending = False
@@ -813,8 +1108,9 @@ class Composer(PaneFrame):
         pos = self.edit.textCursor().position()
         if text.startswith("/") and not any(ch.isspace() for ch in text[:pos]) and pos > 0:
             query = text[1:pos].lower()
-            ranked = [c for c in self._commands if c.name.lower().startswith(query)]
-            ranked += [c for c in self._commands if query in c.name.lower() and c not in ranked]
+            commands = [*(c for c in self._commands if c.name != DIR_COMMAND.name), DIR_COMMAND]
+            ranked = [c for c in commands if c.name.lower().startswith(query)]
+            ranked += [c for c in commands if query in c.name.lower() and c not in ranked]
             items = [Completion("slash", c.name, f"/{c.name}", c.description) for c in ranked]
             self.popup.show_items("slash", items)
             if items:

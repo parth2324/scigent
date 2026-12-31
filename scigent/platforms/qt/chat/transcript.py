@@ -210,9 +210,13 @@ class TranscriptView(QListView):
         self._copied_timer.setInterval(1400)
         self._copied_timer.timeout.connect(self._clear_copied)
 
-        self._jump = QPushButton("Jump to latest", self.viewport())
+        self._jump = QPushButton(self.viewport())
         self._jump.setObjectName("jumpToLatest")
-        chrome.set_variant(self._jump, "chip")
+        self._jump.setToolTip("Jump to latest")
+        self._jump.setAccessibleName("Jump to latest")
+        chrome.set_variant(self._jump, "icon")
+        chrome.set_glyph(self._jump, "arrow_down")
+        self._jump.setFixedSize(SHAPE.icon_button, SHAPE.icon_button)
         self._jump.setCursor(Qt.CursorShape.PointingHandCursor)
         self._jump.hide()
         self._jump.clicked.connect(self.scroll_to_latest)
@@ -604,6 +608,35 @@ class TranscriptView(QListView):
         self._restore_position()
 
     # ================================================================================== column
+    def set_overlay_mode(self, on: bool) -> None:
+        """Paint as a quiet see-through transcript with muted text and no scroll bar, or as usual."""
+        self.renderer.overlay = bool(on)
+        policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if on else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        self.setVerticalScrollBarPolicy(policy)
+        self.viewport().update()
+
+    @property
+    def overlay_mode(self) -> bool:
+        """Whether the transcript is painted as a see-through overlay."""
+        return self.renderer.overlay
+
+    def content_height(self) -> int:
+        """The laid-out height of all rows, in pixels."""
+        rows = self.model_.rowCount()
+        if not rows:
+            return 0
+        return self.visualRect(self.model_.index(rows - 1, 0)).bottom() + 1 + self.verticalScrollBar().value()
+
+    def passes_through(self, pos: QPoint) -> bool:
+        """Whether a press at the viewport point ``pos`` misses every row's text, links and controls."""
+        _idx, row, hit, local = self._row_hit(pos)
+        if row is None or hit is None or hit.kind == "none":
+            return True
+        if hit.kind != "text":
+            return False
+        part = self.renderer.layout(row, self.delegate_.content_width()).docs[hit.doc_index]
+        return part.doc.documentLayout().hitTest(local - part.origin, Qt.HitTestAccuracy.ExactHit) < 0
+
     def set_column_max(self, width: int | None) -> None:
         """Cap the transcript's readable width at ``width`` px (None: the full view width)."""
         self._column_max = width if width and width > 0 else None

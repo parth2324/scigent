@@ -17,8 +17,7 @@ Roles:
 - ``extractor``: bg_review / checkpoint extraction.
 - ``curator``: bg_review skill synthesis and consolidation.
 - ``contract``: async acceptance-criteria / evidence checks for the session ledger (text-only,
-  structured output). The one role exempt from the Sonnet floor (``config._FLOOR_EXEMPT_ROLES``):
-  its knob defaults to the subscription provider's ``haiku`` alias.
+  structured output); its knob defaults to the subscription provider's ``haiku`` alias.
 
 Every role runs on the configured (subscription) provider by default; each keeps its own model knob
 (``config.<role>_model``), used when the provider can serve it, else the provider's default model.
@@ -110,7 +109,6 @@ _ROLE_MODEL_FIELDS: dict[str, str] = {
     "classifier": "classifier_model",
     "extractor": "extractor_model",
     "curator": "curator_model",
-    # Floor-exempt (``scigent.config._FLOOR_EXEMPT_ROLES``); a test pins the two mappings agree.
     "contract": "contract_model",
 }
 

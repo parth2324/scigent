@@ -383,7 +383,7 @@ def test_slash_menu_filters_and_runs_command(fake_core, make_chat, qtbot, shot) 
     qtbot.keyClicks(edit, "/")
     popup = chat.composer.popup
     qtbot.waitUntil(popup.isVisible, timeout=2000)
-    assert popup.labels() == ["/brainstorm", "/literature", "/plot"]
+    assert popup.labels() == ["/brainstorm", "/literature", "/plot", "/dir"]
     shot(chat, "chat_slash_menu")
     qtbot.keyClicks(edit, "pl")
     assert popup.labels() == ["/plot"]

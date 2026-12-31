@@ -96,6 +96,7 @@ from scigent.platforms.qt.core.sink import QtFrameSink
 
 if TYPE_CHECKING:  # pragma: no cover
     from scigent.platforms.qt.events import EventHub
+    from scigent.whiteboard.model import Board
 
 logger = logging.getLogger(__name__)
 
@@ -1430,6 +1431,31 @@ class RealCore:
             browse.set_memory_pinned(self._browse_db(), scope, entry_id, pinned, user_id=self._memory_user_id())
         except browse.BrowseError as exc:
             raise CoreError(str(exc)) from exc
+
+    def load_whiteboard(self, session_id: str) -> Board:
+        from scigent.whiteboard import feed, render, store
+
+        try:
+            board = store.load_board(store.board_path(self._artifact_root(session_id)))
+        except OSError as exc:
+            raise CoreError(str(exc)) from exc
+        if board.strokes:
+            feed.prime(session_id, render.snapshot(board, since_seq=0))
+        return board
+
+    def save_whiteboard(self, session_id: str, board: Board) -> None:
+        from scigent.whiteboard import store
+
+        try:
+            store.save_board(store.board_path(self._artifact_root(session_id)), board)
+        except OSError as exc:
+            raise CoreError(str(exc)) from exc
+
+    def push_whiteboard(self, session_id: str, board: Board) -> None:
+        from scigent.whiteboard import feed, render
+
+        self._require_owned(session_id)
+        feed.offer(session_id, render.snapshot(board, since_seq=board.pushed_seq))
 
     def _subscribe_code_dev_status(self) -> None:
         """Buffer changes from the workspace runtime (coalesced, off the UI thread) -> the hub. Only the

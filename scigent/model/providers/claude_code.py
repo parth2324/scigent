@@ -491,6 +491,15 @@ def _flatten_messages_to_prompt(messages: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+def _prompt_content(messages: list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    """The worker prompt: the flattened conversation, plus the last message's image blocks when it has any."""
+    text = _flatten_messages_to_prompt(messages)
+    content = messages[-1].get("content") if messages else None
+    blocks = content if isinstance(content, list) else []
+    images = [b for b in blocks if isinstance(b, dict) and b.get("type") == "image"]
+    return [{"type": "text", "text": text}, *images] if images else text
+
+
 def _flatten_content(content: Any) -> str:
     """Flatten Anthropic-flavored content blocks to plain text."""
     if isinstance(content, str):
@@ -849,7 +858,7 @@ class ClaudeCodeProvider(ProviderClient):
             reply_schema=(extra or {}).get("reply_schema") or None,
         )
 
-        prompt = _flatten_messages_to_prompt(messages)
+        prompt = _prompt_content(messages)
 
         # k4 (SOFT-1721): the kernel hands us a per-partition ProjectToolCache handle via extra
         # (claude_code-only) — the SAME the kernel's own _invoke_tool seam uses, so host ⇄ worker share hits.
@@ -1124,7 +1133,7 @@ class ClaudeCodeProvider(ProviderClient):
             turn = mgr.run_turn(
                 session_key,
                 options,
-                _flatten_messages_to_prompt(send_messages),
+                _prompt_content(send_messages),
                 binding=binding,
                 model=_cli_model(model),
                 fingerprint_extra=fingerprint_extra,
@@ -1496,7 +1505,7 @@ class WorkerSession:
 
     def run(
         self,
-        prompt: str,
+        prompt: str | list[dict[str, Any]],
         stream_callback: StreamCallback | None = None,
         tool_progress: ToolProgressCallback | None = None,
     ) -> WorkerResult:
@@ -1515,7 +1524,7 @@ class WorkerSession:
 
     async def _run_async(
         self,
-        prompt: str,
+        prompt: str | list[dict[str, Any]],
         stream_callback: StreamCallback | None = None,
         tool_progress: ToolProgressCallback | None = None,
     ) -> WorkerResult:
@@ -1560,7 +1569,12 @@ class WorkerSession:
             # ``connect(prompt=None)`` (so the str-only ValueError guard never fires) and
             # ``query(str)`` wraps the string into a streaming user-message. Verified live
             # against claude-agent-sdk 0.2.88 (SOFT-1286); no AsyncIterable refactor needed.
-            await client.query(prompt)
+            if isinstance(prompt, str):
+                await client.query(prompt)
+            else:
+                from scigent.model.providers.worker_process import user_message_stream
+
+                await client.query(user_message_stream(str(uuid.uuid4()), prompt))
             if self._turn_aborted():
                 # MD-1: the closer's interrupt may have reached an idle CLI before the query did.
                 await client.interrupt()

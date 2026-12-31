@@ -270,7 +270,7 @@ def test_scigent_home_is_forwarded_so_a_child_resolves_the_host_artifacts_root(t
     out = subprocess.run(
         [sys.executable, "-c", code, str(repo)], env=env, capture_output=True, text=True, timeout=120, check=True
     )
-    assert Path(out.stdout.strip()) == home / "TARASessions"
+    assert Path(out.stdout.strip()) == home / "sessions"
 
 
 @pytest.mark.usefixtures("_fresh_warnings")

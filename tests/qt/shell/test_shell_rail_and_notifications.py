@@ -22,6 +22,7 @@ from scigent.platforms.qt.shell.session_rail import (
     ProjectIdRole,
     RunningRole,
     SessionListModel,
+    NO_ACTIVE_DIR,
     SessionRail,
     UnreadRole,
     session_tokens_text,
@@ -91,6 +92,17 @@ def test_rail_groups_projects_by_name_with_counts_then_unfiled(qtbot, rail) -> N
     assert _row_data(rail, "sess_lactate", Qt.ItemDataRole.UserRole + 14) is True
     assert "Project: Hypoxia" in _row_data(rail, "sess_lactate", Qt.ItemDataRole.ToolTipRole)
     assert not rail.header.isHidden() and not hasattr(rail, "search") and not hasattr(rail, "new_button")
+
+
+def test_session_tooltip_shows_the_active_directory(qtbot, rail, fake_core, tmp_path) -> None:
+    assert NO_ACTIVE_DIR in _row_data(rail, "sess_blank", Qt.ItemDataRole.ToolTipRole).splitlines()
+    fake_core.set_active_dir("sess_blank", str(tmp_path))
+    qtbot.waitUntil(
+        lambda: NO_ACTIVE_DIR not in _row_data(rail, "sess_blank", Qt.ItemDataRole.ToolTipRole), timeout=3000
+    )
+    summary = fake_core.list_sessions()
+    active = next(s.active_dir for s in summary if s.id == "sess_blank")
+    assert active in _row_data(rail, "sess_blank", Qt.ItemDataRole.ToolTipRole).splitlines()
 
 
 def test_empty_project_still_shows_a_header(qtbot, rail, fake_core) -> None:

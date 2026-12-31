@@ -97,6 +97,7 @@ STATUS_DOT_R = 3.5
 PULSE_PERIOD_S = 1.6
 PULSE_MIN = 0.3
 MAX_TOOL_LINES = 400
+OVERLAY_IMAGE_OPACITY = 0.5
 
 _IMAGE_RESOURCE = int(QTextDocument.ResourceType.ImageResource.value)
 _CODE_FENCE = QTextFormat.Property.BlockCodeFence
@@ -537,6 +538,7 @@ class RowRenderer:
         self.pulse_fixed: float | None = None
         #: Set whenever a running dot is painted, so the view knows to keep the pulse going.
         self.painted_running = False
+        self.overlay = False
 
     # ------------------------------------------------------------------------------------ theme
     def set_font(self, font: QFont) -> None:
@@ -928,17 +930,18 @@ class RowRenderer:
         self, painter: QPainter, rect: QRectF, lay: RowLayout, *, hovered: bool, hover_pos: QPointF | None
     ) -> None:
         t = self.theme
+        ink = muted_color(dark=False) if self.overlay else None
         painter.save()
         painter.translate(rect.topLeft())
         painter.setClipRect(QRectF(0, 0, rect.width(), rect.height()))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if lay.opacity < 1.0:
             painter.setOpacity(lay.opacity)
-        if lay.bubble is not None:
+        if lay.bubble is not None and not self.overlay:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(lay.bubble_color or t.bubble)
             painter.drawRoundedRect(lay.bubble, SHAPE.radius_bubble, SHAPE.radius_bubble)
-        if lay.card is not None:
+        if lay.card is not None and not self.overlay:
             painter.setPen(QPen(t.border, SHAPE.border_rest))
             painter.setBrush(t.code_bg)
             painter.drawRoundedRect(lay.card.adjusted(0.5, 0.5, -0.5, -0.5), SHAPE.radius_button, SHAPE.radius_button)
@@ -954,7 +957,7 @@ class RowRenderer:
             painter.setPen(QPen(t.border, 2))
             painter.drawLine(*lay.rule)
         for part in lay.docs:
-            if part.background is not None:
+            if part.background is not None and not self.overlay:
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(part.background)
                 painter.drawRoundedRect(part.rect(), SHAPE.radius_block, SHAPE.radius_block)
@@ -962,14 +965,14 @@ class RowRenderer:
             painter.translate(part.origin)
             ctx = QAbstractTextDocumentLayout.PaintContext()
             pal = QPalette(t.palette)
-            pal.setColor(QPalette.ColorRole.Text, part.color)
+            pal.setColor(QPalette.ColorRole.Text, part.color if ink is None else ink)
             ctx.palette = pal
             ctx.clip = QRectF(QPointF(0, 0), part.doc.size())
             part.doc.documentLayout().draw(painter, ctx)
             painter.restore()
         for line in lay.lines:
             painter.setFont(line.font)
-            painter.setPen(line.color)
+            painter.setPen(line.color if ink is None else ink)
             flags = int(line.align) | int(Qt.TextFlag.TextWordWrap)
             if line.align == Qt.AlignmentFlag.AlignVCenter:
                 elided = painter.fontMetrics().elidedText(
@@ -984,6 +987,9 @@ class RowRenderer:
         if lay.image_rect is not None:
             if lay.image is not None:
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                if self.overlay:
+                    painter.setOpacity(painter.opacity() * OVERLAY_IMAGE_OPACITY)
+                    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
                 painter.drawImage(lay.image_rect, lay.image)
                 if hovered:
                     painter.setPen(QPen(t.border, SHAPE.border_rest))

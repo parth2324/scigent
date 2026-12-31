@@ -153,7 +153,7 @@ _ALLOWED_PREFIXES: tuple[str, ...] = ("LC_",)
 # The SCIGENT_* vars a worker genuinely needs — each one named and justified; no prefix rule.
 # - SCIGENT_HOME: the scigent home dir (worktree dev setups set it per worktree). Must be
 #   FORWARDED, not shadowed: a present-but-empty value defeats ``os.environ.get(name, default)``
-#   and scigent code in the worker's Bash would resolve a cwd-relative ``./TARASessions`` root.
+#   and scigent code in the worker's Bash would resolve a cwd-relative ``./sessions`` root.
 #   A path, not a secret.
 # - SCIGENT_ARTIFACTS_ROOT (SOFT-2643/2837): the per-user artifact ROOT. ``ARTIFACT_DIR`` (an
 #   override) is the resolved leaf; scigent code run from the worker's Bash re-resolves a

@@ -734,7 +734,7 @@ def residual_path_spans(text: str, *, exempt_starts: frozenset[int] = frozenset(
     ones: Unity Catalog volumes, DBFS mounts, ``/Workspace``, ``/opt/<project>``.
 
     ``exempt_starts`` is the set of offsets at which THIS pass wrote a placeholder, so that
-    ``[workspace]/TARASessions/x`` is not withheld as a residual of the rewrite that just
+    ``[workspace]/sessions/x`` is not withheld as a residual of the rewrite that just
     cleaned it. It is an offset test, not a text test: a placeholder that arrived in the
     content (a model-authored line, a user paste, a prompt injection) is not this pass's work
     and buys the text after it nothing. It exempts one PATH, not the rest of the token.

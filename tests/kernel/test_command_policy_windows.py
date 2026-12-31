@@ -220,5 +220,5 @@ def test_programdata_is_not_a_write_deny_prefix() -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows deny prefixes are only installed on Windows")
 def test_home_under_programdata_is_writable(tmp_path: Path) -> None:
-    root = Path(os.path.realpath(r"C:\ProgramData")) / "scigent_test_home" / "TARASessions" / "s1"
+    root = Path(os.path.realpath(r"C:\ProgramData")) / "scigent_test_home" / "sessions" / "s1"
     assert not fs_policy.is_protected_write_path(str(root / "out.txt"))

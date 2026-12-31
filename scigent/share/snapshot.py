@@ -37,7 +37,7 @@ Two shapes of failure and the stance taken on each:
 THREE PASSES, IN THIS ORDER. Secrets/identity/paths (``redact.py``) run per string as the
 material is collected; the session-id pseudonym pass (``identity_map.py``) runs LAST, over the
 frozen document. The order is load-bearing and not a preference: the path pass rewrites
-``/Users/x/.scigent/TARASessions/<id>/out.csv`` to ``[workspace]/TARASessions/<id>/out.csv`` and
+``/Users/x/.scigent/sessions/<id>/out.csv`` to ``[workspace]/sessions/<id>/out.csv`` and
 never touches trailing segments, so an ids-first order ships the raw id in a surviving path
 segment — which is exactly how the export leaked ids while the share-link path did not.
 """

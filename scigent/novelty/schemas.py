@@ -1,14 +1,4 @@
-"""Result + config schemas for the novelty engine (SOFT-1243).
-
-Faithful port of the ``autods/novelty`` schema definitions, adapted to SCIGENT v2:
-the model-floor policy (Sonnet classifier / OpenAI synth roles, no Haiku, no bi-encoder) lives in
-``NoveltyConfig``; ``sources`` map to V2's available literature tools.
-
-Authoritative source: ``/Users/aiden/Desktop/projects/T4/SCIGENT/autods/novelty/``
-(``__init__.py`` Citation/ClinicalProgram/NoveltyAssessment, ``retrieval.py``
-RetrievedPaper, ``extraction.py`` PaperEvidence, ``triangulation.py``
-TriangulationResult). Do not drift from the 2-axis ``N = max`` model.
-"""
+"""Result and config schemas for the novelty engine."""
 
 from __future__ import annotations
 
@@ -144,15 +134,7 @@ _DEFAULT_SOURCES: tuple[str, ...] = ("pubmed", "openalex")
 
 @dataclass(frozen=True)
 class NoveltyConfig:
-    """Behavioral knobs for the V2 novelty pipeline.
-
-    Model-floor policy (SOFT-1243): the cheapest tier is the ``classifier`` role
-    (Sonnet 4.6); ``synth`` (OpenAI gpt-5.6-sol by default) is used *only* for
-    the triangulation verdict.
-    No Haiku tier, no bi-encoder reranker (dropped vs autods). Cost is controlled
-    by caps (``extract_top_k``, ``max_results_per_query``) + feasibility-before-
-    novelty ordering in the brainstorm skill.
-    """
+    """Settings for the novelty pipeline."""
 
     enabled: bool = True
     sources: tuple[str, ...] = _DEFAULT_SOURCES

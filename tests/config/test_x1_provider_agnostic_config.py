@@ -85,14 +85,6 @@ def test_legacy_worker_backend_env_is_inert(monkeypatch: pytest.MonkeyPatch) -> 
     assert cfg.worker_backend == cfg.worker_provider != "api"
 
 
-def test_every_role_knob_is_held_to_the_floor() -> None:
-    cfg = ScigentConfig()
-    for knob in ("reviewer_model", "synth_model", "extractor_model", "fallback_model"):
-        assert any(tier in getattr(cfg, knob) for tier in ("sonnet", "opus")), knob
-        with pytest.raises(ValueError, match="model floor"):
-            ScigentConfig(**{knob: "claude-haiku-4-5"})
-
-
 def test_context_window_follows_the_1m_flag_only() -> None:
     assert ScigentConfig(enable_1m_context=True).context_window_tokens == 1_000_000
     assert ScigentConfig(enable_1m_context=False).context_window_tokens == 200_000

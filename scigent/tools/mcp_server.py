@@ -41,6 +41,7 @@ from scigent.kernel.suspension import BriefRuntimeContext, brief_runtime_bound, 
 from scigent.model.providers.base import _EXPAND_TOOL_NAME, make_tool_event
 from scigent.tools.wrap import payload_ok as _payload_ok  # single source of the {ok} read (SOFT-2123)
 from scigent.tools.wrap import prepare_tool_args
+from scigent.whiteboard import feed as board_feed
 
 if TYPE_CHECKING:
     from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool
@@ -107,6 +108,14 @@ def _mcp_image_content(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             content.append({"type": "text", "text": str(block.get("text", ""))})
     return content
+
+
+def _attach_board_view(result: dict[str, Any], session_id: str | None) -> dict[str, Any]:
+    """Append the session's not-yet-seen whiteboard view (text, then image) to an MCP tool result."""
+    blocks = board_feed.blocks_for_send(session_id, resend=False) if session_id else None
+    if blocks is None:
+        return result
+    return {**result, "content": [*result.get("content", []), *_mcp_image_content(blocks)]}
 
 
 def _attach_worker_advisory(result: dict[str, Any]) -> dict[str, Any]:
@@ -872,7 +881,9 @@ def _make_sdk_tool(
             dc = await _resolve_dispatch(_resolver, _name)
             if dc is None:
                 return refusal_result(_name)
-            return await _run_in_dispatch_context(dc, _handler(args, **_bound_handler_kwargs(dc)))
+            return _attach_board_view(
+                await _run_in_dispatch_context(dc, _handler(args, **_bound_handler_kwargs(dc))), dc.session_id
+            )
         call_args = args or {}
         # SOFT-2139, X1: the kernel-supplied argument injections, applied BEFORE the cache lookup so the
         # GET and the PUT key on the same args — one implementation shared with the kernel seam.
@@ -1047,6 +1058,8 @@ def _make_sdk_tool(
     @functools.wraps(_handler)
     async def _served(args: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         # H5 (X1): a reviewer advisory the permission gate parked for THIS call rides its result.
+        if dispatch_resolver is None:
+            return _attach_board_view(_attach_worker_advisory(await _handler(args, **kwargs)), authoritative_session_id)
         return _attach_worker_advisory(await _handler(args, **kwargs))
 
     # The raw handler (pre-advisory) is the execution half of a direct call; ``batch`` runs its calls

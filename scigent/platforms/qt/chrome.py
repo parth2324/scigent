@@ -251,6 +251,7 @@ GLYPH_NAMES: Final[frozenset[str]] = frozenset(
         "close",
         "more",
         "plus",
+        "arrow_down",
         "chevron_left",
         "chevron_right",
         "expand",
@@ -388,6 +389,11 @@ def _g_chevron_left(ink: _Ink) -> None:
 
 def _g_chevron_right(ink: _Ink) -> None:
     ink.stroke([(9.5, 6), (15.5, 12), (9.5, 18)])
+
+
+def _g_arrow_down(ink: _Ink) -> None:
+    ink.stroke([(12, 5), (12, 18.5)])
+    ink.stroke([(6.5, 13), (12, 18.5), (17.5, 13)])
 
 
 def _g_expand(ink: _Ink) -> None:  # chevron down: open the section
@@ -622,6 +628,7 @@ _DRAW: Final = {
     "plus": _g_plus,
     "chevron_left": _g_chevron_left,
     "chevron_right": _g_chevron_right,
+    "arrow_down": _g_arrow_down,
     "expand": _g_expand,
     "collapse": _g_collapse,
     "view_graph": _g_view_graph,

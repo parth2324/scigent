@@ -107,6 +107,7 @@ _RUNNING_STATES = frozenset({"running", "interrupting"})
 #: QSettings keys (rail-owned).
 COLLAPSED_PROJECTS_KEY = "rail/collapsedProjects"
 ARCHIVED_OPEN_KEY = "rail/archivedOpen"
+NO_ACTIVE_DIR = "No active directory"
 #: The archived drop-up shows at most this many rows, and never more than this share of the rail.
 ARCHIVED_MAX_ROWS = 6
 ARCHIVED_MAX_SHARE = 0.40
@@ -176,7 +177,7 @@ class SessionListModel(QAbstractListModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return session_title(s)
         if role == Qt.ItemDataRole.ToolTipRole:
-            bits = [session_title(s)]
+            bits = [session_title(s), s.active_dir or NO_ACTIVE_DIR]
             if s.project_name:
                 bits.append(f"Project: {s.project_name}")
             if s.tokens_total:

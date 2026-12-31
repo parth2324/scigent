@@ -11,7 +11,7 @@ that the parent never sees. Top-level (no-parent) sessions produce the same sing
 as before.
 
 Root: :attr:`ScigentConfig.artifacts_root` (env ``SCIGENT_ARTIFACTS_ROOT``, default
-``<scigent_home>/TARASessions``) — anchors ALL surfaces.
+``<scigent_home>/sessions``) — anchors ALL surfaces.
 
 Env feeds the config field via default_factory; this module reads config, never env. The bare
 ``ARTIFACT_DIR`` name is reserved for the RESOLVED LEAF (worker environment var) — config picks the

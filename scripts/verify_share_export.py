@@ -81,7 +81,7 @@ def _host_messages() -> tuple[TranscriptMessage, ...]:
             content=json.dumps(
                 [
                     {"type": "thinking", "thinking": f"compare with {OTHER_ID}; commit {SHORT_SHA}"},
-                    {"type": "text", "text": f"Writing {HOME}/TARASessions/{HOST_ID}/out.csv, colour #{HEX_COLOUR}."},
+                    {"type": "text", "text": f"Writing {HOME}/sessions/{HOST_ID}/out.csv, colour #{HEX_COLOUR}."},
                     {"type": "tool_use", "id": "t1", "name": "contract_bash", "input": {"code": f"key='{SECRET}'"}},
                 ]
             ),
@@ -146,7 +146,7 @@ def _ledger_view() -> SessionLedgerView:
                 title="out.csv",
                 parent_id="0000000001",
                 source_kind="file",
-                detail=f"{HOME}/TARASessions/{CHILD_ID}/out.csv",
+                detail=f"{HOME}/sessions/{CHILD_ID}/out.csv",
             ),
             # Past the watermark: must not appear at all.
             node("0000000006", 6, WATERMARK + 5, kind="note", title="LATE NODE", parent_id="0000000001"),

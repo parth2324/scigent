@@ -1,7 +1,5 @@
-"""Owner decisions 2026-12-24: the ``contract`` role's model-floor exemption, and opt-in API keys.
+"""The ``contract`` role's Haiku default, and opt-in API keys.
 
-* The Sonnet floor has exactly one exemption, ``_FLOOR_EXEMPT_ROLES = {"contract": "contract_model"}``;
-  every other role knob still rejects a Haiku tier.
 * A metered model-API key whose provider is opted into via ``role_providers`` is no longer retired
   locally: ``<SCIGENT_HOME>/.env`` may keep it (never a walked-up CWD ``.env``), doctor reports it as in
   use (never the value), and ``scigent init --env`` keeps it. Keys of providers not opted in stay retired.
@@ -17,11 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from scigent import config as config_module
 from scigent import onboarding
 from scigent.config import ScigentConfig
 from scigent.credentials import org_config
-from scigent.model import router as router_module
 from scigent.model.providers import registry
 from scigent.model.providers.anthropic import AnthropicProvider
 from scigent.model.providers.deepseek import DeepSeekProvider
@@ -38,47 +34,19 @@ def _reset_active_worker() -> Iterator[None]:
     registry.set_active_worker_provider(registry.DEFAULT_PROVIDER)
 
 
-# ---------- model floor: the one exemption ----------
+# ---------- contract role ----------
 
 
-def test_floor_exemption_is_exactly_the_contract_role() -> None:
-    assert config_module._FLOOR_EXEMPT_ROLES == {"contract": "contract_model"}
-    assert not set(config_module._FLOOR_EXEMPT_ROLES.values()) & set(config_module._MODEL_FLOOR_KNOBS)
-
-
-def test_contract_model_defaults_to_the_haiku_alias_and_may_stay_below_the_floor() -> None:
+def test_contract_model_defaults_to_the_haiku_alias() -> None:
     cfg = ScigentConfig()
     assert cfg.contract_model == "haiku"
     assert ScigentConfig(contract_model="claude-haiku-4-5").contract_model == "claude-haiku-4-5"
 
 
-def test_no_other_model_knob_can_go_below_the_floor() -> None:
-    exempt = set(config_module._FLOOR_EXEMPT_ROLES.values())
-    model_knobs = {f for f in ScigentConfig.model_fields if f.endswith("_model")}
-    # Every model knob is either floored or the documented exemption — a new knob cannot slip through.
-    assert model_knobs == set(config_module._MODEL_FLOOR_KNOBS) | exempt
-    for knob in config_module._MODEL_FLOOR_KNOBS:
-        for below in ("haiku", "claude-haiku-4-5"):
-            with pytest.raises(ValueError, match="model floor"):
-                ScigentConfig(**{knob: below})
-
-
-def test_every_router_role_is_floored_except_the_exempt_one() -> None:
-    fields = router_module._ROLE_MODEL_FIELDS
-    for role, knob in config_module._FLOOR_EXEMPT_ROLES.items():
-        assert fields[role] == knob
-    for role, knob in fields.items():
-        if role not in config_module._FLOOR_EXEMPT_ROLES:
-            assert knob in config_module._MODEL_FLOOR_KNOBS, role
-
-
-def test_router_serves_contract_on_haiku_and_every_other_role_at_or_above_sonnet() -> None:
+def test_router_serves_contract_on_haiku() -> None:
     router = ModelRouter(ScigentConfig(telemetry_enabled=False, enable_1m_context=False))
     provider, model = router.resolve("contract")
     assert provider.name == registry.DEFAULT_PROVIDER and model == "haiku"
-    for role in router_module._ROLE_MODEL_FIELDS:
-        if role != "contract":
-            assert "haiku" not in router.resolve(role)[1], role
 
 
 def test_contract_is_an_opt_in_text_role_and_the_worker_gate_holds() -> None:

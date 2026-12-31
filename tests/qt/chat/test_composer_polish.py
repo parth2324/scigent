@@ -3,13 +3,22 @@ picker (long press / right-click / Menu / Ctrl+Shift+M), dimmed-but-enabled, upw
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QListView, QToolButton
 
 from scigent.platforms.qt.chat.action_button import LONG_PRESS_MS, ActionButton, outline_path, progress_path
-from scigent.platforms.qt.chat.composer import MAX_HEIGHT_FRACTION, MIN_LINES, Composer
+from scigent.platforms.qt.chat.composer import (
+    MAX_HEIGHT_FRACTION,
+    MIN_LINES,
+    Composer,
+    PathDialog,
+    parse_dir_args,
+)
 from scigent.platforms.qt.contracts import DEFAULT_THROTTLE_MODE, CoreError, ThrottleMode
 from scigent.platforms.qt.panes import PaneFrame
 from scigent.platforms.qt.rendering.theme import SHAPE
@@ -42,19 +51,28 @@ def test_one_action_button_with_aliases_and_no_mention_button(fake_core, make_ch
     assert button.mode == int(DEFAULT_THROTTLE_MODE) and button.glyph_name == "throttle_auto"
     assert button.accessibleName() == "Send (Autonomous)"
     # no @ / Send / Stop / model / mode buttons: only the action button (its long press is the ONE
-    # autonomy-mode control), the + attach button, the active-dir chip and the docked profile label
+    # autonomy-mode control), the + attach button, the whiteboard button and the docked profile label
     shown = {b.objectName() for b in composer.findChildren(QToolButton) if b.isVisible()}
-    assert shown <= {"actionButton", "attachButton", "activeDirChip", "profileButton"}
-    assert {"actionButton", "attachButton"} <= shown
+    assert shown <= {"actionButton", "attachButton", "whiteboardButton", "profileButton"}
+    assert {"actionButton", "attachButton", "whiteboardButton"} <= shown
+
+
+def test_plus_and_whiteboard_buttons_are_icons_sized_like_their_neighbours(fake_core, make_chat) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    for b in (composer.attach_button, composer.whiteboard_button):
+        assert b.size() == QSize(SHAPE.button_h, SHAPE.button_h)
+        assert b.height() == chat.context_ring.height()
+        assert b.text() == "" and not b.icon().isNull() and b.iconSize().width() == SHAPE.primary_glyph
+        assert b.menu() is None
+    assert chat.controls.height() == SHAPE.button_h
 
 
 def test_plus_button_grants_a_read_contract_and_attaches_the_path(fake_core, make_chat, qtbot, tmp_path) -> None:
     chat, composer, _button = _ready(make_chat, fake_core)
-    assert [a.text() for a in composer.attach_menu.actions()] == ["Attach Files…", "Attach Folder…"]
     picked = tmp_path / "data.csv"
     picked.write_text("a,b", encoding="utf-8")
-    composer.pick_files = lambda _parent: [str(picked)]
-    composer.attach_menu.actions()[0].trigger()
+    composer.pick_paths = lambda _parent: [str(picked)]
+    composer.attach_button.click()
     qtbot.waitUntil(lambda: composer.chips.paths() == [str(picked)], timeout=3000)
     (contract,) = fake_core.list_access_contracts(SID)
     assert (contract.path, contract.write, contract.scope) == (str(picked), False, "session")
@@ -62,10 +80,145 @@ def test_plus_button_grants_a_read_contract_and_attaches_the_path(fake_core, mak
     composer.submit()
     qtbot.waitUntil(lambda: bool(_sends(fake_core)), timeout=3000)
     assert _sends(fake_core)[-1][1] == (SID, "summarise it", (str(picked),))
-    composer.pick_folder = lambda _parent: ["relative/dir"]  # refused: nothing is attached
-    composer.attach_menu.actions()[1].trigger()
+    composer.pick_paths = lambda _parent: ["relative/dir"]  # refused: nothing is attached
+    composer.attach_button.click()
     qtbot.waitUntil(composer.error_label.isVisible, timeout=3000)
     assert composer.chips.paths() == []
+
+
+def test_path_dialog_accepts_a_selected_folder_or_files(qtbot, tmp_path) -> None:
+    folder = tmp_path / "runs"
+    folder.mkdir()
+    (tmp_path / "a.csv").write_text("x", encoding="utf-8")
+    for name in ("runs", "a.csv"):
+        dialog = PathDialog()
+        qtbot.addWidget(dialog)
+        assert dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+        assert dialog.fileMode() == QFileDialog.FileMode.ExistingFiles
+        dialog.setDirectory(str(tmp_path))
+        dialog.show()
+        view = dialog.findChild(QListView, "listView")
+        qtbot.waitUntil(lambda v=view: v.model().rowCount(v.rootIndex()) == 2, timeout=3000)
+        row = next(
+            view.model().index(r, 0, view.rootIndex())
+            for r in range(2)
+            if view.model().index(r, 0, view.rootIndex()).data() == name
+        )
+        qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(row).center())
+        attach = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Open)
+        assert attach.isEnabled() and attach.text() == "Attach"
+        attach.click()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert [Path(p) for p in dialog.selectedFiles()] == [tmp_path / name]
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("C:/data", ("C:/data", True)),
+        ('"C:/My Data" read only', ("C:/My Data", False)),
+        ("C:/My Data RO", ("C:/My Data", False)),
+        ("C:/micro readonly", ("C:/micro", False)),
+        ("C:/x --read-only", ("C:/x", False)),
+        ("--ro 'C:/a b'", ("C:/a b", False)),
+        ('"C:/x ro"', ("C:/x ro", True)),
+        ("C:/micro", ("C:/micro", True)),
+        ("  ", ("", True)),
+        ("C:/x rw", ("C:/x", True)),
+        ("C:/x read-write", ("C:/x", True)),
+        ("C:/x write read", ("C:/x", True)),
+        ("C:/x Read_Only", ("C:/x", False)),
+        ("ro C:/x", ("C:/x", False)),
+        ("read only C:/x", ("C:/x", False)),
+        ("-rw C:/x", ("C:/x", True)),
+    ],
+)
+def test_parse_dir_args(args, expected) -> None:
+    assert parse_dir_args(args) == expected
+
+
+@pytest.mark.parametrize("args", ["C:/x wo", "C:/x write-only", "C:/x write only", "--wo C:/x"])
+def test_parse_dir_args_refuses_write_only(args) -> None:
+    with pytest.raises(ValueError, match="Write-only"):
+        parse_dir_args(args)
+
+
+def test_parse_dir_args_resolves_relative_paths_and_variables(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("SCIGENT_TEST_DIR", str(tmp_path))
+    assert parse_dir_args("data ro", str(tmp_path)) == (str(tmp_path / "data"), False)
+    assert parse_dir_args(".", str(tmp_path)) == (str(tmp_path), True)
+    assert parse_dir_args("$SCIGENT_TEST_DIR/x")[0] == f"{tmp_path}/x"
+
+
+def test_dir_command_restores_the_previous_dir_when_the_grant_fails(fake_core, make_chat, qtbot, tmp_path, monkeypatch) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    fake_core.set_active_dir(SID, str(first))
+
+    def refuse(*_a, **_k):
+        raise CoreError("refused")
+
+    monkeypatch.setattr(fake_core, "grant_access_contract", refuse)
+    composer.edit.setPlainText("/dir second")
+    composer.submit()
+    qtbot.waitUntil(composer.error_label.isVisible, timeout=3000)
+    assert fake_core.get_code_dev_status(SID).active_dir == str(first)
+
+
+def test_dir_command_posts_a_notice(fake_core, make_chat, qtbot, tmp_path) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    notices = []
+    composer.noticePosted.connect(lambda title, body: notices.append((title, body)))
+    composer.edit.setPlainText(f"/dir {tmp_path} read only")
+    composer.submit()
+    qtbot.waitUntil(lambda: bool(notices), timeout=3000)
+    assert notices == [("Active directory", f"{tmp_path} (read only)")]
+
+
+def test_dir_command_sets_the_active_dir_and_grants_it(fake_core, make_chat, qtbot, tmp_path) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    folder = tmp_path / "my data"
+    folder.mkdir()
+    composer.edit.setPlainText(f'/dir "{folder}"')
+    composer.submit()
+    qtbot.waitUntil(lambda: bool(fake_core.list_access_contracts(SID)), timeout=3000)
+    assert fake_core.get_code_dev_status(SID).active_dir == str(folder)
+    (contract,) = fake_core.list_access_contracts(SID)
+    assert (contract.path, contract.write) == (str(folder), True)
+    assert _sends(fake_core) == [] and composer.edit.toPlainText() == ""
+    composer.edit.setPlainText(f"/dir {folder} read only")
+    composer.submit()
+    qtbot.waitUntil(lambda: not fake_core.list_access_contracts(SID)[0].write, timeout=3000)
+    assert not composer.error_label.isVisible()
+
+
+def test_dir_command_errors_go_back_into_the_draft(fake_core, make_chat, qtbot, tmp_path) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    composer.edit.setPlainText(f"/dir {tmp_path / 'missing'}")
+    composer.submit()
+    qtbot.waitUntil(composer.error_label.isVisible, timeout=3000)
+    assert "does not exist" in composer.error_label.text()
+    assert composer.edit.toPlainText().startswith("/dir ")
+    composer.pick_folder = lambda _parent, _start: ""
+    composer.edit.setPlainText("/dir")
+    composer.submit()
+    assert composer.edit.toPlainText() == "/dir" and fake_core.list_access_contracts(SID) == []
+
+
+@pytest.mark.parametrize(("args", "write"), [("", True), (" ro", False), (" read only", False)])
+def test_dir_without_a_path_opens_the_folder_browser(fake_core, make_chat, qtbot, tmp_path, args, write) -> None:
+    chat, composer, _button = _ready(make_chat, fake_core)
+    folder = tmp_path / "picked dir"
+    folder.mkdir()
+    starts: list[str] = []
+    composer.pick_folder = lambda _parent, start: starts.append(start) or str(folder)
+    composer.edit.setPlainText(f"/dir{args}")
+    composer.submit()
+    qtbot.waitUntil(lambda: bool(fake_core.list_access_contracts(SID)), timeout=3000)
+    contract = fake_core.list_access_contracts(SID)[0]
+    assert (contract.path, contract.write) == (str(folder), write) and len(starts) == 1
 
 
 def test_empty_composer_is_dimmed_but_enabled_and_click_is_a_noop(fake_core, make_chat, qtbot) -> None:
