@@ -56,43 +56,10 @@ SERVER_NAME = "scigent_tools"
 #   * ``image_result`` — an image tool's content blocks (D10, SOFT-2164) are bounded with the kernel's
 #     ``compression.bound_image_blocks_adaptive`` and returned as MCP image content, never ``json.dumps``-ed
 #     into a text literal (which would ship megabytes of base64 as text). See ``_mcp_image_content``.
-#   * ``inject_project_context`` — ``project_id`` / ``project_name`` come from the dispatch-bound session
-#     (``_session_project``) through ``wrap.prepare_tool_args``, the same injection the kernel seam applies
-#     from its profile. An unbound or unknown session refuses the call rather than guessing a partition.
+#   * ``cache_content_key`` — ``wrap.prepare_tool_args`` folds the content key into the args before the
+#     cache lookup, the same injection the kernel seam applies.
 
 logger = logging.getLogger(__name__)
-
-
-def _session_project(session_id: str | None) -> tuple[int, str] | None:
-    """``(project_id_int, project_name)`` of the dispatch-bound session, or ``None`` when unknown.
-
-    The kernel seam injects its own ``profile.project_id_int`` / ``profile.project_id``; a profile is built
-    from exactly this pair (``sessions.project_id`` and ``StateDB.get_session_identity``), so both seams
-    inject the same partition for the same session."""
-    if not session_id:
-        return None
-    from scigent.state.db import get_state_db
-
-    db = get_state_db()
-    row = db.get_session(session_id)
-    identity = db.get_session_identity(session_id)
-    if row is None or identity is None or row.get("project_id") is None:
-        return None
-    return int(row["project_id"]), str(identity["project_id"])
-
-
-def _project_context_refusal(name: str) -> dict[str, Any]:
-    """The MCP result for an ``inject_project_context`` tool whose session project cannot be resolved."""
-    body = json.dumps(
-        {
-            "ok": False,
-            "error": (
-                f"{name}: the calling session's project could not be resolved, so the tool was not run. "
-                "Retry in a session that is bound to a project."
-            ),
-        }
-    )
-    return {"content": [{"type": "text", "text": body}], "is_error": True}
 
 
 def _mcp_image_content(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -870,7 +837,6 @@ def _make_sdk_tool(
         # M2/M3 (SOFT-2136), X1: the kernel-seam capabilities this seam re-implements, bound as SCALARS
         # like every other field above so the closure still never captures ``spec``.
         _image_result: bool = getattr(spec, "image_result", False),
-        _needs_project_ctx: bool = getattr(spec, "inject_project_context", False),
         _cache_content_key: bool = getattr(spec, "cache_content_key", False),
         _fs_effect: str = getattr(spec, "fs_effect", "none"),  # I4: workspace flush barrier for "external"
         _cache_bypass: Any = tool_cache_bypass,
@@ -892,17 +858,8 @@ def _make_sdk_tool(
         call_args = args or {}
         # SOFT-2139, X1: the kernel-supplied argument injections, applied BEFORE the cache lookup so the
         # GET and the PUT key on the same args — one implementation shared with the kernel seam.
-        if _needs_project_ctx or _cache_content_key:
-            project = await asyncio.to_thread(_session_project, _sid) if _needs_project_ctx else None
-            try:
-                call_args = prepare_tool_args(
-                    call_args,
-                    inject_project_context=_needs_project_ctx,
-                    cache_content_key=_cache_content_key,
-                    project=project,
-                )
-            except LookupError:
-                return _project_context_refusal(_name)
+        if _cache_content_key:
+            call_args = prepare_tool_args(call_args, cache_content_key=True)
         if _image_result:
             # D10 (SOFT-2164): image tools are volatile (never cached) and bypass sanitize / stub / envelope,
             # exactly as on the kernel seam; a non-image return falls through to the ordinary text tail.

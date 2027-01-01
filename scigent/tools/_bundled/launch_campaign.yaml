@@ -21,7 +21,7 @@ used_for:
   - night-time / unattended runs
 not_used_for:
   - single tool calls (call the tool directly)
-  - workflows requiring user input between steps (use hypothesis_pipeline skill)
+  - workflows requiring user input between steps
 examples:
   - input:
       hypothesis: "Sotorasib induces a reproducible MAPK-suppression signature across all KRAS G12C lung lines that reverses with MEKi co-treatment."

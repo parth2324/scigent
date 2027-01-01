@@ -1,12 +1,11 @@
-"""X1: the MCP worker seam serves what used to be kernel-seam-only (images, project context, advisories).
+"""X1: the MCP worker seam serves what used to be kernel-seam-only (images, session binding, advisories).
 
-No model calls: tool callables are local functions; the session lookup is monkeypatched.
+No model calls: tool callables are local functions.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,40 +45,28 @@ def _identity_bounding(monkeypatch: pytest.MonkeyPatch) -> None:
 # -- prepare_tool_args (one implementation for both seams) ---------------------------------------------
 
 
-def test_prepare_injects_project_context_and_refuses_without_a_project() -> None:
-    out = prepare_tool_args({"path": "x"}, inject_project_context=True, cache_content_key=False, project=(7, "proj"))
-    assert out == {"path": "x", "project_id": 7, "project_name": "proj"}
-    with pytest.raises(LookupError):
-        prepare_tool_args({}, inject_project_context=True, cache_content_key=False, project=None)
-    assert prepare_tool_args({"a": 1}, inject_project_context=False, cache_content_key=False, project=None) == {"a": 1}
+def test_prepare_only_folds_the_content_key(tmp_path: Any) -> None:
+    src = tmp_path / "a.txt"
+    src.write_text("x", encoding="utf-8")
+    assert prepare_tool_args({"a": 1}, cache_content_key=False) == {"a": 1}
+    out = prepare_tool_args({"path": str(src), "sections": ["*"]}, cache_content_key=True)
+    assert set(out) == {"path", "sections", "content_key"}
 
 
-# -- project context ------------------------------------------------------------------------------------
+# -- session binding ------------------------------------------------------------------------------------
 
 
-def test_project_context_comes_from_the_bound_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(ms, "_session_project", lambda sid: (3, "lab") if sid == "s1" else None)
+def test_the_tool_runs_in_its_bound_session() -> None:
+    from scigent.kernel.session_context import get_active_session_id
+
+    seen: list[str] = []
 
     def probe(**kw: Any) -> dict[str, Any]:
-        seen.append(kw)
+        seen.append(get_active_session_id())
         return {"ok": True}
 
-    tool = ms._make_sdk_tool(_spec(probe, inject_project_context=True), authoritative_session_id="s1")
-    out = _run(tool, {"path": "p"})
-    assert "is_error" not in out
-    assert seen == [{"path": "p", "project_id": 3, "project_name": "lab"}]
-
-
-def test_unknown_session_project_refuses_without_running(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ms, "_session_project", lambda sid: None)
-    ran: list[int] = []
-    tool = ms._make_sdk_tool(
-        _spec(lambda **kw: ran.append(1), inject_project_context=True), authoritative_session_id="s9"
-    )
-    out = _run(tool)
-    assert out["is_error"] is True and ran == []
-    assert json.loads(out["content"][0]["text"])["ok"] is False
+    out = _run(ms._make_sdk_tool(_spec(probe), authoritative_session_id="s1"), {"path": "p"})
+    assert "is_error" not in out and seen == ["s1"]
 
 
 # -- image results ----------------------------------------------------------------------------------------

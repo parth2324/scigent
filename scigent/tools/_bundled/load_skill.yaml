@@ -23,7 +23,6 @@ used_for:
   - fetching detailed parameter guidance for a specific workflow
   - looking up cross-validation procedures
 not_used_for:
-  - reference-card content (already always-loaded in L3)
   - executing the skill (this just returns the body — you act on it)
 examples:
   - input: {name: "literature_search"}

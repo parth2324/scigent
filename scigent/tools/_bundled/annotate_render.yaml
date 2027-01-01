@@ -3,18 +3,17 @@ qualified_name: scigent.tools.documents.view_page.annotate_render
 category: documents
 tags: [documents, vision, pdf, annotation]
 # Scout-only. Called after view_as_image to persist a textual description or skip marker.
-# The write path is recomputed from (path, page, project_id, project_name, max_dimension)
-# using the same key as view_as_image — always into the INTERNAL per-project render cache,
-# which no persona reads or names. project_id + project_name are kernel-injected (not LLM-supplied).
+# The write path is recomputed from (path, page, max_dimension) using the same key as
+# view_as_image — always into the INTERNAL render cache in the session's library, which no
+# persona reads or names.
 volatile: false
 max_result_size_chars: 512
-inject_project_context: true  # kernel injects project_id (int) + project_name (str) from session profile
 semantic_description: >
   Store a textual description or skip marker for a page you just viewed via view_as_image.
 
   Call this immediately after view_as_image once you have decided how to annotate the rendered
   page. Pass the same absolute `path`, `page` (and `max_dimension` if non-default) you used in the
-  view_as_image call — the tool recomputes the exact per-project cache directory internally and
+  view_as_image call — the tool recomputes the exact cache directory internally and
   writes alongside the existing PNG. The cache is internal: you neither name nor read it.
 
   This text is not a scratch note — it is what EVERY future caller gets served: the next time
@@ -41,7 +40,7 @@ used_for:
 not_used_for:
   - writing to source document paths or arbitrary filesystem locations
   - replacing process_document (use that for full-text extraction)
-  - annotating pages not rendered via view_as_image with project context
+  - annotating pages not rendered via view_as_image
 examples:
   - input: {path: "/data/reports/report.pdf", page: 1, description: "Blank title page. Title: 'Q3 2024 Results'. Author: ACME Corp."}
     output: "Annotated page 1: page-1.txt (stored in the internal render cache)"

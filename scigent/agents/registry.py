@@ -110,8 +110,8 @@ def _read_hashes(path: Path) -> dict[str, list[str] | str]:
 
 def _seed_bundled(config: ScigentConfig) -> None:
     """Sync the home copy with the package's bundled persona files, refreshing unmodified copies and keeping edited ones."""
-    source = config.agents_package_dir
-    home = config.agents_bundled_dir
+    source = config.agents_bundled_dir
+    home = config.agents_home_dir
     shipped = _read_hashes(source / SHIPPED_HASHES)
     seeded = _read_hashes(home / SEEDED_HASHES)
     current: dict[str, str] = {}
@@ -177,7 +177,7 @@ class AgentsRegistry:
 
     def _locate(self, name: str) -> tuple[Path, str]:
         """Return the root directory and base name a persona name points at."""
-        return self.config.agents_bundled_dir, name
+        return self.config.agents_home_dir, name
 
     def _reload(self) -> None:
         """Rebuild the index from the seeded bundled personas."""
@@ -187,7 +187,7 @@ class AgentsRegistry:
             self._manifests.clear()
             self.quarantined = []
             skill_index: SkillsIndex | None = None
-            root_dir = self.config.agents_bundled_dir
+            root_dir = self.config.agents_home_dir
             if root_dir.exists():
                 for path in sorted(root_dir.glob("*.yaml")):
                     if "." in path.stem:

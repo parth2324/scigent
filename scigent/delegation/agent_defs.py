@@ -229,7 +229,6 @@ def prompt_inputs_for_persona(
 
     skill_embed = tuple(child_manifest.skill_embed)
     snapshot = build_snapshot(
-        persona=child_manifest.name,
         config=config,
         user_id=user_id,
         project_id=project_id,

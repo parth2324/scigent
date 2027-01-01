@@ -1,6 +1,6 @@
 """MemorySnapshot — frozen, prompt-cache-friendly memory bundle for a turn.
 
-The kernel calls ``build_snapshot(persona=...)`` at session start and after
+The kernel calls ``build_snapshot()`` at session start and after
 compression boundaries. The returned snapshot is immutable; mid-session memory
 writes do NOT mutate it. This is the load-bearing invariant that lets the prompt
 cache stay warm across turns.
@@ -9,10 +9,8 @@ cache stay warm across turns.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
 from pydantic import BaseModel, ConfigDict
 
 from scigent.config import ScigentConfig
@@ -36,77 +34,14 @@ class MemorySnapshot(BaseModel):
     # still carries that field's key; it loads and the key is discarded.
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    reference_cards: str
     project_memory: str
     findings_digest: str
 
     def to_dict(self) -> dict[str, str]:
         return {
-            "reference_cards": self.reference_cards,
             "project_memory": self.project_memory,
             "findings_digest": self.findings_digest,
         }
-
-
-def _reference_card_owners(body: str) -> tuple[frozenset[str] | None, str | None]:
-    """Return validated owners from a card's YAML frontmatter, or an invalid reason."""
-    if not body.startswith("---\n"):
-        return None, "missing YAML frontmatter"
-    try:
-        raw_frontmatter, _card_body = body[4:].split("\n---\n", maxsplit=1)
-    except ValueError:
-        return None, "missing closing YAML frontmatter delimiter"
-
-    try:
-        metadata = yaml.safe_load(raw_frontmatter)
-    except yaml.YAMLError as exc:
-        return None, f"malformed YAML frontmatter: {exc}"
-    if not isinstance(metadata, dict):
-        return None, "YAML frontmatter must be a mapping"
-    if "always_load" in metadata:
-        return None, "obsolete always_load field is forbidden"
-
-    owners = metadata.get("owners")
-    if not isinstance(owners, list) or not owners:
-        return None, "owners must be a non-empty list"
-    if any(not isinstance(owner, str) or not owner.strip() for owner in owners):
-        return None, "owners must contain only non-empty strings"
-    if "*" in owners:
-        return None, "wildcard owner is forbidden"
-    if len(owners) != len(set(owners)):
-        return None, "owners must be unique"
-    return frozenset(owners), None
-
-
-def _read_reference_cards(directory: Path, *, persona: str) -> str:
-    """Concatenate the persona's owned reference-card files, sorted by filename.
-
-    Robust to non-card ``*.md`` files that tooling may drop into the cards dir:
-    a ``CLAUDE.md`` (agent instructions injected by the harness, not a reference
-    card) is skipped by name, and any entry that fails to read — e.g. a dangling
-    symlink — is skipped and logged rather than aborting snapshot assembly.
-    Without this a single stray/broken ``*.md`` crashes every session at startup
-    (SOFT-1762).
-    """
-    if not directory.exists():
-        return ""
-    cards: list[str] = []
-    for path in sorted(directory.glob("*.md")):
-        if path.name == "CLAUDE.md":
-            continue  # agent-instructions file injected by tooling, not a reference card
-        try:
-            body = path.read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            logger.warning("reference cards: skipping unreadable %s: %s", path, exc)
-            continue
-        owners, invalid_reason = _reference_card_owners(body)
-        if owners is None:
-            logger.warning("reference cards: skipping invalid %s: %s", path, invalid_reason)
-            continue
-        if persona not in owners:
-            continue
-        cards.append(f"<!-- {path.name} -->\n{body}")
-    return "\n\n".join(cards)
 
 
 #: The L5 budget: facts are rendered in standing order until the next line would pass it.
@@ -174,14 +109,12 @@ def _render_findings_digest(rows: list[dict[str, Any]], *, cap: int = 4000, body
 
 def build_snapshot(
     *,
-    persona: str,
     config: ScigentConfig | None = None,
     user_id: str = "local",
     project_id: str = "default",
     state_db: StateDB | None = None,
 ) -> MemorySnapshot:
     cfg = config or ScigentConfig.from_env()
-    reference_cards = _read_reference_cards(cfg.reference_cards_dir, persona=persona)
     # L5: the project's memory facts (the memory tool, scope='project') by standing, read once at
     # snapshot-build time so the frozen-snapshot / prompt-cache invariant holds. (L4 user prefs are
     # DB-canonical, surfaced via the in-proc pref registry projection in _build_system_prompt — not
@@ -234,7 +167,6 @@ def build_snapshot(
     except Exception:  # noqa: BLE001 — no/locked DB → empty digest, prompt unchanged
         findings_digest = ""
     return MemorySnapshot(
-        reference_cards=reference_cards,
         project_memory=project_memory,
         findings_digest=findings_digest,
     )

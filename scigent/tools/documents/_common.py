@@ -368,39 +368,16 @@ def _stat_cache_key(path: Path, extra: str, length: int = 12) -> str:
     return hashlib.sha256(key_input.encode()).hexdigest()[:length]
 
 
-def _project_slug(project_id: int, project_name: str) -> str:
-    """Return a filesystem-safe project subdir name.
+def library_dir() -> Path:
+    """Resolve and create the active session's library directory, ``<session home>/artifacts/library``."""
+    from scigent.kernel.session_context import get_active_session_id
+    from scigent.workspace.access import resolver
 
-    Format: ``<id>-<slugified-name>`` — globally unique (id) + stable (name).
-
-    ``project_name`` is the project's IDENTITY (``projects.name``, kernel-injected from
-    ``profile.project_id``), not its editable ``display_name``: this string is baked into a durable
-    cache directory, so a label would strand every cached conversion the moment a user renamed the
-    project. For projects created since the identity/label split the identity is an opaque 6-hex id,
-    which makes the slug half less readable and correspondingly more stable — the intended trade.
-    """
-    slug = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-") or "project"
-    return f"{project_id:03d}-{slug}"
-
-
-def library_dir(project_id: int, project_name: str) -> Path:
-    """Resolve (and create) the project-scoped durable library directory.
-
-    Anchored on ``ScigentConfig.library_root`` (durable, session-independent) with a
-    per-project subdir so cached conversions don't cross project boundaries.
-
-    Args:
-        project_id: Numeric project id, formatted as a zero-padded triple in the slug.
-        project_name: The project's immutable IDENTITY (never its display label — see
-            ``_project_slug``); slugified into filesystem-safe form.
-
-    Returns:
-        Path of the created library directory
-        ``<ScigentConfig.library_root>/<id>-<slug>/``.
-    """
-    from scigent.config import ScigentConfig
-
-    lib = ScigentConfig.from_env().library_root / _project_slug(project_id, project_name)
+    sid = get_active_session_id()
+    artifacts = resolver().artifacts(sid) if sid else None
+    if not artifacts:
+        raise LookupError("no active session: the document library lives in a session's artifacts folder")
+    lib = Path(artifacts) / "library"
     lib.mkdir(parents=True, exist_ok=True)
     return lib
 

@@ -81,11 +81,6 @@ class ToolManifest(BaseModel):
     # fields (semantic_description / requires_credentials / compute_class / volatile). Prose, not a
     # filename — no per-tool prompt file. Append-only: existing manifests omit it and get the slice.
     review_guidance: str | None = None
-    # When true, the kernel injects ``project_id`` (int) and ``project_name`` (str)
-    # from the active session profile into the args dict before calling the tool.
-    # Tools that declare this MUST NOT expose project_id/project_name in their
-    # input_schema — those fields are kernel-resolved, not LLM-supplied.
-    inject_project_context: bool = False
     # When true, the kernel injects ``content_key`` (a content hash of the ``path`` arg) into the
     # args before the cache lookup so the k-cache key is content-addressed (SOFT-2139). The tool
     # MUST accept ``content_key`` and MUST NOT expose it in its input_schema.

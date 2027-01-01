@@ -130,13 +130,8 @@ def load_suite(path: str | Path) -> Suite:
     suite = Suite.model_validate(data)
     validate_persona(suite.persona)
     cwd = os.getcwd()
-    # $library resolves to the durable library root: <scigent_home>/library. Reads via
-    # ScigentConfig so behavior tracks the same cascade documented in scigent/tools/documents/_common.py.
-    from scigent.config import ScigentConfig
-
-    library_root = str(ScigentConfig.from_env().library_root)
     for case in suite.cases:
-        case.prompt = case.prompt.replace("$library", library_root).replace("$cwd", cwd)
+        case.prompt = case.prompt.replace("$cwd", cwd)
     return suite
 
 

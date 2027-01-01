@@ -3,7 +3,6 @@
 from scigent.reasoning.capture import (
     CapturePoint,
     capture_gate_dialog,
-    capture_plan,
     capture_rationale,
     capture_thinking,
     capture_tool_exec,
@@ -14,7 +13,6 @@ __all__ = [
     "CapturePoint",
     "capture_thinking",
     "capture_rationale",
-    "capture_plan",
     "capture_gate_dialog",
     "capture_tool_exec",
     "explain_turn",

@@ -11,12 +11,6 @@ tags: [figures, visualization, matplotlib, seaborn, publication, plotting]
 
 # Publication-Quality Figure Guide
 
-**Vision figure provenance.** A pathway/program movement figure must receive values from
-`query_vision_scores(..., dataset="tahoe100m", relation="differential")` or the same call with
-`dataset="caspian"`; vocabulary comes from `list_vision_gene_sets` with matching selectors. Record
-the selected tool, dataset, relation, and release. Never cite a raw member filename as the scoring
-source. Absolute-activity figures explicitly use `relation="absolute"` and do not imply movement.
-
 Standards and best practices for generating figures suitable for Nature, Cell, and Science.
 All SCIGENT-generated figures should follow these guidelines by default. (Soul rule: every figure is
 saved to `ARTIFACT_DIR`, never `plt.show()` — see the Saving section.)
@@ -47,7 +41,7 @@ CLAIM STATUS:
 ## Sign and Endpoint Semantics
 
 - Every signed axis, color scale, score, and effect MUST define its sign and favorable direction in the pre-plot specification, labels, and manifest; the endpoint MUST be named rather than assuming that larger is better.
-- For PRISM `LFC` — log2 viability on the 25Q2 viability tools, `AUC − 1` on the v0 biomarker matrix — more-negative values mean greater sensitivity in both; never relabel that direction as greater resistance.
+- For PRISM `LFC` (log2 viability) and `AUC − 1`, more-negative values mean greater sensitivity in both; never relabel that direction as greater resistance.
 - For a signed signature, state explicitly whether each direction means activation, reversal, or the desired response; never use a bare "higher is better" label.
 - Signature identity refers to the SOFT-3034 validated-signature roster; this guide does not add a roster or validator.
 - Signature annotations preserve the behavior owned by SOFT-3037; this guide does not add a per-signature label, annotation, or duplicate-annotation rule.
@@ -140,7 +134,6 @@ ax.scatter(up_fc, up_pval, c=COLOR_UP, s=12, alpha=0.8, edgecolors="none")
 ax.scatter(down_fc, down_pval, c=COLOR_DOWN, s=12, alpha=0.8, edgecolors="none")
 
 # Set fdr_threshold explicitly from the DE/ORA owner before plotting.
-# Source of truth: `methodological_constraints.md`, “FDR defaults”.
 ax.axhline(-np.log10(fdr_threshold), ls="--", lw=0.5, c="grey")
 ax.axvline(1, ls="--", lw=0.5, c="grey")
 ax.axvline(-1, ls="--", lw=0.5, c="grey")
@@ -210,10 +203,9 @@ ax.set_ylabel("% Viability")
 
 ### Replicate Dispersion and S/N Display
 
-This section owns figure display only; `perturbation_biology_best_practices.md` § `Reporting, two views, and S/N` owns the S/N definition and interpretation. The planning menu key for this section is `replicate-dispersion`.
+The planning menu key for this section is `replicate-dispersion`.
 
-- For a replicate-bearing design, show replicate units and within-unit dispersion using the median/IQR idiom; S/N MAY be annotated only under the cited definition, and an annotated value `≲1` MUST carry that warning in the caption.
-- For Tahoe-100M and Caspian, the caption and manifest MUST state that within-condition dispersion is unavailable, and the figure MUST NOT render a numeric S/N; both are one-well-per-condition designs, and Caspian Plate 6/14 is not an exemption.
+- For a replicate-bearing design, show replicate units and within-unit dispersion using the median/IQR idiom; S/N MAY be annotated, and an annotated value `≲1` MUST carry a low-S/N warning in the caption.
 
 ### UMAP / Embeddings
 
@@ -278,34 +270,15 @@ Feature (rows) x drug (columns), values are Spearman rho. The planning menu key 
 - Do NOT z-score (values are already correlation coefficients).
 - Annotate rows by feature type (expression, mutation, CNV), columns by MOA.
 - If a feature row is sign-flipped for display, append the literal `**` to that row's on-figure label; the caption MUST say that `**` marks a sign-flipped feature and translate each color direction back to the original feature and sensitivity-endpoint semantics. This is a feature-row transformation marker, not a signature-identity annotation.
-- This figure consumes an upstream feature family computed from a sensitivity vector and feature matrix with inputs already in hand. Mask cells using the FDR threshold pre-specified for that family in `feature_scoring_and_sensitivity.md`, “Per-feature correlation framework”; this figure recipe does not choose a second cutoff.
+- This figure consumes an upstream feature family computed from a sensitivity vector and feature matrix with inputs already in hand. Mask cells using the FDR threshold pre-specified for that family; this figure recipe does not choose a second cutoff.
 
 ### Signature Activity Heatmaps
 
 The planning menu key for this section is `signature-activity-heatmap`.
 
-Pathway (rows) x treatment (columns). For a `tahoe_analyst` Tahoe-100M pathway figure, values come
-only from `query_vision_scores(..., dataset="tahoe100m", relation="differential")`; record the
-selected tool, dataset, relation, and release in `source_release` as the sole scoring source.
-Absolute activity, GMT/gseapy, and gene-level follow-up must never appear as a second scoring
-source. Cite gene-level evidence separately at gene grain.
-- Values from `query_vision_scores(..., dataset="tahoe100m", relation="differential")` are already
-  treatment-minus-plate-matched-DMSO and must NOT be z-scored again.
+Pathway (rows) x treatment (columns).
 - Use `RdBu_r` centered at 0
 - Preserve treatment ordering on columns (dose escalation)
-
-### Differential VISION Dose-Pair Scatter
-The planning menu key for this section is `vision-dose-pair-scatter`. Its selected relation is
-`query_vision_scores(..., dataset="tahoe100m", relation="differential")`, or the same call with
-`dataset="caspian"` when that is the active dataset.
-
-- Use the same selected diff-Vision artifact that supports the claim and signature heatmap: `query_vision_scores(..., dataset="tahoe100m", relation="differential")`, or the same call with `dataset="caspian"`, returns producer-stored treatment-minus-plate-DMSO scores as the sole numeric source. If one primary dose is missing, make one bounded counterpart retrieval with the same dataset, drug, cell-line, and public-program filters; never locally subtract, z-score, impute scores, or treat dose/program rows as replicates.
-- Use x = 0.5 and y = 5.0 in the authoritative panel's declared dose unit by default; use a different lower/higher pair only when the plan or authoritative data card declares the panel-equivalent primary pair, and put the actual lower dose on x and higher dose on y without mixing units.
-- Pair on every non-dose identity column, at minimum dataset, drug, cell line, and public program. Report the number of complete pairs and disclose incomplete-pair and ambiguous-duplicate exclusions; never silently aggregate duplicates.
-- Draw an identity line, equal x/y limits and aspect, and zero reference lines so sign reversals and off-identity departures are visible. A fitted trend or correlation may be supplementary but never replaces the identity line or becomes replication evidence.
-- Make drug, cell line, and public program identifiable through restrained labels, facets, or an equally explicit encoding, and label salient off-identity and sign-reversing points without creating an unreadable text field.
-- Use the existing colorblind palette, typography, figure dimensions, caption, plotted-data export, manifest, PDF/PNG, and static-poster bundle rules. For `query_vision_scores(..., dataset="tahoe100m", relation="differential")`, or the same call with `dataset="caspian"`, axis titles include the actual dose values and units plus ‘differential VISION score’.
-- State in the caption that dose conditions may be on different plates and bound interpretation to qualitative cross-dose concordance/divergence; do not claim biological replication, infer a dose-response curve, or imply that the figure removes plate confounding.
 
 ### Transcriptome Reversal Plots
 
@@ -383,7 +356,7 @@ An optional run-level `figure_manifest.tsv` is an index only and MUST NOT replac
 | `figure_id` | Stable ID shared by the directory and filenames. |
 | `generating_script` | String containing the repo path or stable script ID that generated the figure; it is provenance, not a bundle role or copied output. |
 | `claim_question` | Claim or question the figure addresses. |
-| `source_release` | Data source and release/version. For a `tahoe_analyst` Tahoe-100M pathway figure, record `query_vision_scores(..., dataset="tahoe100m", relation="differential")` plus release/path identity as the sole scoring source; absolute Vision, GMT/gseapy, the verification proxy, and gene-level follow-up never appear as a second scoring source. |
+| `source_release` | Data source and release/version. |
 | `statistical_unit` | Unit of independent evidence. |
 | `n_definition_by_group` | Per-group post-exclusion N and what it counts. |
 | `x_y_quantities_units` | X/Y quantities and physical or transformed units. |

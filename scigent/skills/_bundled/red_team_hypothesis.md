@@ -28,19 +28,18 @@ tags: [red_team, hypothesis, falsification, retrospective, orchestration]
 > the step silently and continue.
 
 Use this retrospective mode only for a claim the researcher already holds. It is a thin
-orchestration layer over the existing methodology owners, not a new scientific method or the
-prospective `hypothesis_pipeline`.
+orchestration layer over the existing methodology owners, not a new scientific method.
 
-## Attack-class pointer menu
+## Attack classes
 
-- `dose implausibility (only-at-5µM)` — `scigent/skills/_bundled/perturbation_biology_best_practices.md` § `Dose-Response Analysis`; `scigent/skills/_bundled/dataset_description.md` § `Interpreting DE results (precomputed and custom)`; `scigent/skills/_bundled/phenotype_scores.md` § `Dose-response shape`; `scigent/memory/_bundled/reference_cards/methodological_constraints.md` § `What one well per condition does not identify`
-- `same-MOA non-reproduction` — `scigent/skills/_bundled/cross_validation_playbook.md` § `The routing table`; `scigent/skills/_bundled/drug_prioritization.md` § `Within-MOA outliers are leads, not errors`
-- `lineage/genotype confound` — `scigent/memory/_bundled/reference_cards/methodological_constraints.md` § `Agreement that is not corroboration`; `scigent/skills/_bundled/perturbation_biology_best_practices.md` § `Cell-Line Specificity`
-- `broad toxicity as selectivity` — `scigent/skills/_bundled/cross_validation_playbook.md` § `The routing table`
-- `aggregation artifact` — `scigent/memory/_bundled/reference_cards/methodological_constraints.md` § `What one well per condition does not identify`; `scigent/skills/_bundled/brainstorm.md` § `Kill / demote criteria — what one well cannot support`
-- `small-N subgroup` — `scigent/skills/_bundled/brainstorm.md` § `Kill / demote criteria — what one well cannot support`; `scigent/skills/_bundled/phenotype_scores.md` § `Pitfalls that change the answer`
-- `signature-name-without-benchmark` — `scigent/skills/_bundled/hypothesis_pipeline.md` § `Stage 5 — Validate`; `scigent/skills/_bundled/signature_validation.md` § `Define the signature before scoring`; `scigent/skills/_bundled/signature_validation.md` § `Choose a directional benchmark`
-- `timepoint mismatch` — `scigent/skills/_bundled/hypothesis_pipeline.md` § `Timepoint exception`; `scigent/skills/_bundled/phenotype_scores.md` § `Pitfalls that change the answer`
+- `dose implausibility` — is the effect specific to one dose, or does the dose-response shape make biological sense?
+- `same-MOA non-reproduction` — do other drugs in the same mechanism class show the effect?
+- `lineage/genotype confound` — is the effect actually a cell-line-specific property unrelated to the drug?
+- `broad toxicity as selectivity` — does the claimed selectivity hold, or is it high-dose toxicity?
+- `aggregation artifact` — could the result be an artifact of how the data were aggregated or the wells handled?
+- `small-N subgroup` — is the claimed effect driven by a small subset of cells or replicates?
+- `signature-name-without-benchmark` — is the signature properly defined and validated against a directional control?
+- `timepoint mismatch` — is the claimed effect actually observed at the stated timepoint, or at a different one?
 
 ## Step 1 — Restate the held claim
 
@@ -60,10 +59,8 @@ Select the 3–5 strongest concrete attack instances that could materially chang
 rank them by claim-dispositive value. The 3–5 target counts attack instances, not distinct menu
 classes.
 
-Each ranked entry names its menu class and owner pointer, explains why it applies to this claim, and
-states the observation that would defeat or materially weaken the claim. Load and follow the named
-owner before applying a selected class; the always-loaded `methodological_constraints` card needs no
-duplicate load. If an owner disagrees with this skill, the owner wins.
+Each ranked entry names its attack class, explains why it applies to this claim, and
+states the observation that would defeat or materially weaken the claim.
 
 If the claim does not support three honest attacks, say what is underspecified or inapplicable
 instead of filling the list. Do not pad with class names or invent attacks.
@@ -102,12 +99,11 @@ Return exactly one local verdict with its evidence basis and tested/untested att
   and untested coverage.
 
 Timepoint mismatch alone cannot produce `refuted`. User-reported, unverified numbers cannot settle
-any verdict. `survives (for now)` is not an evidence class; retain the evidence class assigned by
-`methodological_constraints` for every finding.
+any verdict. `survives (for now)` is not an evidence class; retain the evidence class assigned 
+for every finding.
 
 The verdict is local and advisory, not a program disposition. Never record a program decision from
-this skill. When the researcher wants an advance/refine/replicate/stop decision recorded, route them
-to `hypothesis_pipeline` Stage 6.
+this skill.
 
 Render the selected check's internal cost class in researcher language as exactly one of “a quick
 lookup”, “a background pass of a few minutes”, or “a cluster run”. Never print the internal class

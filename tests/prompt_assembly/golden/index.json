@@ -1,33 +1,33 @@
 {
-  "assets_digest": "4391c28f240b5d860ad5a3ccd6da04ebf930c4a34f8c1982915cd361da60d50b",
+  "assets_digest": "27079eeca628e5433e328c9940c881194ec9ac857850da1c8a068eb66612b473",
   "cases": {
     "child-analyst": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user",
-      "static_len": "41615"
+      "static_len": "39560"
     },
     "child-analyst-advisory": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: analyst \u00b7 role: user",
-      "static_len": "41645"
+      "static_len": "39590"
     },
     "child-code_dev": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: code_dev \u00b7 role: user",
-      "static_len": "24521"
+      "static_len": "24365"
     },
     "child-delegated_worker": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: delegated_worker \u00b7 role: user",
-      "static_len": "19799"
+      "static_len": "19635"
     },
     "child-librarian": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: librarian \u00b7 role: user",
-      "static_len": "31794"
+      "static_len": "30236"
     },
     "child-reviewer": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: reviewer \u00b7 role: user",
-      "static_len": "38511"
+      "static_len": "38355"
     },
     "host": {
       "dynamic": "## L10 \u2014 Runtime metadata\nsession_id: 00000000-0000-4000-8000-00000000c0de \u00b7 active_agent: scigent_host \u00b7 role: user",
-      "static_len": "41775"
+      "static_len": "41103"
     }
   }
 }

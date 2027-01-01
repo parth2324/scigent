@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-IntentLabel = Literal["chat", "hypothesis", "brainstorm", "campaign", "command"]
+IntentLabel = Literal["chat", "command"]
 
 
 class ResolvedIntent(BaseModel):

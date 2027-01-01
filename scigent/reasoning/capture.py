@@ -87,10 +87,6 @@ def capture_rationale(buffer: TurnBuffer, turn_id: int, content: str, **meta: An
     buffer.append(CapturePoint(turn_id=turn_id, capture_type="tool_rationale", content=content, meta=dict(meta)))
 
 
-def capture_plan(buffer: TurnBuffer, turn_id: int, content: str, **meta: Any) -> None:
-    buffer.append(CapturePoint(turn_id=turn_id, capture_type="plan", content=content, meta=dict(meta)))
-
-
 def capture_gate_dialog(buffer: TurnBuffer, turn_id: int, content: str, **meta: Any) -> None:
     buffer.append(CapturePoint(turn_id=turn_id, capture_type="gate_dialog", content=content, meta=dict(meta)))
 

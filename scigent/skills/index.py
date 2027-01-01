@@ -152,7 +152,7 @@ def _parse_covers(raw: object) -> list[str]:
 # Admits every one of the shipped registry names, including the double-underscore family
 # (``network__ppi_analysis``). Anchored with ``fullmatch`` below, and ``$`` is avoided for the
 # same reason ``_DATA_CLASS_RE`` avoids it — Python's ``$`` also matches before a terminal
-# newline, so ``"query_compound\n"`` would otherwise validate.
+# newline, so ``"load_skill\n"`` would otherwise validate.
 _TOOL_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")
 
 # Sentinel separating an ABSENT ``required_tools:`` key from an explicit null (the key

@@ -343,7 +343,6 @@ class ToolsRegistry:
             image_result=manifest.image_result,
             fs_effect=manifest.fs_effect,
             data_class=manifest.data_class,
-            inject_project_context=manifest.inject_project_context,
             cache_content_key=manifest.cache_content_key,
         )
 

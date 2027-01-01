@@ -131,7 +131,6 @@ class ChildSpec:
 
         skill_embed = tuple(self.manifest.skill_embed) if self.manifest is not None else ()
         snapshot = build_snapshot(
-            persona=self.manifest.name if self.manifest is not None else self.agent_id,
             config=self.config,
             user_id=self.user_id,
             project_id=self.project_id,

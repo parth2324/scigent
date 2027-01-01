@@ -10,7 +10,7 @@ Read-through cache (library/):
     disk (``key = library_key(path)``, content-addressed and stem-embedding).  A
     cache hit skips the extractor entirely
     and returns the stored markdown — deduplicated across the k-cache (keyed on the
-    single ``path``) and cross-session (durable root, not per-session).  A miss runs
+    single ``path``) within the calling session's ``artifacts/library``.  A miss runs
     the extractor, writes the result, and returns it.
 
 One file per call: a reader (the host or analyst) fans out parallel ``process_document`` calls (one per
@@ -167,7 +167,7 @@ def _outline(path: str) -> list[Section]:
     return sections_from_markdown(result.body)
 
 
-def _doc_dir(key: str, project_id: int, project_name: str, subdir: str | None = None) -> Path:
+def _doc_dir(key: str, subdir: str | None = None) -> Path:
     """Resolve the library doc dir for a whole document, or for ONE of its sections.
 
     THE INVARIANT THIS EXISTS TO PROTECT: a partial extraction must never be readable as a
@@ -187,11 +187,11 @@ def _doc_dir(key: str, project_id: int, project_name: str, subdir: str | None = 
     A whole-document call never reads ``sections/``; a section call never reads ``report.md``. The
     sentinel/atomic-write machinery is reused verbatim for both.
     """
-    root = library_dir(project_id, project_name) / key
+    root = library_dir() / key
     return root if subdir is None else root / "sections" / subdir
 
 
-def _cache_lookup(path: str, key: str, project_id: int, project_name: str, subdir: str | None = None) -> str | None:
+def _cache_lookup(path: str, key: str, subdir: str | None = None) -> str | None:
     """Return cached markdown for *key* if a complete ``<key>/`` doc dir exists.
 
     ``key`` (``library_key``) is content-addressed and already embeds the source stem
@@ -203,7 +203,7 @@ def _cache_lookup(path: str, key: str, project_id: int, project_name: str, subdi
     Gates on the ``.complete`` sentinel: a dir without it (crash / in-progress /
     racing writer mid-write) is treated as a miss and falls through to reprocess.
     """
-    doc_dir = _doc_dir(key, project_id, project_name, subdir)
+    doc_dir = _doc_dir(key, subdir)
     if doc_dir.is_dir() and is_complete(doc_dir):
         md_files = list(doc_dir.glob("*.md"))
         if md_files:
@@ -218,8 +218,6 @@ def _cache_write(
     path: str,
     key: str,
     result: ExtractResult,
-    project_id: int,
-    project_name: str,
     subdir: str | None = None,
 ) -> None:
     """Persist ONE extraction under its doc dir: markdown, then the ``.complete`` sentinel LAST.
@@ -242,7 +240,7 @@ def _cache_write(
     ``write_media`` itself stays in ``_common`` (unused by the router, still unit-tested).
     """
     stem = Path(path).stem
-    doc_dir = _doc_dir(key, project_id, project_name, subdir)
+    doc_dir = _doc_dir(key, subdir)
     doc_dir.mkdir(parents=True, exist_ok=True)  # race-safe (exist_ok)
     _atomic_write_text(doc_dir / f"{stem}.md", result.body)  # 1. md first (atomic)
     mark_complete(doc_dir)  # 2. sentinel LAST (atomic)
@@ -340,7 +338,7 @@ def _payload(
 _DIR_MAX_FILES = 200
 
 
-def _directory_index(d: Path, project_id: int, project_name: str) -> dict:
+def _directory_index(d: Path) -> dict:
     """Aggregate the STORED manifests for the supported files directly inside *d*.
 
     A pure READER. It converts nothing and discovers nothing — that is what makes it cheap, and it
@@ -368,7 +366,7 @@ def _directory_index(d: Path, project_id: int, project_name: str) -> dict:
     # index to _DISPATCH extensions silently orphaned exactly that work — the manifest was written,
     # returned ok, and could never be surfaced again. Caught by a live reader, which noticed its own
     # notes going missing. The index is "what we know", not "what we can convert".
-    known = _manifest.manifests_by_source(project_id, project_name)
+    known = _manifest.manifests_by_source()
 
     rows: list[dict] = []
     total = 0
@@ -415,7 +413,7 @@ def _directory_index(d: Path, project_id: int, project_name: str) -> dict:
 
 
 @wrap_tool()
-def discover_document(path: str, *, project_id: int, project_name: str) -> str:
+def discover_document(path: str) -> str:
     """Report a document's structure as JSON — cheaply, WITHOUT converting it.
 
     The front door to :func:`process_document`. Measured on real fixtures, probing costs 0.2–4.2 ms
@@ -443,17 +441,13 @@ def discover_document(path: str, *, project_id: int, project_name: str) -> str:
       supported file with its ``unexplored``/``structure_only``/``summarized`` state. See
       :func:`_directory_index` for the recursion and bounding decisions.
 
-    ``project_id``/``project_name`` are kernel-injected (``inject_project_context`` in the yaml
-    manifest), exactly as for :func:`process_document`, and are hidden from ``input_schema``: the
-    manifest store is project-scoped, so discovery needs the same scope its writes and reads use.
-
     Never raises: any failure degrades to ``supported``/``sections`` reflecting what could be
     determined, matching ``process_document``'s M6 contract.
     """
     try:
         p = Path(path)
         if p.is_dir():
-            return json.dumps(_directory_index(p, project_id, project_name), ensure_ascii=False)
+            return json.dumps(_directory_index(p), ensure_ascii=False)
 
         fmt = _file_type(path)
         handler = _handler(path)
@@ -482,8 +476,6 @@ def discover_document(path: str, *, project_id: int, project_name: str) -> str:
         payload = _payload(path, fmt, supported=True, needs_vision=needs_vision, sections=sections)
         _manifest.write_layer(
             path,
-            project_id,
-            project_name,
             format=fmt,
             supported=True,
             needs_vision=needs_vision,
@@ -502,8 +494,6 @@ def process_document(
     path: str,
     sections: list[str] | None = None,
     *,
-    project_id: int,
-    project_name: str,
     content_key: str | None = None,
 ) -> str:
     """Extract the document at *path* into markdown — ONE file per call, scoped to *sections*.
@@ -532,26 +522,26 @@ def process_document(
         key = content_key or library_key(path)
 
         if wanted == [WILDCARD]:
-            cached = _cache_lookup(path, key, project_id, project_name)
+            cached = _cache_lookup(path, key)
             if cached is not None:
                 body, tok = cached, estimate_tokens(cached)
             else:
                 result = _process_one(path)
                 body, tok = result.body, result.token_estimate
                 if result.status != "error":
-                    _cache_write(path, key, result, project_id, project_name)
+                    _cache_write(path, key, result)
         else:
             parts: list[str] = []
             for section_id in wanted:
                 subdir = _section_subdir(section_id)
-                cached = _cache_lookup(path, key, project_id, project_name, subdir)
+                cached = _cache_lookup(path, key, subdir)
                 if cached is not None:
                     parts.append(cached)
                     continue
                 result = _process_section(path, section_id)
                 parts.append(result.body)
                 if result.status != "error":
-                    _cache_write(path, key, result, project_id, project_name, subdir)
+                    _cache_write(path, key, result, subdir)
             body = "\n\n".join(parts)
             tok = estimate_tokens(body)
 

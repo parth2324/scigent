@@ -654,10 +654,6 @@ class ScigentConfig(BaseModel):
         return self.project_dir(user_id, project_id) / "skills"
 
     @property
-    def reference_cards_dir(self) -> Path:
-        return Path(__file__).parent / "memory" / "_bundled" / "reference_cards"
-
-    @property
     def skills_bundled_dir(self) -> Path:
         return Path(__file__).parent / "skills" / "_bundled"
 
@@ -666,11 +662,11 @@ class ScigentConfig(BaseModel):
         return Path(__file__).parent / "tools" / "_bundled"
 
     @property
-    def agents_bundled_dir(self) -> Path:
+    def agents_home_dir(self) -> Path:
         return self.scigent_home / "agents"
 
     @property
-    def agents_package_dir(self) -> Path:
+    def agents_bundled_dir(self) -> Path:
         return Path(__file__).parent / "agents" / "_bundled"
 
     @property
@@ -685,16 +681,6 @@ class ScigentConfig(BaseModel):
     def sessions_root(self) -> Path:
         """Where every session home lives: ``<scigent_home>/sessions``."""
         return self.scigent_home / "sessions"
-
-    @property
-    def library_root(self) -> Path:
-        """The durable document library: ``<scigent_home>/library``."""
-        return self.scigent_home / "library"
-
-    @property
-    def gather_root(self) -> Path:
-        """The durable gather corpora: ``<scigent_home>/gather``."""
-        return self.scigent_home / "gather"
 
 
 # Replaced atomically; never mutated in place.

@@ -73,7 +73,6 @@ class PromptLayerInputs:
     soul_md: str  # L1 (raw file text; stripped at composition)
     identity: str  # L2 (fully composed: Communication unit, worker FUSE unit)
     persona_manual_parts: tuple[str, ...]  # () or (manuals_md, "") between L2 and L3
-    reference_cards: str  # L3
     findings_digest: str  # L3
     user_md_block: str  # L4
     project_memory: str  # L5
@@ -140,9 +139,6 @@ def compose_system_prompt(inputs: PromptLayerInputs) -> ComposedSystemPrompt:
         inputs.identity,
         "",
         *inputs.persona_manual_parts,
-        "## L3 — Reference cards (always loaded)",
-        inputs.reference_cards or "(none)",
-        "",
         "## L3 — Project findings (discovered so far)",
         inputs.findings_digest or "(no findings yet)",
         "",
@@ -428,7 +424,6 @@ def gather_prompt_layer_inputs(
         soul_md=soul_md,
         identity=identity,
         persona_manual_parts=tuple(persona_manual_parts),
-        reference_cards=snapshot.reference_cards,
         findings_digest=snapshot.findings_digest,
         user_md_block=user_md_block,
         project_memory=snapshot.project_memory,

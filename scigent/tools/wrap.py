@@ -148,30 +148,16 @@ def payload_ok(result: Any) -> bool:
     return bool(result.get("ok", True)) if isinstance(result, dict) else True
 
 
-def prepare_tool_args(
-    args: dict[str, Any],
-    *,
-    inject_project_context: bool,
-    cache_content_key: bool,
-    project: tuple[int, str] | None,
-) -> dict[str, Any]:
+def prepare_tool_args(args: dict[str, Any], *, cache_content_key: bool) -> dict[str, Any]:
     """Apply the kernel-supplied argument injections for one tool call (SOFT-2139), BEFORE any cache lookup.
 
     The one implementation both tool seams use (the kernel ``ScigentAgent._invoke_tool`` and the MCP
     worker seam ``mcp_server._handler``), so the cache GET and PUT key on the same args on either seam.
 
-    * ``inject_project_context``: adds ``project_id`` (int) and ``project_name`` (str) from ``project``.
-      The fields are hidden from the tool's input schema. ``project`` is ``(project_id_int, project_name)``
-      of the calling session; a ``None`` project raises ``LookupError`` (the caller refuses the call — a
-      tool must never run against a guessed partition).
     * ``cache_content_key``: folds a content hash of ``args["path"]`` into ``content_key`` so identical bytes
       hit the cache and an in-place edit misses, and canonicalizes ``sections`` (list order must not fork
       the key). Never raises: a fingerprint failure leaves the args as they were.
     """
-    if inject_project_context:
-        if project is None:
-            raise LookupError("the calling session's project could not be resolved")
-        args = {**args, "project_id": project[0], "project_name": project[1]}
     if cache_content_key and isinstance(args.get("path"), str):
         try:
             from scigent.tools.documents._common import library_key, normalize_sections

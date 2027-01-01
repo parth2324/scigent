@@ -2,11 +2,9 @@ name: process_document
 qualified_name: scigent.tools.documents.process_document
 category: documents
 tags: [documents, extraction, pdf, docx, pptx, xlsx, html, markdown]
-# Converts ONE document per call to markdown. project_id + project_name are kernel-injected
-# (inject_project_context) and scope the durable library/ conversion cache to the project.
-volatile: false  # content-addressed + durable — the same bytes reconvert to the same markdown
+# Converts ONE document per call to markdown, caching conversions in the calling session's library/.
+volatile: false  # content-addressed — the same bytes reconvert to the same markdown
 max_result_size_chars: 0  # no cap: whole documents reach the tool cache, which serves them as stubs
-inject_project_context: true  # kernel injects project_id (int) + project_name (str) from the session profile
 cache_content_key: true  # SOFT-2139: kernel injects content_key=<sha of the file> BEFORE the cache lookup so
                          # the k-cache key is content-addressed — identical bytes HIT (skip Docling), an in-place
                          # edit at the same path MISSES → re-extract. The tool reuses content_key as its library key.
@@ -24,8 +22,8 @@ semantic_description: >
   you need with expand_tool_result. Converts ONE file per call: to process several files, issue
   parallel calls (one per path) so a slow or corrupt file never blocks its siblings.
   Scanned/image PDFs and embedded figures come back as ⟨needs-vision: <ref>⟩ markers — open those
-  with view_as_image. Conversions persist losslessly to a durable per-project library/ folder and
-  are reused across turns/sessions; an oversized whole-document read is served but not stored, so
+  with view_as_image. Conversions persist losslessly to this session's library folder and are
+  reused across turns; an oversized whole-document read is served but not stored, so
   it reconverts next time. Naming sections keeps the result durable.
 used_for:
   - reading the contents of a PDF, DOCX, PPTX, XLSX, or HTML document

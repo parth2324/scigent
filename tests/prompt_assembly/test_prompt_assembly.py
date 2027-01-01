@@ -22,7 +22,6 @@ _ROOT = Path(__file__).resolve().parents[2]
 HOST_LAYER_SEQUENCE = [
     "## L1 — Soul (immutable hard rules)",
     "## L2 — Identity (active agent persona)",
-    "## L3 — Reference cards (always loaded)",
     "## L3 — Project findings (discovered so far)",
     "## L4 — User profile",
     "## L5 — Project memory",
@@ -39,7 +38,6 @@ def _inputs(**over: object) -> pa.PromptLayerInputs:
         soul_md="\nSOUL\n",
         identity="IDENTITY",
         persona_manual_parts=(),
-        reference_cards="CARDS",
         findings_digest="FINDINGS",
         user_md_block="USER",
         project_memory="MEMORY",
@@ -79,7 +77,6 @@ def test_l7b_header_has_no_layer_token() -> None:
 def test_placeholders_and_l8_extras() -> None:
     empty = pa.compose_system_prompt(
         _inputs(
-            reference_cards="",
             findings_digest="",
             user_md_block="",
             project_memory="",
@@ -118,7 +115,7 @@ def test_memory_snapshot_drops_retired_key_and_keeps_standing_context() -> None:
         "project_" + "context": "stale owner text",
     }
     snap = MemorySnapshot(**legacy)
-    assert snap.to_dict() == {"reference_cards": "CARDS", "project_memory": "MEMORY", "findings_digest": "FINDINGS"}
+    assert snap.to_dict() == {"project_memory": "MEMORY", "findings_digest": "FINDINGS"}
     assert MemorySnapshot.model_validate(legacy).project_memory == "MEMORY"
 
 
@@ -126,7 +123,7 @@ def test_persona_manuals_sit_between_l2_and_l3() -> None:
     text = pa.compose_system_prompt(
         _inputs(persona_manual_parts=("## Persona manuals (always loaded)\n\nM", ""))
     ).static
-    assert "IDENTITY\n\n## Persona manuals (always loaded)\n\nM\n\n## L3 — Reference cards" in text
+    assert "IDENTITY\n\n## Persona manuals (always loaded)\n\nM\n\n## L3 — Project findings" in text
 
 
 def test_soul_is_stripped_and_split_is_exact() -> None:

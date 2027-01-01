@@ -214,7 +214,7 @@ def test_snapshot_l5_comes_from_the_database_in_standing_order(db: StateDB, tmp_
 
     ids = _seed_standing(db)
     cfg = ScigentConfig.from_env()
-    snap = build_snapshot(persona="scigent_host", config=cfg, user_id="local", project_id="default", state_db=db)
+    snap = build_snapshot(config=cfg, user_id="local", project_id="default", state_db=db)
     lines = snap.project_memory.splitlines()
     assert lines[0] == f"- [p{ids['pin_new']}] fact pin_new (pinned)"
     assert lines[2] == f"- [p{ids['r3']}] fact r3"
@@ -227,13 +227,12 @@ def test_snapshot_l5_empty_case_renders_the_placeholder(db: StateDB) -> None:
     from scigent.config import ScigentConfig
     from scigent.kernel import prompt_assembly as pa
 
-    snap = build_snapshot(persona="scigent_host", config=ScigentConfig.from_env(), state_db=db)
+    snap = build_snapshot(config=ScigentConfig.from_env(), state_db=db)
     assert snap.project_memory == ""
     inputs = pa.PromptLayerInputs(
         soul_md="soul",
         identity="id",
         persona_manual_parts=(),
-        reference_cards="",
         findings_digest="",
         user_md_block="",
         project_memory=snap.project_memory,
@@ -255,7 +254,7 @@ def test_snapshot_l5_degrades_to_empty_when_the_store_fails(db: StateDB, monkeyp
         raise RuntimeError("db down")
 
     monkeypatch.setattr(db, "list_project_memory_by_standing", boom)
-    snap = build_snapshot(persona="scigent_host", config=ScigentConfig.from_env(), state_db=db)
+    snap = build_snapshot(config=ScigentConfig.from_env(), state_db=db)
     assert snap.project_memory == ""
 
 

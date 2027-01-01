@@ -30,6 +30,6 @@ def test_entry_gate_prompt_is_entry_rubric_unchanged(registry: reg.AgentsRegistr
     base = (_BUNDLED / "prompts" / "reviewer.entry.system_prompt.md").read_text(encoding="utf-8")
     # The entry gate still reads its rubric by constructed path, and with no armed tool the
     # assembled system prompt is exactly the base rubric.
-    home = registry.config.agents_bundled_dir / "prompts" / "reviewer.entry.system_prompt.md"
+    home = registry.config.agents_home_dir / "prompts" / "reviewer.entry.system_prompt.md"
     assert gates._reviewer_prompt_path(gates._BASE_RUBRIC) == home
     assert gates.build_reviewer_system(None) == base

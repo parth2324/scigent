@@ -50,7 +50,7 @@ def config() -> ScigentConfig:
 def patched_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     import scigent.memory.snapshot as snapshot_mod
 
-    monkeypatch.setattr(snapshot_mod, "build_snapshot", lambda *, persona, **_: fake_snapshot(persona))
+    monkeypatch.setattr(snapshot_mod, "build_snapshot", lambda **_: fake_snapshot())
 
 
 def _personas() -> list[str]:

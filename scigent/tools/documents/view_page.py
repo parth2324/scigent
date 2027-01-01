@@ -11,10 +11,10 @@ returns a plain *string* (the kernel str()s the result; a string bypasses the pa
 either seam serves the blocks.
 
 Render cache (internal):
-    When ``project_id`` and ``project_name`` are supplied, rendered PNGs are written to an
-    internal per-project cache::
+    When a session is active, rendered PNGs are written to an internal cache in that session's
+    artifacts folder::
 
-        library/<proj>/renders/<source-stem>-<hash8>/page-<N>.png
+        library/renders/<source-stem>-<hash8>/page-<N>.png
 
     keyed on (source-file bytes, page index, max_dimension).  Cache hits skip re-rendering
     entirely.  Since SOFT-2139 this cache is NOT reader-facing: no persona reads it, and the tool returns the render/annotation inline — a caller
@@ -112,9 +112,6 @@ input_schema = {
     },
     "required": ["path"],
 }
-# Note: project_id (int) and project_name (str) are injected by the kernel from the
-# active session profile when inject_project_context: true is set in the yaml manifest.
-# They are NOT exposed in input_schema and must NOT be passed by the LLM.
 
 
 # ---------------------------------------------------------------------------
@@ -132,12 +129,10 @@ def _resolve(base_dir: pathlib.Path, raw: str) -> pathlib.Path:
 def _render_cache_dir(
     source_path: pathlib.Path,
     max_dimension: int,
-    project_id: int,
-    project_name: str,
 ) -> pathlib.Path:
     """Return (and create) the per-source-file render cache directory.
 
-    Path: ``library/<proj>/renders/<source-stem>-<hash8>/``
+    Path: ``library/renders/<source-stem>-<hash8>/``
     Key: SHA-256 of (file size, mtime_ns, resolved abs path, max_dimension) — cheap stat+path
     identity (no file read; 100–1000× cheaper than hashing bytes, which matters for large
     PDFs). This is PATH-DISTINCT, deliberately NOT content-addressed: two different files that
@@ -146,7 +141,7 @@ def _render_cache_dir(
     no cross-path dedup for renders — acceptable, since a wrong page is far worse than a redundant
     render. All pages share one directory; page-N.png disambiguates by page.
     """
-    cache_dir = _render_cache_dir_path(source_path, max_dimension, project_id, project_name)
+    cache_dir = _render_cache_dir_path(source_path, max_dimension)
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir
 
@@ -154,15 +149,13 @@ def _render_cache_dir(
 def _render_cache_dir_path(
     source_path: pathlib.Path,
     max_dimension: int,
-    project_id: int,
-    project_name: str,
 ) -> pathlib.Path:
     """The render cache dir path WITHOUT creating it — for read-only probes (annotation lookup)."""
     from scigent.tools.documents._common import _RENDER_VERSION, _stat_cache_key, library_dir
 
     key = _stat_cache_key(source_path, f"d{max_dimension}:{_RENDER_VERSION}", length=8)
     stem = source_path.stem[:40]
-    return library_dir(project_id, project_name) / "renders" / f"{stem}-{key}"
+    return library_dir() / "renders" / f"{stem}-{key}"
 
 
 def _annotation_stem(source_path: pathlib.Path, page_num: int) -> str:
@@ -359,38 +352,30 @@ def _render_pdf_pages(
     path: pathlib.Path,
     page_indices: list[int],
     max_dimension: int,
-    project_id: int | None,
-    project_name: str | None,
 ) -> list[dict] | str:
-    use_cache = project_id is not None and project_name is not None
-
     # Pre-check cache for all requested pages; build an ordered result list.
     # Slots that hit the cache are filled immediately; misses are rendered below.
     # This keeps the PDF unopened on a full-hit scenario.
     result_blocks: list[dict | None] = [None] * len(page_indices)
     miss_indices: list[tuple[int, int, pathlib.Path | None]] = []  # (slot, page_idx, cache_dir|None)
 
-    if use_cache:
-        # Compute the shared cache dir once — all pages of this file share the same dir.
-        try:
-            shared_cache_dir: pathlib.Path | None = _render_cache_dir(path, max_dimension, project_id, project_name)
-        except Exception:
-            shared_cache_dir = None
+    # Compute the shared cache dir once — all pages of this file share the same dir.
+    try:
+        shared_cache_dir: pathlib.Path | None = _render_cache_dir(path, max_dimension)
+    except Exception:
+        shared_cache_dir = None
 
-        for slot, idx in enumerate(page_indices):
-            page_num = idx + 1
-            if shared_cache_dir is not None:
-                try:
-                    cached = _read_render_cache(shared_cache_dir, page_num)
-                    if cached is not None:
-                        result_blocks[slot] = _image_block(cached)
-                        continue
-                except Exception:
-                    pass
-            miss_indices.append((slot, idx, shared_cache_dir))
-    else:
-        for slot, idx in enumerate(page_indices):
-            miss_indices.append((slot, idx, None))
+    for slot, idx in enumerate(page_indices):
+        page_num = idx + 1
+        if shared_cache_dir is not None:
+            try:
+                cached = _read_render_cache(shared_cache_dir, page_num)
+                if cached is not None:
+                    result_blocks[slot] = _image_block(cached)
+                    continue
+            except Exception:
+                pass
+        miss_indices.append((slot, idx, shared_cache_dir))
 
     if not miss_indices:
         return result_blocks  # type: ignore[return-value]  # all cache hits
@@ -578,13 +563,10 @@ def view_as_image(
     pages: Any = None,
     max_dimension: Any = None,
     prefer_text: Any = True,
-    project_id: int | None = None,
-    project_name: str | None = None,
 ) -> dict[str, Any] | str:
     """D7 (SOFT-2136): render a PDF page or open an image file as Anthropic image content-block(s).
 
-    The kernel injects ``project_id``/``project_name`` (inject_project_context) and unpacks the
-    LLM args into keyword arguments via the ``@wrap_tool`` wrapper.
+    The ``@wrap_tool`` wrapper unpacks the LLM args into keyword arguments.
 
     Annotation-first (SOFT-2139): if a prior pass stored a text annotation for a page
     (``annotate_render`` → ``page-N.txt``/``.skip``), this serves that COMPLETE-as-possible text
@@ -647,9 +629,9 @@ def view_as_image(
     # nothing read them at the tool level). Probe the cache dir read-only.
     prefer_text = _coerce_bool(prefer_text, default=True)
     cache_dir = None
-    if prefer_text and isinstance(project_id, int) and isinstance(project_name, str) and project_name:
+    if prefer_text:
         try:
-            cache_dir = _render_cache_dir_path(resolved, max_dim, project_id, project_name)
+            cache_dir = _render_cache_dir_path(resolved, max_dim)
         except Exception:  # noqa: BLE001 — a probe failure must never break the render path
             cache_dir = None
 
@@ -679,7 +661,7 @@ def view_as_image(
     rendered_by_idx: dict[int, dict] = {}
     if render_indices:
         rendered = (
-            _render_pdf_pages(resolved, render_indices, max_dim, project_id, project_name)
+            _render_pdf_pages(resolved, render_indices, max_dim)
             if ext == ".pdf"
             else _render_image_file(resolved, max_dim)
         )
@@ -741,8 +723,7 @@ def _untrusted_frame(path: str, page_indices: list[int]) -> dict:
     return {"type": "text", "text": text}
 
 
-# The ``@wrap_tool`` wrapper derives a schema from the signature, which would expose the
-# kernel-injected project_id/project_name; override with the curated schema that hides them.
+# Override the ``@wrap_tool``-derived schema with the curated, described one.
 view_as_image.input_schema = input_schema  # type: ignore[attr-defined]
 
 
@@ -786,7 +767,6 @@ _ANNOTATE_RENDER_SCHEMA: dict = {
             ),
         },
     },
-    # project_id (int) and project_name (str) are kernel-injected (inject_project_context: true).
     # page defaults to 1 — omit for standalone image files.
     "required": ["path"],
 }
@@ -799,16 +779,13 @@ def annotate_render(
     description: str | None = None,
     skip: Any = False,
     max_dimension: Any = None,
-    project_id: int | None = None,
-    project_name: str | None = None,
 ) -> dict[str, Any]:
     """D8: store a textual description or skip marker alongside a rendered page in the library cache.
 
-    The target path is recomputed from (path, page, project_id, project_name, max_dimension)
-    using the same key as view_as_image — no LLM-supplied write path, inherently scoped to
-    library/<proj>/renders/.  Call this immediately after view_as_image once you have decided
-    how to annotate the page.  The kernel injects ``project_id``/``project_name`` and unpacks
-    the LLM args into keyword arguments via the ``@wrap_tool`` wrapper.  Never raises; returns the
+    The target path is recomputed from (path, page, max_dimension) using the same key as
+    view_as_image — no LLM-supplied write path, inherently scoped to the session's
+    library/renders/.  Call this immediately after view_as_image once you have decided
+    how to annotate the page.  The ``@wrap_tool`` wrapper unpacks the LLM args into keyword arguments via the ``@wrap_tool`` wrapper.  Never raises; returns the
     tools ``{ok}`` envelope — ``{"ok": True, "message": "Annotated: ..."}`` or ``_err(...)``.
     """
     if not isinstance(path, str) or not path:
@@ -816,9 +793,6 @@ def annotate_render(
 
     if not isinstance(page, int) or page < 1:
         return _err("'page' must be an integer >= 1.")
-
-    if not isinstance(project_id, int) or not isinstance(project_name, str) or not project_name:
-        return _err("'project_id' (int) and 'project_name' (str) are required.")
 
     skip = bool(skip)
 
@@ -835,7 +809,7 @@ def annotate_render(
     page_num = page
 
     try:
-        cache_dir = _render_cache_dir(source_path, max_dimension, project_id, project_name)
+        cache_dir = _render_cache_dir(source_path, max_dimension)
     except Exception as exc:
         return _err(f"could not resolve render cache dir: {exc}")
 
@@ -865,6 +839,5 @@ def annotate_render(
     }
 
 
-# Override the @wrap_tool-derived schema with the curated one that hides the kernel-injected
-# project_id/project_name from the LLM (inject_project_context supplies them).
+# Override the @wrap_tool-derived schema with the curated, described one.
 annotate_render.input_schema = _ANNOTATE_RENDER_SCHEMA  # type: ignore[attr-defined]

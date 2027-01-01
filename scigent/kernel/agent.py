@@ -104,7 +104,6 @@ from scigent.kernel.gates import (
 )
 from scigent.kernel.host_session import is_host_session
 from scigent.kernel.intent import dispatch, strip_yolo
-from scigent.kernel.markers import parse_hypothesis_markers
 from scigent.kernel.policy_types import Decision
 from scigent.kernel.resource_governor import ResourceGovernor
 from scigent.kernel.session_context import (
@@ -144,7 +143,6 @@ from scigent.reasoning.capture import (
     TurnBuffer,
     capture_delegation,
     capture_gate_dialog,
-    capture_plan,
     capture_provider_quality,
     capture_rationale,
     capture_skill_load,
@@ -907,15 +905,11 @@ class ToolSpec(BaseModel):
     # Kernel-side metadata — NOT sent to the API (like compute_class); the serve-time
     # envelope maps it to a covering skill and renders the consult-playbook advisory.
     data_class: str | None = None
-    # When true, kernel injects ``project_id`` (int) and ``project_name`` (str) from the
-    # active session profile into the args dict before dispatch. The tool must NOT expose
-    # these fields in its input_schema; they are kernel-resolved, not LLM-supplied.
-    inject_project_context: bool = False
     # When true, kernel injects ``content_key`` = a content hash of the ``path`` arg into the args
     # BEFORE the cache lookup (SOFT-2139). This makes the k-cache key content-addressed: the same
     # bytes HIT, an in-place edit at the same path MISSES (new key → new entry, stale one evicts).
-    # Hot-wired to ``process_document`` only (NOT the shared ``inject_project_context`` — ``view_as_image``
-    # sets that too but must stay volatile: pages + image binaries). The tool must accept ``content_key``
+    # Hot-wired to ``process_document`` only (``view_as_image`` must stay volatile: pages + image
+    # binaries). The tool must accept ``content_key``
     # (kernel-supplied, hidden from its input_schema) and may reuse it to skip re-hashing.
     cache_content_key: bool = False
 
@@ -1512,7 +1506,6 @@ class ScigentAgent:
                 )
         self._system_prompt_extras = system_prompt_extras or ""
         self._memory_snapshot = memory_snapshot or build_snapshot(
-            persona=(self._agent_manifest.name if self._agent_manifest is not None else self.active_agent_id),
             config=self.config,
             user_id=self.profile.user_id,
             project_id=self.profile.project_id,
@@ -1560,8 +1553,6 @@ class ScigentAgent:
         # infra truncated / malformed). Reset per turn alongside _turn_gate_red; surfaced on
         # ResultDict.review_escalations for the unattended-wake escalation in _deliver.
         self._turn_review_escalations: list[ReviewEscalation] = []
-        # Hypothesis-lane provenance (per-turn; reset in run_conversation).
-        self._turn_is_hypothesis: bool = False
         self._turn_stop_reason: str | None = None
         self._turn_output_tokens: int | None = None
         self._turn_max_tokens: int | None = None
@@ -4088,7 +4079,6 @@ class ScigentAgent:
             project_id=project_id,
             project_id_int=project_id_int,
             memory_snapshot=build_snapshot(
-                persona=(self._agent_manifest.name if self._agent_manifest is not None else self.active_agent_id),
                 config=self.config,
                 user_id=self.profile.user_id,
                 project_id=project_id,
@@ -4490,17 +4480,9 @@ class ScigentAgent:
         )
 
         # SOFT-2139: apply kernel arg injections HERE — BEFORE the cache lookup — so the GET and the
-        # PUT key on the SAME args. (Previously project-context was injected AFTER cache.get, so an
-        # inject_project_context tool's GET keyed on {path} while the PUT keyed on {path,project_id,
-        # project_name} → the keys never matched and it NEVER hit.) ``prepare_tool_args`` is the one
-        # implementation, shared with the MCP worker seam: project context from this session's profile,
-        # and process_document's content-addressed ``content_key`` + canonical ``sections``.
-        args = prepare_tool_args(
-            args,
-            inject_project_context=spec.inject_project_context,
-            cache_content_key=spec.cache_content_key,
-            project=(self.profile.project_id_int, self.profile.project_id),
-        )
+        # PUT key on the SAME args. ``prepare_tool_args`` is the one implementation, shared with the MCP
+        # worker seam: process_document's content-addressed ``content_key`` + canonical ``sections``.
+        args = prepare_tool_args(args, cache_content_key=spec.cache_content_key)
 
         # k4 (SOFT-1721): the tool-result cache dedup layer, wired into the KERNEL-DIRECT seam.
         # Cacheable iff the tool is known (it is here — unknown errored above), NOT volatile, and NOT
@@ -7172,11 +7154,6 @@ class ScigentAgent:
             # SOFT-2471 Part C: ``self._turn_unattended`` (the severity-aware headless-wake reviewer
             # policy) is set at the TOP of this method — before any early return — because it depends
             # only on ``fold_busy_messages``, not on ``intent``. See the note there.
-            # The hypothesis lane is the loaded hypothesis_pipeline skill — reached via
-            # the slash /hypothesis path (label="command") OR a dormant classified
-            # "hypothesis" label (forced/test-only since SOFT-3041). Gate provenance
-            # capture on this flag.
-            self._turn_is_hypothesis = skill_name == "hypothesis_pipeline"
 
             # Compose the per-turn injection into the user message itself instead of
             # swapping it through L8 of the system prompt. Two reasons:
@@ -7280,31 +7257,6 @@ class ScigentAgent:
             # their paths; this only fires on an unhandled setup exception so the
             # eviction-protected root span can't leak in the shared daemon sink (SOFT-1868).
             _close_agent_span(exit_reason=locals().get("exit_reason"))
-
-        # Hypothesis-lane provenance (SOFT-1195 + feasibility): parse this turn's
-        # worker output for the stage markers and persist them as plan traces. Soft
-        # by design — a missing marker simply captures nothing (we encourage, not
-        # enforce). Gate-dialog traces are written inline by the
-        # _call_llm hooks; these two are the feasibility + committed-plan artifacts.
-        if self._turn_is_hypothesis:
-            markers = parse_hypothesis_markers(final_text)
-            if markers.feasibility_verdict or markers.feasibility_text:
-                capture_plan(
-                    self._trace_buffer,
-                    self._turn_id,
-                    markers.feasibility_text or "",
-                    phase="feasibility",
-                    verdict=markers.feasibility_verdict,
-                    skill="hypothesis_pipeline",
-                )
-            if markers.plan_text:
-                capture_plan(
-                    self._trace_buffer,
-                    self._turn_id,
-                    markers.plan_text,
-                    phase="plan",
-                    skill="hypothesis_pipeline",
-                )
 
         result = ResultDict(
             session_id=self.session_id,

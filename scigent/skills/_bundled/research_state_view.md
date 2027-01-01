@@ -25,12 +25,11 @@ tags: [research, status, session, ledger, activity]
 - **Classify Established findings.** Only a current (not superseded) ledger `fact` or `result` that the
   session itself recorded as an accepted scientific finding belongs under Established findings. Every
   real Established finding carries exactly one label in the form `Evidence class: <class>`, using only
-  `descriptive_atlas_signal`, `cross_context_corroboration`, `mechanistic_support`,
+  `descriptive_signal`, `cross_context_corroboration`, `mechanistic_support`,
   `independent_experimental_validation`, or `unresolved`; derive the class at read time from recorded
-  provenance under the always-loaded `methodological_constraints` last-passing-row rule. `unresolved` is
-  allowed only when the methodological rule admits it. Lookup or annotation facts are not findings. If
-  provenance cannot support a class honestly, omit the observation from Established; do not invent a
-  class, default it, or move it to Unresolved.
+  provenance. `unresolved` is allowed only when evidence is genuinely unresolved. Lookup or annotation 
+  facts are not findings. If provenance cannot support a class honestly, omit the observation from 
+  Established; do not invent a class, default it, or move it to Unresolved.
 - **Project durable outcomes.** Use the latest active `goal` node as Research focus. Automatically
   recorded `result`, `fact`, and `artifact` nodes from tools, stored reads, files, and delegations, and
   folded groups of them, are mechanical activity facts: none can become an Established finding,

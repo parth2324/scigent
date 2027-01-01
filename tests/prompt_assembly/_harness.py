@@ -29,11 +29,10 @@ class _FakeStateDB:
         return FAKE_USER_MD if user_id else ""
 
 
-def fake_snapshot(persona: str) -> Any:
+def fake_snapshot() -> Any:
     from scigent.memory.snapshot import MemorySnapshot
 
     return MemorySnapshot(
-        reference_cards=f"(fake reference cards for {persona})",
         project_memory="- [p1] fake project memory line (pinned)",
         findings_digest="- fake finding: gene X is up",
     )
@@ -78,7 +77,7 @@ def make_prompt_agent(
     agent._skill_embed = tuple(manifest.skill_embed if manifest is not None else ())
     agent._embedded_skill_names = frozenset(agent._skill_embed)
     agent._system_prompt_extras = system_prompt_extras
-    agent._memory_snapshot = fake_snapshot(manifest.name if manifest is not None else active_agent_id)
+    agent._memory_snapshot = fake_snapshot()
     agent.session_id = session_id
     agent.parent_session_id = None
     agent._cached_system_prompt = None

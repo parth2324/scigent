@@ -39,9 +39,7 @@ it is to **calibrate confidence**. A finding you can't place against the publish
 is a finding you can't claim. Search to answer three questions, in order: *Has this been
 done? If partly, what's actually new here? Does anyone report the opposite?*
 
-This skill is the deep procedure that the `hypothesis_pipeline` stages call into:
-Stage 1 (set `literature_status`), Stage 2 (enrich before committing compute), and
-Stage 7 (citation enrichment). It is **variable** cost because a real search can be one
+It is **variable** cost because a real search can be one
 `paperclip_search` call or a multi-tool dive — scope it to the checkpoint you're at
 (below).
 
@@ -83,7 +81,7 @@ for its canonical document/section path when PaperClip is available.
 **Shortcut:** for a hypothesis-level novelty verdict, `assess_novelty` runs this whole
 retrieval (PubMed + OpenAlex, plus clinical trials) on its own and
 returns a conservative mechanistic/translational judgment with the cited papers — it is
-the shared source of truth that `hypothesis_pipeline` and `brainstorm` lean on. Use the
+the shared source of truth for that verdict. Use the
 individual tools above when you need to drive the search yourself or read specific papers.
 
 ---
@@ -104,17 +102,16 @@ For fact questions, extract from 1–3 papers. For consensus questions, screen 1
 
 ---
 
-## When to search — tied to the pipeline checkpoints
+## When to search — by checkpoint
 
-### At feasibility (Stage 1) — always, before setting `literature_status`
+### At feasibility — always, before setting `literature_status`
 You can't issue a feasibility verdict without a novelty read. Run at least one
 `paperclip_search` with `drug + target + mechanism` keywords (or call
 `assess_novelty` for the bundled verdict), classify (table below), and carry the top 3–5
-PMIDs/DOIs forward in the feasibility summary. This is the value `hypothesis_pipeline`
-short-circuits on — if you set it well here, downstream stages reuse it instead of
-re-searching.
+PMIDs/DOIs forward in the feasibility summary. If you set it well here, downstream steps
+reuse it instead of re-searching.
 
-### At execution (Stage 4) — when results need grounding
+### At execution — when results need grounding
 Search the moment a result outruns what you already know:
 - **Before calling anything "novel"** — confirm the specific finding hasn't been reported.
 - **When DE contradicts the expected mechanism** — search for precedent before you trust
@@ -123,11 +120,11 @@ Search the moment a result outruns what you already know:
   work rather than over-interpreting one GSEA hit.
 - **Before any therapeutic claim** — validate against published efficacy/safety.
 
-### At report (Stage 7) — citation enrichment
+### At report — citation enrichment
 Gather grounded claims and their citations **into the session** before any report is written — do
 NOT hand-author or edit the deliverable here; your job is to make the supporting evidence available. Extract the factual claims, search for supporting literature, and record
 citations with PMID/DOI source identifiers. Every load-bearing claim should resolve to a
-paper or to a named SCIGENT dataset (Tahoe-100M, PRISM, DepMap, L1000) — not to unsupported assertion.
+paper or to a named dataset — not to unsupported assertion.
 
 ---
 
@@ -140,7 +137,7 @@ you frame and how confident you're entitled to be.
 |--------|----------|------------|
 | **novel** | No publications testing this specific hypothesis in this context | Proceed — high discovery potential. Re-confirm with `web_search` for preprints before claiming first-in-field. |
 | **partially_explored** | Related work exists but in a different dataset, cell lines, or conditions | Proceed — cite the related work and state explicitly what is new here. |
-| **well_established** | Multiple publications confirm the mechanism | Reframe — don't re-discover it. Focus on what Tahoe-100M *adds*: new cell lines, dose-response, single-cell resolution. |
+| **well_established** | Multiple publications confirm the mechanism | Reframe — don't re-discover it. Focus on what this work *adds*. |
 | **contradicted** | Published evidence runs against the hypothesis | Flag clearly. Design the experiment to *resolve* the contradiction, and report the disagreement rather than burying it. |
 
 When the data and the literature disagree, that's a result, not an error — surface it.

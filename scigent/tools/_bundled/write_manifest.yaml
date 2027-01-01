@@ -4,8 +4,8 @@ category: documents
 tags: [documents, manifest, summary, library]
 # Scout-only. The MEANING half of the per-source manifest; discover_document writes the mechanical
 # half. The write target is recomputed from the SOURCE path via library_key — never LLM-supplied —
-# so it is inherently scoped to library/<proj>/<key>/manifest.json. project_id + project_name are
-# kernel-injected. write_layer merges, so a summary never erases the stored outline.
+# so it is inherently scoped to library/<key>/manifest.json in the session's artifacts folder.
+# write_layer merges, so a summary never erases the stored outline.
 volatile: true  # DELIBERATE, and the opposite call from annotate_render (volatile: false). This tool
                 # MUTATES durable state; caching its result would serve the first call's "stored"
                 # message to a LATER call carrying DIFFERENT summary text, and the write would never
@@ -13,9 +13,8 @@ volatile: true  # DELIBERATE, and the opposite call from annotate_render (volati
                 # description; here two calls on the same `path` with revised prose are the normal
                 # case (re-summarize after reading more of the file) and MUST both reach the disk.
 max_result_size_chars: 256  # the payload is a one-line receipt
-inject_project_context: true  # kernel injects project_id (int) + project_name (str) from session profile
 semantic_description: >
-  Record what one source file IS and why it matters, into its durable manifest.
+  Record what one source file IS and why it matters, into its manifest.
 
   Call it once per file, after discover_document and after whatever reading you did of that file,
   before you move on to the next one. Pass the same absolute `path`; the manifest location is
@@ -29,11 +28,11 @@ semantic_description: >
   plainly when a file turned out to be irrelevant, duplicated, or unreadable — that verdict is
   worth as much as a positive one.
 
-  The summary outlives your session. A later agent surveying this directory reads it instead of
-  re-converting megabytes, so write for a reader who has never opened the file.
+  The summary stays in this session's library. A later directory survey in this session reads it
+  instead of re-converting megabytes, so write for a reader who has never opened the file.
 used_for:
   - recording what a document contains after you have discovered and read it
-  - building a durable per-directory index that survives beyond the current session
+  - building a per-directory index that later surveys in this session reuse
   - noting that a file is irrelevant or unreadable so nobody re-converts it
 not_used_for:
   - writing to source paths, arbitrary filesystem locations, or any caller-named file

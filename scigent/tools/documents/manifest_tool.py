@@ -8,7 +8,7 @@ Exactly the ``view_as_image`` / ``annotate_render`` split, and deliberately the 
 ``annotate_render``:
 
 * the write target is **recomputed from the SOURCE path** — there is no LLM-supplied write path, so
-  the tool is inherently scoped to ``library/<proj>/<key>/``. ``library_key`` folds the path down to
+  the tool is inherently scoped to ``library/<key>/``. ``library_key`` folds the path down to
   ``<stem>-<sha8>``, and ``Path.stem`` never contains a separator while the ``-<sha8>`` suffix makes
   the component unequal to ``.`` or ``..``, so no ``path`` value yields a traversal. The recomputed
   destination is re-verified against ``library_dir`` below anyway — a model-influenced write
@@ -16,8 +16,7 @@ Exactly the ``view_as_image`` / ``annotate_render`` split, and deliberately the 
   discovering that ``library_key`` changed shape.
 * every argument is validated defensively and the tool NEVER raises; it returns the tools
   ``{"ok": True, "message": ...}`` / ``_err(...)`` envelope.
-* ``project_id`` / ``project_name`` are kernel-injected (``inject_project_context: true``) and hidden
-  from the model by the curated ``input_schema`` override at the bottom of this module.
+* the library is the calling session's ``artifacts/library`` folder (``library_dir``).
 """
 
 from __future__ import annotations
@@ -48,14 +47,12 @@ _MAX_SUMMARY_CHARS = 1200
 def write_manifest(
     path: str | None = None,
     summary: str | None = None,
-    project_id: int | None = None,
-    project_name: str | None = None,
 ) -> dict[str, Any]:
     """Store the summary layer of the manifest for one source file.
 
-    The manifest location is recomputed from (path, project_id, project_name) via
+    The manifest location is recomputed from the source path via
     ``_manifest.write_layer`` — no LLM-supplied write path, inherently scoped to
-    ``library/<proj>/<key>/manifest.json``.  ``write_layer`` read-modify-writes, so storing a
+    ``library/<key>/manifest.json``.  ``write_layer`` read-modify-writes, so storing a
     summary MERGES with (never clobbers) the structure layer ``discover_document`` left there.
     Never raises; returns the tools ``{ok}`` envelope.
     """
@@ -73,9 +70,6 @@ def write_manifest(
             "what it can answer, and leave the contents in the source file."
         )
 
-    if not isinstance(project_id, int) or not isinstance(project_name, str) or not project_name:
-        return _err("'project_id' (int) and 'project_name' (str) are required.")
-
     source = pathlib.Path(path).expanduser()
     if not source.is_absolute():
         source = pathlib.Path.cwd() / source
@@ -88,21 +82,20 @@ def write_manifest(
     source_str = str(source)
 
     try:
-        dest = _manifest.manifest_path(source_str, project_id, project_name)
-        root = library_dir(project_id, project_name).resolve()
+        dest = _manifest.manifest_path(source_str)
+        root = library_dir().resolve()
         if not dest.resolve().parent.is_relative_to(root):
-            return _err("refusing to write outside the project library.")
+            return _err("refusing to write outside the session library.")
     except Exception as exc:  # noqa: BLE001 — never raise out of a tool
         return _err(f"could not resolve manifest path: {exc}")
 
-    if not _manifest.write_layer(source_str, project_id, project_name, summary=summary):
+    if not _manifest.write_layer(source_str, summary=summary):
         return _err(f"failed to persist the manifest for {source.name}.")
 
     return {"ok": True, "message": f"Manifest summary stored for {source.name} ({len(summary)} chars)."}
 
 
-# Curated schema override: hides the kernel-injected project_id/project_name from the model and
-# gives each model-facing argument a real description (the @wrap_tool-derived schema has empty ones).
+# Curated schema override: gives each model-facing argument a real description (the @wrap_tool-derived schema has empty ones).
 #
 # TWO fields, deliberately — no `kind`/`relevance` tag. The structure layer already carries format,
 # size, and section labels mechanically, so a free-text kind would duplicate the summary's first
@@ -126,7 +119,6 @@ _WRITE_MANIFEST_SCHEMA: dict[str, Any] = {
             ),
         },
     },
-    # project_id (int) and project_name (str) are kernel-injected (inject_project_context: true).
     "required": ["path", "summary"],
 }
 

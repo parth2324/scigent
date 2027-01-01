@@ -1757,7 +1757,7 @@ def _reviewer_prompt_path(rubric_name: str) -> Path:
     """Bundled path for a reviewer rubric by NAME (``<rubric_name>.md``)."""
     from scigent.agents.registry import get_agents_registry
 
-    return get_agents_registry().config.agents_bundled_dir / "prompts" / f"{rubric_name}.md"
+    return get_agents_registry().config.agents_home_dir / "prompts" / f"{rubric_name}.md"
 
 
 def _load_base_rubric() -> str:

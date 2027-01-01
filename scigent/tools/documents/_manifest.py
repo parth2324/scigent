@@ -1,6 +1,6 @@
 """Per-source manifests — what ``library/`` stores instead of whole-document markdown.
 
-``library/<proj>/<key>/manifest.json`` holds what we KNOW about one source file, not its
+``library/<key>/manifest.json`` (in the session's artifacts folder) holds what we KNOW about one source file, not its
 contents. A manifest is hundreds of bytes where the markdown it replaces can be megabytes (a
 lossless XLSX render measured 3.2x the source file), so durable growth becomes a function of file
 COUNT rather than document SIZE — which is what makes a durable store affordable at all, given
@@ -38,12 +38,12 @@ STRUCTURE_ONLY = "structure_only"
 SUMMARIZED = "summarized"
 
 
-def manifest_path(path: str, project_id: int, project_name: str) -> Path:
+def manifest_path(path: str) -> Path:
     """Resolve the manifest file for *path*. Content-addressed; never caller-supplied."""
-    return library_dir(project_id, project_name) / library_key(path) / MANIFEST_NAME
+    return library_dir() / library_key(path) / MANIFEST_NAME
 
 
-def read_manifest(path: str, project_id: int, project_name: str) -> dict[str, Any] | None:
+def read_manifest(path: str) -> dict[str, Any] | None:
     """Return the stored manifest for *path*, or ``None`` when absent/unreadable.
 
     Never raises: a corrupt or partially-written manifest is a MISS, so the caller re-discovers
@@ -51,14 +51,14 @@ def read_manifest(path: str, project_id: int, project_name: str) -> dict[str, An
     doc dir without its ``.complete`` sentinel.
     """
     try:
-        raw = manifest_path(path, project_id, project_name).read_text(encoding="utf-8")
+        raw = manifest_path(path).read_text(encoding="utf-8")
         data = json.loads(raw)
         return data if isinstance(data, dict) else None
     except Exception:  # noqa: BLE001 — absent, corrupt, or unreadable all mean "no manifest"
         return None
 
 
-def write_layer(path: str, project_id: int, project_name: str, **layer: Any) -> bool:
+def write_layer(path: str, **layer: Any) -> bool:
     """Merge *layer* into the manifest for *path* and write it atomically.
 
     Read-modify-write so the two layers never clobber each other: ``discover_document`` refreshing
@@ -66,10 +66,10 @@ def write_layer(path: str, project_id: int, project_name: str, **layer: Any) -> 
     successful write. Never raises — persistence is best-effort and must never break a tool call.
     """
     try:
-        current = read_manifest(path, project_id, project_name) or {}
+        current = read_manifest(path) or {}
         current.update(layer)
         current["path"] = path
-        dest = manifest_path(path, project_id, project_name)
+        dest = manifest_path(path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(dest, json.dumps(current, ensure_ascii=False))
         return True
@@ -77,13 +77,13 @@ def write_layer(path: str, project_id: int, project_name: str, **layer: Any) -> 
         return False
 
 
-#: Bound on a whole-project manifest scan. Manifests are hundreds of bytes, so this is generous;
-#: it exists so a pathological project cannot make a directory listing unbounded.
+#: Bound on a whole-library manifest scan. Manifests are hundreds of bytes, so this is generous;
+#: it exists so a pathological library cannot make a directory listing unbounded.
 MAX_SCAN = 5000
 
 
-def manifests_by_source(project_id: int, project_name: str) -> dict[str, dict[str, Any]]:
-    """Map ``source path -> manifest`` for every manifest stored in this project.
+def manifests_by_source() -> dict[str, dict[str, Any]]:
+    """Map ``source path -> manifest`` for every manifest stored in the session's library.
 
     Inverted on purpose. The obvious way to answer "does this file have a manifest?" is to compute
     ``library_key(path)`` per file — but that hashes the WHOLE file, so asking it of every entry in
@@ -100,7 +100,7 @@ def manifests_by_source(project_id: int, project_name: str) -> dict[str, dict[st
     """
     out: dict[str, dict[str, Any]] = {}
     try:
-        root = library_dir(project_id, project_name)
+        root = library_dir()
         if not root.is_dir():
             return out
         for i, doc_dir in enumerate(sorted(root.iterdir())):

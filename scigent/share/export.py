@@ -181,7 +181,7 @@ def _share_created_at(started_at: object) -> str:
 def _share_path_roots(config: ScigentConfig) -> tuple[str, ...]:
     """Absolute prefixes the path pass rewrites to ``<workspace>/…``.
 
-    ``scigent_home`` (sessions, library, skills, role files) and the OS home dir, which catches ``/Users/<name>/…``
+    ``scigent_home`` (sessions, skills, role files) and the OS home dir, which catches ``/Users/<name>/…``
     even when ``scigent_home`` is not under it. Duplicates dropped.
     """
     roots: list[str] = []

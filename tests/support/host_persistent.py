@@ -22,7 +22,6 @@ class Spec:
     volatile: bool = False
     image_result: bool = False
     data_class: str | None = None
-    inject_project_context: bool = False
 
 
 async def allow_all(tool_name: str, tool_input: dict[str, Any], context: Any) -> Any:

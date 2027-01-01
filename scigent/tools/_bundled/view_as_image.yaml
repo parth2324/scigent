@@ -8,7 +8,6 @@ tags: [documents, vision, pdf]
 volatile: true  # renders on every call — non-deterministic; must bypass the tool-result cache
 image_result: true  # returns Anthropic image content-block(s) passed through raw by D10 (SOFT-2164)
 max_result_size_chars: 0  # image-block results are already cap-exempt (D10), but text error returns must not be truncated either
-inject_project_context: true  # kernel injects project_id (int) + project_name (str) from the session profile
 semantic_description: >
   Render a PDF page or page range, or open an image file, so you can actually *see* figures,
   scans, diagrams, and charts. Returns one image block per page/file.
@@ -21,7 +20,7 @@ semantic_description: >
   or to inspect any standalone image file.
   Always pass an absolute `path` (there is no working directory to resolve a relative one against).
   PDF rendering scales to a max long-edge of ~1568 px by default (Anthropic recommended).
-  Rendered PNGs are cached automatically in a durable per-project cache and reused on subsequent
+  Rendered PNGs are cached automatically in this session's render cache and reused on subsequent
   calls, so subsequent passes skip re-rendering entirely — the cache is internal (you neither name
   nor read it; you just call the tool and a repeat is a near-free cache hit).
   Annotation-first: if a prior pass stored a text equivalent for a page (via annotate_render), this

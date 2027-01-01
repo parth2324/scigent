@@ -24,9 +24,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ScigentConfi
     pkg, home = tmp_path / "pkg", tmp_path / "home"
     (pkg / "prompts").mkdir(parents=True)
     monkeypatch.setenv("SCIGENT_HOME", str(home))
-    monkeypatch.setattr(ScigentConfig, "agents_package_dir", property(lambda _self: pkg))
+    monkeypatch.setattr(ScigentConfig, "agents_bundled_dir", property(lambda _self: pkg))
     config = ScigentConfig.from_env()
-    return config, pkg, config.agents_bundled_dir
+    return config, pkg, config.agents_home_dir
 
 
 def _ship(pkg: Path, files: dict[str, bytes], history: dict[str, list[bytes]]) -> None:

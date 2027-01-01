@@ -8,12 +8,8 @@ tags: [documents, discovery, outline, pdf, docx, pptx, xlsx, html, markdown]
 # back to RUNNING THE EXTRACTOR and slicing its markdown on `##` — for those three, discovery costs
 # what the conversion costs. It never runs Docling.
 volatile: false  # content-derived + deterministic — the same bytes always outline to the same JSON
-inject_project_context: true  # discovery is no longer a pure read: it PERSISTS its structure layer to
-                              # library/<project>/<key>/manifest.json, which is what makes a later
-                              # directory call able to report what is already known. That store is
-                              # project-scoped, so it needs the same injection process_document does.
-                              # (This reverses an earlier "pure read, no injection" note — the manifest
-                              # is the whole point of library/ now that it no longer holds markdown.)
+# Discovery is not a pure read: it PERSISTS its structure layer to library/<key>/manifest.json in the
+# calling session's artifacts folder, which is what lets a later directory call report what is known.
 # NO max_result_size_chars override, deliberately: process_document sets 0 because a full document
 # conversion must not be pre-truncated by the 65k cap before the (lossless) k-cache sees it. This
 # tool returns a small JSON blob — a handful of section rows — so the default cap can never bite,

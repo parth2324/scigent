@@ -204,7 +204,7 @@ packages = ["scigent"]
 
 [tool.hatch.build.targets.wheel.shared-data]
 
-# Bundled non-Python assets (SKILL.md, TOOL.yaml, AGENT.yaml, reference cards,
+# Bundled non-Python assets (SKILL.md, TOOL.yaml, AGENT.yaml,
 # soul.md, prompts) live inside the package directory and are picked up by
 # hatchling's default discovery. We expose them via `Path(__file__).parent`
 # (see scigent/config.py) so they work in both editable and wheel installs.

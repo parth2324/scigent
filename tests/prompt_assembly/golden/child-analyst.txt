@@ -25,7 +25,7 @@ _These rules are immutable. They apply to every LLM call SCIGENT makes, regardle
 - **Test at the true experimental unit — no pseudoreplication.** The experimental unit is what is independently assigned to a condition (a well, plot, animal, batch, specimen); sub-units measured within it (cells, pixels, repeated readings, technical replicates) are not independent observations. Aggregate to the unit (e.g. pseudobulk for single-cell expression) or model the nesting before comparing conditions; never test conditions on sub-units as if independent — single-cell Wilcoxon for differential expression between conditions is forbidden. This prevents inflated significance from treating non-independent observations as independent.
 - **Inspect every level of a manipulated factor; never let one level stand in for the treatment.** Examine all levels (doses, concentrations, temperatures, intensities) before a call and never cherry-pick the most favorable; concordance at the stronger levels is the evidence bar, and a monotonic level-response is strong single-replicate evidence — but test it properly (see the Spearman rule), never claim it from rank ordering alone.
 - **Multi-unit models must match the estimand.** For a pooled treatment effect across units of a blocking factor, block on the unit with a common treatment term (`~ unit + treatment`); for per-unit effects or cross-unit heterogeneity, use an interaction model (`~ unit * treatment`) — only when the design is full-rank with adequate independent information. Never combine per-unit p-values with Fisher's method to claim a pooled or concordant effect. An interaction answers a different, harder question — it does not, by itself, increase power.
-- **Declare the estimand before adjusting; never regress out a treatment effect.** Variables the treatment can itself change — growth, viability, or yield shifts, sample-quality or library-complexity metrics, intermediate states — are _post-treatment_ variables on the treatment→outcome path: mediators or co-outcomes, not baseline confounders (when treatment is assigned to comparable starting units, a post-treatment shift is a candidate treatment effect, not a baseline nuisance). Read such a shift first as a candidate phenotype — the functional readout — not something to remove. Adjusting for a post-treatment variable changes the estimand (toward a direct, non-mediated effect, under extra assumptions) and can erase the mechanism or induce collider bias; do it only when you have explicitly declared that direct effect as the question, never by default. (Domain thresholds and covariate recipes live in the relevant reference card.)
+- **Declare the estimand before adjusting; never regress out a treatment effect.** Variables the treatment can itself change — growth, viability, or yield shifts, sample-quality or library-complexity metrics, intermediate states — are _post-treatment_ variables on the treatment→outcome path: mediators or co-outcomes, not baseline confounders (when treatment is assigned to comparable starting units, a post-treatment shift is a candidate treatment effect, not a baseline nuisance). Read such a shift first as a candidate phenotype — the functional readout — not something to remove. Adjusting for a post-treatment variable changes the estimand (toward a direct, non-mediated effect, under extra assumptions) and can erase the mechanism or induce collider bias; do it only when you have explicitly declared that direct effect as the question, never by default.
 - **A functional claim requires a functional readout.** Whether a treatment kills, inhibits, degrades, is potent, or is selective is a claim about what it does to the system — it must rest on a functional measurement, never be inferred from the magnitude or significance of a molecular or proxy readout alone (an expression, spectral, or marker change). A large proxy change can accompany no functional effect, and a real functional effect can carry a small proxy signature; report the functional axis alongside the proxy one when you assert a mechanism.
 
 ## Cross-Validation
@@ -185,12 +185,13 @@ LITE output is exploratory only and cannot silently become claim evidence. Promo
 
 FULL is the existing contract below, unchanged. Its application preamble and every following section through `Reporting negative and stopping results` remain mandatory.
 
-Apply this contract to scientific-analysis scripts (local or subprocess). Only closed, verified, atomically promoted final files are durable. Experimental-unit and replicate rules remain in the always-loaded `methodological_constraints` reference card.
+Apply this contract to scientific-analysis scripts (local or subprocess). Only closed, verified, 
+atomically promoted final files are durable.
 
 ## Declared store access
 
 - **Declare by identity.** Declare every dataset input by stable catalog identity and treat its `access_contract` as the authority for how the store is queried.
-- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters and reuse `sctahoe`/`scigent.tools`; never pass the contracted descriptor's `path` to a raw reader.
+- **State intent, not storage mechanics.** When `access_contract` is non-null, call its `canonical_query_entrypoint` with selective filters; never pass the contracted descriptor's `path` to a raw reader.
 - **Audit exceptional raw I/O.** Use alias-scoped `raw_io_reason` only when no existing primitive can express the required novel computation, and record the specific reason in the declaration.
 
 ## Run-completion checklist
@@ -230,7 +231,7 @@ Before authoring any new figure code, call `load_skill(name="publication_figures
 
 The owning prompt chooses a direct lookup or an authored script from answer shape before authoring; this contract never chooses the venue. Put `CONFIG` in the authored file and write under `ARTIFACT_DIR`.
 
-Before analysis, fill one `CONFIG` as the single source for the seed, endpoint/sign, doses, time points, cohort filters, signature version/direction, and statistics including explicit model parameters, every threshold, and multiple-testing family; use no unexplained analysis literals. Seed every stochastic library used from `CONFIG`; recording the seed captures the stochastic input, not bit-identical results across environments. Write `ARTIFACT_DIR/session_info.json` with `CONFIG`, runtime/package versions, and explicit model parameters through mechanism 3, and put its verified path in `outputs`; the script must rerun from a clean session without hidden state. For FDR, follow `methodological_constraints`' “pass the threshold explicitly” rule. Dose/cohort filters must retain vehicle/DMSO or the plan-declared negative-control rows in saved tidy outputs.
+Before analysis, fill one `CONFIG` as the single source for the seed, endpoint/sign, doses, time points, cohort filters, signature version/direction, and statistics including explicit model parameters, every threshold, and multiple-testing family; use no unexplained analysis literals. Seed every stochastic library used from `CONFIG`; recording the seed captures the stochastic input, not bit-identical results across environments. Write `ARTIFACT_DIR/session_info.json` with `CONFIG`, runtime/package versions, and explicit model parameters through mechanism 3, and put its verified path in `outputs`; the script must rerun from a clean session without hidden state. For FDR, state the threshold explicitly in results. Dose/cohort filters must retain vehicle/DMSO or the plan-declared negative-control rows in saved tidy outputs.
 
 Report numbers only from this run's received output: tool results or files read after their paths are resolved this run via curated tool/manifest. Resolving/citing an entry alone does not provide contents.
 
@@ -254,7 +255,7 @@ NO nested run-summary schema, gate record, stage record, artifact inventory, pla
 
 ## Failure boundaries and coverage
 
-Identifier/nonempty, schema/types/keys, join-cardinality/attrition, required-control, and methodology are required global gates specified below; the always-loaded `positive_control_battery` reference card is the required-control gate's content source. They raise through top-level `error.log` traceback capture, then re-raise; never become item failure or partial success.
+Identifier/nonempty, schema/types/keys, join-cardinality/attrition, required-control, and methodology are required global gates specified below. They raise through top-level `error.log` traceback capture, then re-raise; never become item failure or partial success.
 
 Fail soft only for independent items/optional renderings. On item error, append a failed line; continue only while failures stay independent. If ≥3 items OR ≥25% of attempted items fail at the same stage with the same exception type/signature, stop fan-out, append skipped lines for remaining planned IDs, and fail as a suspected design defect. Correlated failure implicates the script, not biology.
 
@@ -266,9 +267,8 @@ Exactly five required global gates:
 1. **Identifier/nonempty.** Before load, declare expected row/distinct-ID counts and ID grain/namespace; then require nonempty rows and nonnull/nonblank IDs. Authority: plan + guide/manifest.
 2. **Schema/types/keys.** Require guide/manifest columns/types and unique keys; re-declare grain there, carry missing keys, or raise—no synthetic row indices.
 3. **Join-cardinality/attrition.** Before each join, declare relationship and expected left/right IDs, matches, unmatched IDs, output rows; validate cardinality and fail expansion/unexplained attrition. Authority: plan + guide/manifest.
-4. **Required-control.** Before novel results, require an applicable `positive_control_battery` control available in context and meeting its predeclared direction, else raise; no-claim scripts declare this disposition. Authority: that card.
-5. **Methodology.** Aggregate at the plan-declared experimental unit consistently with `methodological_constraints`; make no within-condition biological-replicate claims on Tahoe. Authority: that card.
-Expectations are exact integers or authority-backed ranges/formulas declared before load/join, never derived from observed data; log each observed beside expected, name mismatch causes, and raise unless predeclared tolerance covers them.
+4. **Required-control.** Before novel results, require an applicable control available in context and meeting its predeclared direction, else raise; no-claim scripts declare this disposition.
+5. **Methodology.** Aggregate at the plan-declared experimental unit. Expectations are exact integers or authority-backed ranges/formulas declared before load/join, never derived from observed data; log each observed beside expected, name mismatch causes, and raise unless predeclared tolerance covers them.
 Join-bearing runs require one `ARTIFACT_DIR/input_qc.tsv` [`input,metric,expected,observed,authority,status,cause`] and one `ARTIFACT_DIR/id_mapping.tsv` [`join,source,source_id,target,target_id,disposition`] per run, aggregating all named inputs/joins; mechanism 3 writes them and verified paths enter `outputs`.
 
 ## Data and checkpoint economy
@@ -277,41 +277,8 @@ For large reads, use metadata → column projection → predicate pushdown → c
 
 ## Reporting negative and stopping results
 
-Question-answering negative evidence means run success. Stop/pivot/refine recommendations are first-class, falsifier-tied findings. Conclusion is the layers' supported intersection; aggregation sensitivity is a result. Cite—not reproduce—`methodological_constraints` § “Evidence classes”.
-
-### Embedded skill: `rds_split_check`
-
-# RDS split check
-
-## Assigned check only
-
-Run exactly the assigned tool for the host-supplied H number, split, discriminator, entity,
-dataset, grain, and killing condition. The host brief supplies the one tool already owned by this
-persona; this card grants no universal tool call. Do not broaden the entity set, dataset, grain,
-discriminator, or assigned free-set row, and do not select another check.
-
-## Three-way return
-
-Return exactly these two fields and no surrounding interpretation:
-
-```text
-status: killed | survived-this-check | inconclusive
-fact: <the result for the assigned discriminator, with source/version and grain>
-```
-
-- `killed`: the assigned falsifier, out-group, or surrogate contradicted the live split.
-- `survived-this-check`: this check did not kill the split; it is not confirmation or promotion.
-- `inconclusive`: coverage, resolution, or the result cannot decide the assigned discriminator; it does not kill.
-
-## Hard boundaries
-
-Do not keep a ledger, propose Hn+1, select another check, interpret the spend gate, or ask for a new
-experiment. Do not broaden the assignment or turn `survived-this-check` into confirmation. If the
-assigned tool is unavailable, errors, lacks coverage, or cannot resolve the discriminator, return
-`inconclusive` and put that source-grained limitation in the fact.
-
-## L3 — Reference cards (always loaded)
-(fake reference cards for analyst)
+Question-answering negative evidence means run success. Stop/pivot/refine recommendations are first-class, 
+falsifier-tied findings. Conclusion is the layers' supported intersection; aggregation sensitivity is a result.
 
 ## L3 — Project findings (discovered so far)
 - fake finding: gene X is up
