@@ -1,6 +1,6 @@
 """Fan-out event bridge: Claude Code SDK subagent signals → scigent's delegation contract (plan §3.3).
 
-Process B (``SCIGENT_FANOUT_MODE`` != ``legacy``) runs one coordinator CLI whose background
+Process B runs one coordinator CLI whose background
 ``Agent`` subagents ARE the delegate children. Nothing about a child is visible to scigent except
 what the SDK streams back: ``Task*`` system messages, forwarded subagent ``AssistantMessage`` /
 ``UserMessage`` (``parent_tool_use_id``), and hook callbacks (``SubagentStart/Stop``,
@@ -12,7 +12,7 @@ child page, the CLI tree and the agent tools read a fan-out child exactly like a
 
 It is a standalone unit: it owns no loop, process or client. The fan-out supervisor (plan 4.1,
 ``delegation/fanout.py``) feeds it messages and hook inputs and acts on what it returns (hook
-outputs, stop requests). Nothing calls it while ``SCIGENT_FANOUT_MODE=legacy`` (the default).
+outputs, stop requests).
 
 **Id join (deterministic, fail closed).** The anchor is the coordinator's ``Agent`` tool_use id P:
 
@@ -169,6 +169,9 @@ class FanoutSink:
     def beat(self, child: ChildRecord, tool_name: str, status: str, call_id: str) -> None:
         """A child tool beat (``starting`` / ``done`` / ``error``), already muted when the fan-out is."""
 
+    def message_relayed(self, child: ChildRecord) -> None:
+        """A relayed message was written to the child's transcript as a user row."""
+
 
 # ------------------------------------------------------------------------------------------------
 # Records
@@ -204,6 +207,8 @@ class ChildRecord:
     #: True while :meth:`FanoutBridge.finalize_child` is inside the terminal CAS (a concurrent sweep
     #: waits for it, and retries the child when that CAS raised).
     cas_in_flight: bool = False
+    #: False for a foreground child: its terminal publishes no ``ChildFinishedEvent``.
+    publish: bool = True
 
 
 @dataclass(frozen=True)
@@ -441,6 +446,7 @@ class FanoutBridge:
         turn_id: int = 1,
         user_id_int: int = 1,
         write_state: bool = True,
+        publish: bool = True,
     ) -> ChildRecord:
         """Bind a pre-minted child row to its brief id and stamp ``fanout_state='minted'``."""
         with self._lock:
@@ -455,6 +461,7 @@ class FanoutBridge:
                 turn_id=turn_id,
                 user_id_int=user_id_int,
                 last_activity=self._clock(),
+                publish=publish,
             )
             self._by_brief[brief_id] = child
         if write_state:
@@ -541,6 +548,20 @@ class FanoutBridge:
         with self._lock:
             self._unbound_agents.setdefault(agent_id, self._clock())
         return None
+
+    def live_child_for_agent(self, agent_id: str) -> ChildRecord | None:
+        """The running child already joined to ``agent_id``, or None."""
+        with self._lock:
+            child = self._by_agent.get(agent_id)
+        return child if child is not None and not child.finalized else None
+
+    def record_relay(self, child: ChildRecord, text: str) -> None:
+        """Write a message relayed to ``child`` as a user row of its transcript and tell the sink."""
+        row = {"role": "user", "turn_id": child.turn_id, "content": text}
+        written = self._best_effort("append_messages", self._store.append_messages, child.child_session_id, [row])
+        self._touch(child)
+        if written:
+            self._sink_call("message_relayed", child)
 
     def check_tool_call(self, agent_id: str | None, tool_use_id: str | None) -> JoinVerdict:
         """Join gate for ``can_use_tool`` / PreToolUse. ``agent_id=None`` is the coordinator (its own
@@ -919,6 +940,7 @@ class FanoutBridge:
         if child is None:
             raise KeyError(f"unknown fan-out child {child_session_id!r}")
         durable = status or self._status_for_reason(exit_reason)
+        publish = publish and child.publish
         with self._lock:
             if child.finalized:
                 return False

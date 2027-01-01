@@ -191,7 +191,6 @@ def test_repeated_root_sends_keep_the_live_fingerprint(tmp_path: Path, monkeypat
     # Every root send asks for the schema through the kernel's one helper (role-only, no tool mode).
     agent = ScigentAgent.__new__(ScigentAgent)
     agent.parent_session_id = None
-    agent._session_is_delegate = False  # noqa: SLF001
     base = {
         "session_key": "k1",
         "authoritative_session_id": "S",

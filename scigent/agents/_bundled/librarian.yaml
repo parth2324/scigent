@@ -8,7 +8,7 @@ description: >
   typed, citation-grounded result. It cannot open local files or directories — route those to
   `analyst`. Read-only — its tool set is its authorization boundary.
 version: 1.0.0
-model: claude-opus-5
+model: opus
 capability_profile: retrieval  # SOFT-2400: reads text written by strangers online — discovery is itself a disclosure channel
 tool_scope:                    # the Scigent crawler only (scigent/crawl)
   - gather_search

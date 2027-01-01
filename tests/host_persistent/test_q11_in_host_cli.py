@@ -3,12 +3,12 @@ Code background subagent inside the HOST's own live process, against the real CL
 mock Messages API (no real model calls; every CLI is killed by the ``manager`` fixture).
 
 Real code under test: the provider's live path with the Q-11 host options (A), ``delegate_task``
-through the tool entry → ``route_single_delegate`` → mint → ``InHostDelegates`` (D, B), the host
+through the tool entry → ``route_brief`` (same_process) → mint → ``InHostDelegates`` (D, B), the host
 PreToolUse(Agent) rewrite by ``FanoutGate(main_thread_policy="host")`` (C), the LiveSession agent
 router + between-turn reader (A), the bridge's exactly-once finalize → ``CHILD_FINISHED`` (the
 host's wake rail) and the ``SessionUpdatesFanoutSink`` → ``updates_hub`` frames (D).
-Doubled: Postgres (``spawn_support.FakeDB``), kernel child construction and its definition
-compilation (``_fake_parts``), and the host agent definitions (a registered factory).
+Doubled: Postgres (``spawn_support.FakeDB``), the child spec and its definition compilation
+(``_fake_parts``), and the host agent definitions (a registered factory).
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ import scigent.model.providers.claude_code as cc
 from scigent.config import ScigentConfig
 from scigent.delegation import fanout
 from scigent.delegation.agent_defs import AgentDefinitionSpec, agent_type_name
+from scigent.delegation.spawn import _live_host_session
 from scigent.model.providers import worker_process as wp
 
 pytestmark = pytest.mark.cli
@@ -67,16 +68,17 @@ def _parts_with_gate(**kw: Any) -> Any:
 
 
 class _Q11:
-    """Shared wiring: flags on, FakeDB spawn harness, host definitions, a supervisor on the test's
+    """Shared wiring: persistent sessions on, FakeDB spawn harness, host definitions, a supervisor on the test's
     manager, a hub subscriber on its own loop, and the CHILD_FINISHED recorder."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, manager: wp.WorkerProcessManager, tmp_path: Path) -> None:
         from scigent.delegation import updates_hub as hub
         from scigent.delegation.child_events import CHILD_FINISHED
 
-        monkeypatch.setenv("SCIGENT_FANOUT_SINGLE", "1")
         monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "1")
         self.h = Harness(monkeypatch, host=HOST_KEY)
+        self.h.scopes[""] = {"tools": [types.SimpleNamespace(name="probe")]}
+        monkeypatch.setattr(self.h.spawn, "_live_host_session", _live_host_session)
         self.h.db.insert_child(HOST_KEY, "", "")  # the host row (owner lookups); never a delegate CAS target
         self.h.db.rows[HOST_KEY]["spawn_kind"] = "host"
         monkeypatch.setattr(self.h.spawn, "_fanout_child_parts", _parts_with_gate)
@@ -217,12 +219,11 @@ def test_q11_background_child_outlives_the_host_turn_and_finishes_once(
     assert r1.text == "LAUNCHED", r1.text
     live = manager.get(HOST_KEY)
     pid = live.pid
-    assert WORKER_TYPE in (live.options.agents or {}) and "Agent" in live.options.tools
+    assert WORKER_TYPE in (live.options.agents or {}) and {"Agent", "SendMessage"} <= set(live.options.tools)
 
     # The host turn has ended; the child is still running in the host's own process.
     (child_id,) = q11.child_ids()
     fanout.run_turn_epilogue(HOST_KEY)  # the runner's epilogue: the brief was claimed, so no fallback
-    assert q11.h.legacy_launches == []
     ih = q11.sup.in_host(HOST_KEY)
     assert ih is not None and live.agent_router is ih and ih.live_count() == 1
     assert q11.h.db.rows[child_id]["status"] == "active" and not q11.finished
@@ -265,7 +266,7 @@ def test_q11_background_child_outlives_the_host_turn_and_finishes_once(
     # The host's next turn answers ITS prompt on the same process (the CLI's wake turn is not ours).
     r2 = live_send("ECHO-after", tool_specs=specs, resume=r1.raw["session_id"])
     assert r2.text == "ECHO ECHO-after" and manager.get(HOST_KEY).pid == pid
-    assert q11.h.legacy_launches == [] and len(q11.finished) == 1
+    assert len(q11.finished) == 1
 
 
 def test_q11_stop_finalizes_the_in_host_child_once(
@@ -289,7 +290,7 @@ def test_q11_stop_finalizes_the_in_host_child_once(
     row = q11.h.db.rows[child_id]
     assert row["status"] != "active" and q11.cas_winners() == {child_id: 1}, (row, q11.h.db.cas_calls)
     assert len(q11.finished) == 1 and not q11.finished[0].ok
-    assert not q11.sup.owns_child(child_id) and q11.h.legacy_launches == []
+    assert not q11.sup.owns_child(child_id)
     assert manager.get(HOST_KEY).alive()  # stopping a child never touches the host process
 
 
@@ -316,55 +317,27 @@ def test_q11_host_killed_while_idle_sweeps_its_in_host_child_promptly(
     q11.wait(lambda: not live.connected, timeout=10, what="host torn down")
 
 
-def test_q11_ignored_directive_falls_back_to_the_legacy_rail_once(
-    q11: _Q11, live_send: Any, manager: wp.WorkerProcessManager, mock_api: MockMessagesAPI
+def test_q11_ignored_directive_falls_back_to_a_new_process_once(
+    q11: _Q11,
+    live_send: Any,
+    manager: wp.WorkerProcessManager,
+    mock_api: MockMessagesAPI,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    submitted: list[Any] = []
+
+    def submit(minted: list[Any], **kw: Any) -> Any:
+        submitted.extend(spec for _, spec in minted)
+        return [{"brief_index": 0}], [], []
+
+    monkeypatch.setattr(q11.h.spawn, "_submit_minted", submit)
     _script(mock_api, q11, follow_directive=False)
     r1 = live_send("DELEGATE now", tool_specs=q11.specs())
     assert r1.text == "IGNORED THE DIRECTIVE"
     (child_id,) = q11.child_ids()
     fanout.run_turn_epilogue(HOST_KEY)
     fanout.run_turn_epilogue(HOST_KEY)  # idempotent
-    (launch,) = q11.h.legacy_launches
-    assert launch["prebuilt_child"] is q11.h.constructed[0]  # the SAME pre-minted row
-    assert q11.h.db.runtime(child_id)["fanout_state"] is None
+    (moved,) = submitted
+    assert moved.child_session_id == child_id  # the SAME pre-minted row
     assert q11.sup.in_host(HOST_KEY).live_count() == 0
     assert not any(r.label == "worker" for r in mock_api.requests())
-
-
-def test_flags_off_host_has_no_agents_and_delegates_on_the_legacy_rail(
-    monkeypatch: pytest.MonkeyPatch, live_send: Any, manager: wp.WorkerProcessManager, mock_api: MockMessagesAPI
-) -> None:
-    for name in ("SCIGENT_FANOUT_SINGLE", "SCIGENT_PERSISTENT_SESSIONS"):
-        monkeypatch.delenv(name, raising=False)
-    h = Harness(monkeypatch, host=HOST_KEY)
-    monkeypatch.setattr(h.spawn, "route_single_delegate", lambda **k: pytest.fail("Q-11 routed with flags off"))
-    spawned: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        h.spawn, "_spawn_background_child", lambda **k: spawned.append(k) or {"ok": True, "status": "running"}
-    )
-    monkeypatch.setattr(cc, "_HOST_AGENTS_FACTORY", lambda sid: pytest.fail("host agents built with flags off"))
-    monkeypatch.setattr(fanout, "_SUPERVISOR", None)
-
-    def delegate_task(args: dict[str, Any]) -> str:
-        return json.dumps(h.tools.delegate_task(task_brief=str(args.get("task_brief", "")), background=True))
-
-    spec = Spec(
-        name="delegate_task",
-        description="delegate a task",
-        input_schema={"type": "object", "properties": {"task_brief": {"type": "string"}}},
-        func=delegate_task,
-    )
-
-    def host(r: MockRequest) -> Reply:
-        if turn_tool_results(r):
-            return text("LEGACY HANDLE")
-        return tool_use(("mcp__scigent_tools__delegate_task", {"task_brief": "x"}))
-
-    mock_api.on(host, system="HOSTMARK")
-    r1 = live_send("DELEGATE now", tool_specs=[spec])
-    assert r1.text == "LEGACY HANDLE" and len(spawned) == 1
-    live = manager.get(HOST_KEY)
-    assert not getattr(live.options, "agents", None) and "Agent" not in (live.options.tools or [])
-    assert live.agent_router is None and live.host_builtins is None and live.host_denied_mcp is None
-    assert fanout.current_fanout_supervisor() is None

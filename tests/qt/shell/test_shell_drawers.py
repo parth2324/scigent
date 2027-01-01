@@ -99,14 +99,14 @@ def test_default_model_and_effort_apply_to_new_sessions(qtbot, hub, fake_core, m
     w.show()
     _wait_loaded(qtbot, w, hub)
     pane = w.settings_pane
-    pane.model_combo.setCurrentIndex(pane.model_combo.findData("claude-sonnet-5"))
+    pane.model_combo.setCurrentIndex(pane.model_combo.findData("sonnet"))
     pane.model_combo.activated.emit(pane.model_combo.currentIndex())
     pane.effort_combo.setCurrentIndex(pane.effort_combo.findData("low"))
     pane.effort_combo.activated.emit(pane.effort_combo.currentIndex())
-    assert default_runtime(kit.settings()) == {"host_model": "claude-sonnet-5", "host_effort": "low"}
-    assert kit.settings().value(DEFAULT_MODEL_KEY) == "claude-sonnet-5"
+    assert default_runtime(kit.settings()) == {"host_model": "sonnet", "host_effort": "low"}
+    assert kit.settings().value(DEFAULT_MODEL_KEY) == "sonnet"
     w.act_new.trigger()
-    runtime = {"host_model": "claude-sonnet-5", "host_effort": "low"}
+    runtime = {"host_model": "sonnet", "host_effort": "low"}
     qtbot.waitUntil(lambda: ("create_session", (runtime,)) in fake_core.calls, timeout=3000)
     sid = hub.active_session_id
     qtbot.waitUntil(lambda: fake_core.get_runtime_controls(hub.active_session_id).host_effort == "low", timeout=3000)
@@ -114,7 +114,7 @@ def test_default_model_and_effort_apply_to_new_sessions(qtbot, hub, fake_core, m
     pane.effort_combo.setCurrentIndex(0)  # back to "Core default"
     pane.effort_combo.activated.emit(0)
     assert kit.settings().value(DEFAULT_EFFORT_KEY) == ""
-    assert default_runtime(kit.settings()) == {"host_model": "claude-sonnet-5"}
+    assert default_runtime(kit.settings()) == {"host_model": "sonnet"}
 
 
 def test_settings_reset_layout_and_folders(qtbot, hub, fake_core, make_window) -> None:

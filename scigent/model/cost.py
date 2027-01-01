@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from scigent.model.providers.base import ProviderUsage
+from scigent.model.providers.model_catalog import family_lookup, resolve_model
 
 _PRICING_FILE = Path(__file__).parent / "pricing.json"
 
@@ -55,8 +56,8 @@ def get_model_pricing(model: str, fallback: str | None = None) -> dict[str, floa
     Parameters
     ----------
     model:
-        Bare model id.  Any ``[1m]`` suffix is stripped by the provider before
-        it reaches here — it selects the extended context *window*, not a rate.
+        Model id or Claude Code CLI alias (resolved through ``model_catalog``).  A
+        ``[1m]`` suffix selects the extended context *window*, not a rate.
     fallback:
         Secondary lookup key when ``model`` is not found.  If neither is found,
         returns ``ZERO_PRICING``.
@@ -68,7 +69,8 @@ def get_model_pricing(model: str, fallback: str | None = None) -> dict[str, floa
         Anthropic entries carry ``cache_create_1h`` (2× base input). Other providers omit it.
     """
     pricing = _load_pricing()
-    result = pricing.get(model) or _dated_alias(pricing, model)
+    model = resolve_model(model)
+    result = pricing.get(model) or _dated_alias(pricing, model) or family_lookup(pricing, model)
     if result:
         return result
     if fallback is not None:

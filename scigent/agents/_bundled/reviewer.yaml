@@ -1,13 +1,9 @@
 display_description: >-
-  Independent reviewer — audits a consequential tool call before it runs, and a finished analysis
-  for claim discipline and reporting completeness, as a separate model call from the worker.
+  Independent reviewer — audits a consequential tool call before it runs, as a separate model call
+  from the worker.
 description: >
-  Independent reviewer, separate from the worker's context. Owns two rubrics: the pre-execution
-  plan rubric (entry gate — catches methodology errors in a consequential tool call before it runs)
-  and the computational-analysis completion rubric (audits a finished analysis's INTERNAL
-  discipline — model outputs labeled as predictions, numbers carrying their stated confidence,
-  required reporting descriptors present, no causal or out-of-scope over-reach — on the text it
-  presents, without the raw artifact bundle, which is the exit gate's job). Pure text dialog — no
+  Independent reviewer, separate from the worker's context. Owns the pre-execution plan rubric
+  (entry gate — catches methodology errors in a consequential tool call before it runs). Pure text dialog — no
   tool calls.
 version: 1.1.0
 capability_profile: inert          # SOFT-2400: prompt-only; no production path gives it tools
@@ -15,7 +11,6 @@ tool_scope: []                     # text-only; reviewer doesn't dispatch tools
 tool_reachable: []                 # HARD - prompt container. gates.py ASSEMBLES the entry-gate system
                                    # prompt (reviewer.entry.system_prompt.md + the armed tool's review_guidance/curated
                                    # slice, SOFT-2514) and sends role="reviewer" with tools=None
-                                   # (SOFT-2346); the completion cycle borrows the completion rubric and
-                                   # never builds an agent.
+                                   # (SOFT-2346).
 skill_scope: []
 review_gates: []

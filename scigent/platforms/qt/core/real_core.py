@@ -1603,22 +1603,21 @@ class RealCore:
         return root
 
     def stop_child(self, child_id: str) -> bool:
-        """Stop ONE delegated child (and its own descendants) via the gateway's stop-that-child door.
+        """Stop ONE delegated child and its own descendants with the subagent stop of the process that runs it.
 
-        ``gateway.interrupt(child_id)`` is the core's shared seam for this (SOFT-3152: for a live
-        delegate it runs ``spawn.stop_child_execution`` — durable stop marker, cooperative stop, in-flight
-        IO abort — then ``stop_delegated_descendants`` with the bounded wind-down hand-back). The
-        host's ``post_event`` refuses client events on a machine-driven session; the CLI and this
-        desktop reach the child through this door instead.
-        Returns whether anything was actually signalled.
+        ``fanout.stop_child`` asks the fan-out supervisor to ``stop_task`` the child, in its parent's
+        process or in its fan-out process, after its nested descendants. Returns whether anything was
+        actually signalled.
         """
+        from scigent.delegation import fanout
+
         root = self._delegate_root(child_id)
         with self._lock:
             known = self._children.get(root, {}).get(child_id)
         if known is not None and known.terminal:
             return False
         try:
-            signalled = bool(self.gateway.interrupt(child_id))
+            signalled = fanout.stop_child(child_id)
         except Exception as exc:  # noqa: BLE001 - surfaced to the panel as a user-presentable error
             logger.exception("stop_child(%s) failed", child_id)
             raise CoreError(f"Stopping the subagent failed: {exc}") from exc
@@ -1628,12 +1627,21 @@ class RealCore:
         self._wake.set()
         return signalled
 
-    def resume_child(self, child_id: str) -> bool:
-        # GAP (ARCHITECTURE.md §6): `tools.delegation.resume_delegation` is a model tool that needs the kernel's
-        # parent ContextVar (parent tools / cancel event / gateway); no human-facing resume door exists.
+    def relay_to_child(self, child_id: str, text: str) -> bool:
+        """Pass the user's text to a running child through its parent; False when the child is not running."""
+        from scigent.delegation import fanout
+
+        body = (text or "").strip()
+        if not body:
+            return False
         self._delegate_root(child_id)
-        logger.info("resume_child(%s): no core seam for a human single-child resume yet", child_id)
-        return False
+        try:
+            return fanout.relay_to_child(child_id, body, lambda host, ask: self.send_message(host, ask).accepted)
+        except CoreError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - surfaced to the child page as a user-presentable error
+            logger.exception("relay_to_child(%s) failed", child_id)
+            raise CoreError(f"Relaying the message failed: {exc}") from exc
 
     def load_child_transcript(self, child_id: str, *, before: str | None = None, limit: int = 50) -> TranscriptPage:
         return self.load_transcript(child_id, before=before, limit=limit)
@@ -1952,10 +1960,8 @@ class RealCore:
 
     def context_fill(self, session_id: str) -> ContextFill | None:
         """The latest host call's prompt size (input + cache tokens, cost ledger) vs the session's
-        effective context budget (``config.effective_context_budget(model)``: the user's budget capped
-        by the model's window), with the real window for the tooltip. The model is the session's
-        effective host model; without one the config-level window (``config.context_window_tokens``)
-        is used. None when unknown; never raises."""
+        context budget (``config.context_budget(window)``: the user's budget capped by the model's window),
+        with the real window for the tooltip; the model is the session's host model, else the worker's default; None when unknown; never raises."""
         try:
             model = self._session_host_model(str(session_id))
             window, budget = _context_window_and_budget(self.config, model)
@@ -2134,24 +2140,15 @@ _LAST_PROMPT_SQL = (
 
 
 def _context_window_and_budget(config: Any, model: str | None) -> tuple[int, int]:
-    """``(window, budget)`` for ``model`` (None = the config-level default window).
-
-    ``window`` comes from the worker provider's contract (``context_window_tokens_for_model``), the
-    same resolution the kernel uses; ``budget`` is ``config.effective_context_budget(model)`` (the
-    enforcing code's cap), never above that window.
-    """
+    """``(window, budget)`` for ``model`` (None = the worker's default model), as the kernel computes them."""
     window = 0
-    if model:
-        try:
-            from scigent.model.runtime_controls import context_window_tokens_for_model
+    try:
+        from scigent.model.runtime_controls import context_window_tokens_for_model
 
-            window = int(context_window_tokens_for_model(model, config) or 0)
-        except Exception:  # noqa: BLE001 - an unknown model falls back to the config-level window
-            logger.debug("model window unavailable for %r", model, exc_info=True)
-    if window <= 0:
-        window = int(config.context_window_tokens or 0)
-    budget = int(config.effective_context_budget(model) or 0)
-    return window, max(0, min(budget, window) if window > 0 else budget)
+        window = int(context_window_tokens_for_model(model or config.worker_model, config) or 0)
+    except Exception:  # noqa: BLE001 - an unknown model leaves the window unknown
+        logger.debug("model window unavailable for %r", model, exc_info=True)
+    return window, max(0, int(config.context_budget(window) or 0))
 
 
 def _last_prompt_tokens(state_db: Any, session_id: str) -> int | None:
@@ -2167,15 +2164,12 @@ def _last_prompt_tokens(state_db: Any, session_id: str) -> int | None:
 
 
 def _capacity_snapshot(config: Any) -> CapacitySnapshot:
-    if not getattr(config, "capacity_manager", False):
-        return CapacitySnapshot(enabled=False)
     from scigent.runtime.capacity import get_capacity_manager
 
     g = get_capacity_manager(config).gauges()
     sem = g.get("semaphore") if isinstance(g.get("semaphore"), Mapping) else {}
     pressure = g.get("pressure")
     return CapacitySnapshot(
-        enabled=bool(g.get("enabled", True)),
         pressure=str(getattr(pressure, "value", pressure)) if pressure is not None else None,
         in_use_mb=float(sem.get("in_use_mb") or 0.0),
         capacity_mb=float(sem.get("capacity_mb") or 0.0),

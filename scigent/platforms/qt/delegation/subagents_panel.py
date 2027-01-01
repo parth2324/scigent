@@ -1,4 +1,4 @@
-"""The ``subagents`` panel: activity strip + children / fan-out GRAPH (or List) + stop / resume / open.
+"""The ``subagents`` panel: activity strip + children / fan-out GRAPH (or List) + stop / open.
 
 Purpose (user, 2026-12-22): the big picture of a session's delegation, and stopping specific
 subagents. The shell hosts it as the "Subagents" tab of the chat pane's side drawer.
@@ -146,8 +146,6 @@ class SubagentsPanel(QWidget):
             f"Stop the selected subagent ({stop_keys[0].toString(QKeySequence.SequenceFormat.NativeText)})"
         )
         self.act_stop.triggered.connect(self.stop_selected)
-        self.act_resume = QAction("Resume", self)
-        self.act_resume.triggered.connect(self.resume_selected)
         self.act_refresh = QAction("Refresh", self)
         self.act_refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
         self.act_refresh.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -170,7 +168,6 @@ class SubagentsPanel(QWidget):
         for name, act in (
             ("open", self.act_open),
             ("stop", self.act_stop),
-            ("resume", self.act_resume),
             ("refresh", self.act_refresh),
         ):
             btn = QToolButton(self)
@@ -603,7 +600,6 @@ class SubagentsPanel(QWidget):
     def _update_actions(self) -> None:
         sel = self.selected_children()
         self.act_stop.setEnabled(any(c.can_stop and not c.terminal for c in sel))
-        self.act_resume.setEnabled(any(c.can_resume and c.terminal for c in sel))
         self.act_open.setEnabled(self.current_child() is not None)
         self.act_refresh.setEnabled(bool(self.model.root_session))
 
@@ -679,11 +675,6 @@ class SubagentsPanel(QWidget):
         self.confirm_box = box
         box.open()  # window-modal, non-blocking
 
-    def resume_selected(self) -> None:
-        for child in self.selected_children():
-            if child.can_resume and child.terminal:
-                self.resume_child(child.id)
-
     def stop_child(self, child_id: str) -> None:
         """Stop ``child_id`` and (core-side cascade) its whole subtree; every active row flashes red."""
         self.model.set_pending(child_id, "stopping")
@@ -694,16 +685,6 @@ class SubagentsPanel(QWidget):
             child_id,
             on_result=lambda ok: self._after_action(child_id, ok, "stop"),
             on_error=lambda exc: self._action_failed(child_id, exc, "stop"),
-            context=self,
-        )
-
-    def resume_child(self, child_id: str) -> None:
-        self.model.set_pending(child_id, "resuming")
-        run_async(
-            self._core.resume_child,
-            child_id,
-            on_result=lambda ok: self._after_action(child_id, ok, "resume"),
-            on_error=lambda exc: self._action_failed(child_id, exc, "resume"),
             context=self,
         )
 
@@ -770,7 +751,7 @@ class SubagentsPanel(QWidget):
         self.more_menu.popup(more.mapToGlobal(QPoint(0, more.height())))
 
     def build_graph_menu(self, key: str) -> QMenu:
-        """The graph's context menu: Stop first (the default action), then Open transcript, Resume,
+        """The graph's context menu: Stop first (the default action), then Open transcript,
         Collapse/Expand this node, Expand all, Collapse all and Refresh."""
         menu = QMenu(self)
         menu.setObjectName("subagentsGraphMenu")
@@ -778,7 +759,6 @@ class SubagentsPanel(QWidget):
         menu.setDefaultAction(self.act_stop)
         menu.addSeparator()
         menu.addAction(self.act_open)
-        menu.addAction(self.act_resume)
         menu.addSeparator()
         if self.graph.has_children(key):
             collapsed = key in self.graph.collapsed
@@ -820,7 +800,6 @@ class SubagentsPanel(QWidget):
         menu.addAction(self.act_open)
         menu.addSeparator()
         menu.addAction(self.act_stop)
-        menu.addAction(self.act_resume)
         menu.addSeparator()
         menu.addAction(self.act_expand)
         menu.addAction(self.act_collapse)
@@ -831,7 +810,6 @@ class SubagentsPanel(QWidget):
         """Code-drawn glyphs (chrome.glyph_icon) for the toolbar / menu actions, in the current scheme."""
         self.act_open.setIcon(chrome.glyph_icon("open"))
         self.act_stop.setIcon(chrome.glyph_icon("stop", role="danger"))
-        self.act_resume.setIcon(chrome.glyph_icon("play"))
         self.act_refresh.setIcon(chrome.glyph_icon("refresh"))
 
     def changeEvent(self, event: QEvent) -> None:  # live light/dark switching

@@ -809,8 +809,8 @@ def test_children_tree_and_live_refresh(core: Any, env: SimpleNamespace, recorde
     finished = next(a[1] for a in recorder.named("childFinished") if a[1].id == "child_1")
     assert finished.status == "completed" and finished.finished_at
 
-    # A finished child is not re-stopped; resume has no human seam yet (ARCHITECTURE.md §6).
-    assert core.stop_child("child_1") is False and core.resume_child("child_1") is False
+    # A finished child is not re-stopped, and there is no resume.
+    assert core.stop_child("child_1") is False and not hasattr(core, "resume_child")
     assert "child_1" not in env.gw.interrupted
     page = core.load_child_transcript("child_1")
     assert page.items == ()
@@ -891,7 +891,11 @@ def _noop() -> Any:
     yield
 
 
-def test_stop_child_uses_the_gateway_stop_that_child_door(core: Any, env: SimpleNamespace) -> None:
+def test_stop_child_uses_the_subagent_stop(core: Any, env: SimpleNamespace, monkeypatch: Any) -> None:
+    from scigent.delegation import fanout
+
+    stopped: list[str] = []
+    monkeypatch.setattr(fanout, "stop_child", lambda sid: stopped.append(sid) or True)
     env.gw.add_session("child_1", None, spawn_kind="delegate", parent_session_id="sess_a")
     env.gw.activity = {
         "sess_a": [
@@ -912,9 +916,9 @@ def test_stop_child_uses_the_gateway_stop_that_child_door(core: Any, env: Simple
     (child,) = core.list_children("sess_a")
     assert child.can_stop and not child.terminal
     assert core.stop_child("child_1") is True
-    assert env.gw.interrupted == ["child_1"]
+    assert stopped == ["child_1"] and env.gw.interrupted == []
 
-    # Not a delegated child (a host, or unknown): refused like a foreign session, gateway untouched.
+    # Not a delegated child (a host, or unknown): refused like a foreign session, nothing stopped.
     with pytest.raises(c.SessionNotFound):
         core.stop_child("sess_a")
     with pytest.raises(c.SessionNotFound):
@@ -923,7 +927,28 @@ def test_stop_child_uses_the_gateway_stop_that_child_door(core: Any, env: Simple
     env.gw.add_session("foreign_child", None, spawn_kind="delegate", parent_session_id="foreign_host")
     with pytest.raises(c.SessionNotFound):
         core.stop_child("foreign_child")
-    assert env.gw.interrupted == ["child_1"]
+    assert stopped == ["child_1"]
+
+
+def test_relay_to_child_goes_through_the_parent(core: Any, env: SimpleNamespace, monkeypatch: Any) -> None:
+    from scigent.delegation import fanout
+
+    asks: list[tuple[str, str, bool]] = []
+
+    def relay(sid: str, text: str, send_to_host: Any) -> bool:
+        asks.append((sid, text, send_to_host("sess_a", f"relay to {sid}: {text}")))
+        return True
+
+    monkeypatch.setattr(fanout, "relay_to_child", relay)
+    env.gw.add_session("child_1", None, spawn_kind="delegate", parent_session_id="sess_a")
+    assert core.relay_to_child("child_1", "  ") is False and asks == []
+    assert core.relay_to_child("child_1", " Also look up golgi. ") is True
+    assert asks == [("child_1", "Also look up golgi.", True)]
+    with pytest.raises(c.SessionNotFound):
+        core.relay_to_child("sess_a", "hi")
+    monkeypatch.setattr(fanout, "relay_to_child", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(c.CoreError):
+        core.relay_to_child("child_1", "hi")
 
 
 def test_fanout_frames_on_the_updates_hub_reach_the_tree(
@@ -1085,8 +1110,7 @@ def test_rail_failures_report_degraded_then_recover(core: Any, env: SimpleNamesp
 def test_usage_snapshot_reports_sessions_and_capacity(core: Any) -> None:
     snap = core.usage_snapshot(["sess_a"])
     assert snap is not None and [u.session_id for u in snap.sessions] == ["sess_a"]
-    assert snap.capacity is not None  # disabled by default config: an honest "off" state
-    assert snap.capacity.enabled is False or snap.capacity.capacity_mb >= 0
+    assert snap.capacity is not None and snap.capacity.capacity_mb >= 0
 
 
 # ------------------------------------------------------------------------------ session ledger

@@ -480,8 +480,7 @@ def pause_for_budget(
     Called by the session's OWN kernel once the exhausted turn has persisted, so nothing is running:
     no grace wait and no interrupt (no :class:`ParkPorts`). Same park otherwise: workspace drain, the
     model-free checkpoint, then the paused status. No model call. Resumed like every park: the user's
-    next message (:func:`unpark` in the runner) or, for a delegated child, its parent's
-    ``resume_delegation``."""
+    next message (:func:`unpark` in the runner)."""
     status = PAUSED_BUDGET
     park_id = uuid.uuid4().hex[:16]
     try:
@@ -664,13 +663,6 @@ class GatewayParkPorts:
     def is_busy(self, session_id: str) -> bool:
         try:
             if self._gateway is not None and self._gateway.is_running(session_id):
-                return True
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            from scigent.delegation import stop_registry
-
-            if stop_registry.is_live(session_id):
                 return True
         except Exception:  # noqa: BLE001
             pass

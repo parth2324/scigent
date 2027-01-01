@@ -1,9 +1,9 @@
 """A15 and the agent-definition compiler (``scigent.delegation.agent_defs``, workstream E).
 
 A15: for every delegatable persona and the ad-hoc ``delegated_worker``:
-* per-brief — ``build_agent_definition(..., brief=BriefContext(prompt_inputs=prompt_inputs_from_agent(child)))
-  .prompt == child._build_system_prompt()`` byte for byte;
-* per-persona (Q-11) — the definition prompt equals the legacy child's static layers, with ``L10``
+* per-brief — ``build_agent_definition(..., brief=BriefContext(prompt_inputs=ChildSpec.prompt_layer_inputs()))
+  .prompt`` equals the kernel child's ``_build_system_prompt()`` byte for byte;
+* per-persona (Q-11) — the definition prompt equals the kernel child's static layers, with ``L10``
   the ONE documented varying layer, and ``render_child_runtime_block`` reproduces that L10 exactly.
 """
 
@@ -17,7 +17,6 @@ from prompt_assembly._harness import (
     FAKE_PARENT_SESSION_ID,
     _FakeStateDB,
     fake_snapshot,
-    legacy_child_brief,
     make_child_agent,
 )
 
@@ -26,7 +25,7 @@ from scigent.delegation import agent_defs
 from scigent.kernel import prompt_assembly as pa
 
 _ROOT = Path(__file__).resolve().parents[2]
-#: The documented varying layer between a per-persona definition and the legacy child prompt.
+#: The documented varying layer between a per-persona definition and the kernel child prompt.
 VARYING_LAYERS = ("L10",)
 
 #: Per-SEND overlays a legacy child's FIRST worker send carries beyond the system prompt, which a
@@ -67,13 +66,30 @@ def _manifest(persona: str) -> Any:
 
 
 @pytest.mark.parametrize("persona", _personas())
-def test_a15_per_brief_prompt_equals_legacy_child(config: ScigentConfig, persona: str) -> None:
+def test_a15_per_brief_prompt_equals_kernel_child(config: ScigentConfig, patched_snapshot: None, persona: str) -> None:
+    from scigent.delegation.child_spec import ChildSpec
+
     child = make_child_agent(config, persona)
     legacy = child._build_system_prompt()
+    spec_child = ChildSpec(
+        config=config,
+        state_db=child.state_db,
+        session_id=child.session_id,
+        parent_session_id=FAKE_PARENT_SESSION_ID,
+        agent_id=child.active_agent_id,
+        manifest=child._agent_manifest,
+        tools=list(child.tools),
+        brief_prefix=child._system_prompt_extras,
+        access=child._access,
+        user_id="local",
+        project_id="default",
+        user_id_int=1,
+        worker_model_override=None,
+    )
     brief = agent_defs.BriefContext(
         brief_id="b1",
         child_session_id=child.session_id,
-        prompt_inputs=agent_defs.prompt_inputs_from_agent(child),
+        prompt_inputs=spec_child.prompt_layer_inputs(),
         max_turns=30,
     )
     spec = agent_defs.build_agent_definition(
@@ -89,7 +105,7 @@ def test_a15_per_brief_prompt_equals_legacy_child(config: ScigentConfig, persona
 
 
 @pytest.mark.parametrize("persona", _personas())
-def test_a15_per_persona_prompt_equals_legacy_static_layers(
+def test_a15_per_persona_prompt_equals_kernel_static_layers(
     config: ScigentConfig, patched_snapshot: None, persona: str
 ) -> None:
     from scigent.profile.role import resolve_access_context
@@ -104,7 +120,7 @@ def test_a15_per_persona_prompt_equals_legacy_static_layers(
         user_id_int=1,
         project_id=None,
         state_db=_FakeHostDB(),
-        access=resolve_access_context(config),
+        access=resolve_access_context(),
         tool_names=(),
         advisory=None,
     )
@@ -123,27 +139,15 @@ def test_a15_per_persona_prompt_equals_legacy_static_layers(
     assert f"{spec.prompt}\n{block}" == child._build_system_prompt()
 
 
-def test_compose_child_brief_is_byte_identical_to_legacy_inline_text() -> None:
-    for advisory in (None, "", "Note: tool X unavailable here."):
-        assert agent_defs.compose_child_brief("sid-123", advisory=advisory) == legacy_child_brief("sid-123", advisory)
-
-
 def test_child_brief_prefix_has_one_home() -> None:
-    """The prefix text is authored only in ``prompts/child_brief_prefix.md``.
-
-    Interim duplicate (CLAUDE.md rule, recorded in the wave-2 E change description): the inline
-    copy in ``spawn._run_one_brief`` stays until workstream D switches it to ``compose_child_brief``.
-    This set may only shrink.
-    """
-    interim = {"scigent/delegation/spawn.py"}
+    """The prefix text is authored only in ``prompts/child_brief_prefix.md``."""
     needle = "Be concise — return a structured result"
     hits = {
         p.relative_to(_ROOT).as_posix()
         for p in (_ROOT / "scigent").rglob("*")
         if p.is_file() and p.suffix in {".py", ".md", ".yaml", ".txt"} and needle in p.read_text(encoding="utf-8")
     }
-    assert "scigent/delegation/prompts/child_brief_prefix.md" in hits
-    assert hits - {"scigent/delegation/prompts/child_brief_prefix.md"} <= interim
+    assert hits == {"scigent/delegation/prompts/child_brief_prefix.md"}
 
 
 def test_agent_type_name_is_sanitized_and_capped() -> None:
@@ -211,7 +215,7 @@ def test_spec_shape_digest_and_sdk_round_trip(config: ScigentConfig) -> None:
 def test_adhoc_definition_inherits_the_worker_model(config: ScigentConfig) -> None:
     prompt = pa.ComposedSystemPrompt(static="s", dynamic="d")
     spec = agent_defs.build_agent_definition(None, brief=None, config=config, tools=(), prompt=prompt)
-    assert spec.model is None  # ad-hoc manifest model="" → the worker default (as _run_one_brief)
+    assert spec.model is None  # ad-hoc manifest model="" → the worker default
     assert spec.name == "scigent-delegated_worker"
 
 
@@ -230,7 +234,7 @@ def test_host_agent_definitions_one_per_visible_specialist_plus_worker(
     from scigent.profile.role import resolve_access_context
     from scigent.skills.exposure import visible_agents
 
-    access = resolve_access_context(config)
+    access = resolve_access_context()
     defs = agent_defs.host_agent_definitions(
         config=config,
         host_session_id=FAKE_PARENT_SESSION_ID,
@@ -242,7 +246,7 @@ def test_host_agent_definitions_one_per_visible_specialist_plus_worker(
     visible = {m.name for m in visible_agents(get_agents_registry().delegatable_specialists(), ctx=access)}
     names = {spec.extra["persona"] for spec in defs.values()}
     assert "delegated_worker" in names
-    assert names - {"delegated_worker"} <= visible  # a persona the legacy rail would refuse is skipped
+    assert names - {"delegated_worker"} <= visible  # a persona the scope resolver would refuse is skipped
     for name, spec in defs.items():
         assert (
             name

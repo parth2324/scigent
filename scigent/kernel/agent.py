@@ -435,21 +435,6 @@ def safe_evaluate_rabbit_hole_budget(
 _SID_UUID_RE = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
-def _context_budget_for_window(config: Any, window_tokens: int) -> int:
-    """``config.context_budget_for_window(window)`` (the one capping rule, in ``scigent.config``); the
-    window itself for a narrow test config that does not carry the budget."""
-    cap = getattr(config, "context_budget_for_window", None)
-    if callable(cap):
-        try:
-            budget = cap(window_tokens)
-        except Exception:  # noqa: BLE001 - a malformed config shell falls back to the window
-            logger.debug("context budget unavailable; using the window", exc_info=True)
-        else:
-            if isinstance(budget, int) and budget > 0:
-                return budget
-    return int(window_tokens)
-
-
 def _as_update_envelope(envelope: Any) -> Any:
     """``envelope`` recorded as a progress note: ``kind=update`` with no info items (a budget pause's
     last update; the work is not done, so it cannot close a unit, open criteria or ask a question)."""
@@ -1009,12 +994,8 @@ def _reachable_lookup(
     real ``tool_reachable``. Note that the ``None`` passthrough is a PERSONA-axis statement
     only: the role filter below applies to it too (SOFT-2360).
 
-    ``ctx`` is REQUIRED and keyword-only (SOFT-2360). It is deliberately not defaulted:
-    ``resolve_access_context()`` reads ``$SCIGENT_ROLE`` then the marker file BEFORE falling
-    back to ``user``, so a defaulted context would re-sample AMBIENT authority and could
-    return ``developer`` for a session constructed as ``user`` — fail-ambient, not
-    fail-closed. Required makes a forgotten argument a ``TypeError``: an availability
-    failure, never an authorization bypass.
+    ``ctx`` is REQUIRED and keyword-only (SOFT-2360) so the session's construction-time access
+    context is always the one applied; a forgotten argument is a ``TypeError``.
     """
     from scigent.tools.registry import get_tools_registry
 
@@ -1391,7 +1372,7 @@ class ScigentAgent:
         # entitlements later). Used to defensively filter the tool set below — so a
         # delegated child Mind handed an unfiltered list cannot widen its own surface
         # beyond its role — and reused as self._role for the d1/d6 write gate.
-        self._access = resolve_access_context(self.config)
+        self._access = resolve_access_context()
         self.router = router or ModelRouter(config=self.config)
         # X1: what the worker provider can do, read once through the router contract. Every branch
         # below that depends on the provider (tool loop, resume, workdir, governance handles, prompt
@@ -1543,8 +1524,7 @@ class ScigentAgent:
         # Async isolation for latency-sensitive subscribers (e.g. web SSE) is now subscriber-side via
         # ACTIVITY.subscribe(fn, async_=True), which enqueues onto ACTIVITY's own drain thread (Task 1,
         # SOFT-1906). Fast sync subscribers (LiveSpanIndex, CLI) run inline — this is intentional and
-        # safe (they are microsecond-level in-memory updates). Delegated children overwrite this with the
-        # enclosing turn's emitter (spawn.py sets child._activity_emitter = current_activity_emitter()).
+        # safe (they are microsecond-level in-memory updates).
         # Read as an INSTANCE attr (not the ContextVar) at emit time so it survives the bare-ex.submit
         # parallel-tool hop, which runs _invoke_tool with NO copy_context.
         self._activity_emitter: ActivityEmitter = ACTIVITY.publish
@@ -1567,19 +1547,14 @@ class ScigentAgent:
         # remain the real guardrails). Sticky-on-the-child, NOT reset per turn; False for every
         # normal turn.
         self._force_bypass_review: bool = False
-        # Per-agent worker-model override (PR-3): a delegated specialist persona runs on its
-        # manifest.model (e.g. Sonnet) instead of the default worker tier. None for the host and
-        # the legacy delegated_worker path — they keep config.worker_model (+[1m]). Set ONLY in
-        # delegate_task's persona branch (spawn.py); threaded into _call_llm → router.send below.
-        self._worker_model_override: str | None = None
         # Frozen at run_conversation entry. Every worker call and window-relative budget in that
         # turn reads these values; a concurrent HTTP PATCH can only affect the next snapshot.
         self._turn_worker_runtime: WorkerRuntimeRoute | None = None
         self._turn_runtime_active = False
-        self._turn_context_window_tokens = self.config.context_window_tokens
+        self._turn_context_window_tokens = context_window_tokens_for_model(self.config.worker_model, self.config)
         # The working budget (``config.context_budget_tokens`` capped by the real window): every
         # compression trigger measures against it; the window above stays the model's real size.
-        self._turn_context_budget_tokens = _context_budget_for_window(self.config, self._turn_context_window_tokens)
+        self._turn_context_budget_tokens = self.config.context_budget(self._turn_context_window_tokens)
         self._turn_audited_tools: list[str] = []
         # SOFT-2518: terminal-blocking reviewer outcomes accrued this turn (revisions-exhausted /
         # infra truncated / malformed). Reset per turn alongside _turn_gate_red; surfaced on
@@ -1598,16 +1573,6 @@ class ScigentAgent:
         # threaded into the reviewer entry gate to select its severity-aware unattended policy.
         # Default False = attended.
         self._turn_unattended: bool = False
-        # SOFT-2707 nested-escalation rail: the ROOT turn's unattendedness inherited across the
-        # delegation chain. A delegate child's OWN ``_turn_unattended`` is ALWAYS False (its composed
-        # ``run_conversation`` folds busy messages), and attendedness is deliberately per-agent /
-        # never inherited — so for a NESTED delegation (root wake → host A → heavy persona B) the
-        # intermediate parent could never tell B's completion hook a human was absent. This SEPARATE
-        # rail rides down the chain: set when this agent is itself spawned from a parent_ctx that
-        # carried an effective-unattended True (see spawn.py _run_one_brief), and OR'd into the
-        # effective-unattended this agent publishes when it delegates further (set_parent_context call
-        # sites below). Default False = a true root host / never spuriously escalate an attended chain.
-        self._delegation_unattended: bool = False
         # Prompt-embedded bodies are immutable membership for this agent lifetime:
         # they already live in the cached system prefix and must never be repaid in
         # a turn prefix. Transcript-loaded bodies share the dedupe set, but become
@@ -1636,8 +1601,6 @@ class ScigentAgent:
         # Compression threshold is computed near the END of __init__ (it needs the assembled system
         # prompt + tools schema — the fixed prefix that never appears in _messages — to size the
         # overhead-aware estimate). See the drift note in ``scigent.kernel.compression``.
-        # bg_review is on by default for the host agent; child Minds disable it.
-        self.bg_review_enabled = True
         # f6 (SOFT-1324): completions seen by bg_review; every skill_synth_interval-th
         # one fires the skill-synthesis pass (the cadence cost-lever). Per-agent for MVP.
         self._bg_review_completions = 0
@@ -1659,21 +1622,6 @@ class ScigentAgent:
             worker_model_pin=worker_runtime.model if worker_runtime is not None else None,
             initial_runtime_controls=resolved_initial_runtime_controls,
         )
-        # SOFT-2616: is THIS session a delegate? Resolved once, here, from the DURABLE row rather
-        # than from ``self.spawn_kind`` — a constructor argument is caller-supplied, and the
-        # delegate-only policies keyed on it must not be answerable by whoever is being governed.
-        #
-        # Resolved at construction rather than at the loop head, precisely because the read is not
-        # free: a FRESH construction (``session_id is None``) needs no read at all — it already knows
-        # the ``spawn_kind`` it just INSERTed — while a REHYDRATE pays exactly one extra
-        # ``get_session``, once, including for a host. That is the honest cost: one PK lookup per
-        # rehydrated agent, not per turn and not per dispatch batch, which is what putting it at the
-        # loop head would have meant. ``spawn_kind`` is INSERT-only, so the answer cannot go stale.
-        if spawn_kind == "delegate" or session_id is None:
-            self._session_is_delegate = spawn_kind == "delegate"
-        else:
-            _row = self.state_db.get_session(self.session_id)
-            self._session_is_delegate = _row is not None and _row["spawn_kind"] == "delegate"
         # Size construction-time rehydration from the durable route too. run_conversation refreshes
         # the same snapshot on every turn, so a later PATCH never mutates this object in flight.
         self._snapshot_worker_runtime(activate=False)
@@ -1802,18 +1750,6 @@ class ScigentAgent:
             session_id=self.session_id,
             trace=self._trace,
         )
-        # obs3 (SOFT-1708): trace linkage a DELEGATED child inherits from its parent (set by
-        # spawn._run_one_brief across the delegation hop). _inherited_trace_id, when non-empty,
-        # replaces the per-request mint in run_conversation so the child SHARES the parent's trace;
-        # the child's LLM spans then parent under _delegation_parent_span_id (the parent's
-        # delegate_task tool span) instead of being their own root. Empty/None on the host.
-        self._inherited_trace_id: str = ""
-        self._delegation_parent_span_id: str | None = None
-        # obs (SOFT-2095/F3): a BACKGROUND-delegated child gets a one-shot closer (set by
-        # spawn._run_one_brief) for the host's delegate_task span, which the host kept OPEN so this child
-        # could latch it. run_conversation invokes it the moment this child's agent span has latched (right
-        # after AgentPreSpan), releasing the span promptly. None on the host + sync children.
-        self._delegation_span_closer: Callable[[], None] | None = None
         # step 9 (SOFT-1318): per-user-message failure attribution — the (root,name)
         # skills loaded this message, and whether any review gate went red. Flushed to
         # skill_usage at message end (load_count++, failure_count++ when red).
@@ -1869,13 +1805,7 @@ class ScigentAgent:
         # never overlap (close is terminal), so the guard is inert-safe; it arms once busy-mode overlap
         # exists (PR2), which must keep run_conversation single-writer per agent for the += to hold.
         self._run_generation = 0
-        # h6 (SOFT-1514): delegation seatbelts. These are per-RUN state set by spawn._run_one_brief on
-        # CHILDREN only (None on the host -> host is never bounded), checked at the kernel loop head.
-        # _delegation_cancel is THIS agent's own cancel signal (the host publishes it down the parent-
-        # context rail; children read it as _cancel_event — shared by reference across copy_context).
-        self._child_deadline: float | None = None  # time.monotonic() — per-child wall-clock
-        self._tree_deadline: float | None = None  # time.monotonic() — per-tree wall-clock ceiling
-        self._cancel_event: threading.Event | None = None  # propagated cooperative cancel (read)
+        # This agent's own cancel signal, published down the parent-context rail to a nested delegation's wait.
         self._delegation_cancel = threading.Event()  # this agent's own cancel signal (published)
         # SOFT-1833: serialize checkpoint()'s in-memory snapshot+cursor-advance against compression's
         # _messages splice. Rapid /switch A->B->A->B can fire two overlapping checkpoint() daemon threads
@@ -1924,7 +1854,7 @@ class ScigentAgent:
 
         # Ledger v2 restart sweep: re-queue closed units of this ROOT session still lacking a contract
         # verdict (one query; never raises). Skipped units just stay pending.
-        if self.parent_session_id is None and not self._session_is_delegate:
+        if self.parent_session_id is None:
             self._sweep_contract_checks()
 
     # ---------- obs1 correlation triple (backed by the shared TurnTrace) ----------
@@ -2557,19 +2487,16 @@ class ScigentAgent:
 
     @property
     def _active_context_window_tokens(self) -> int:
-        """Current turn window, with compatibility for narrow ``__new__`` test shells."""
+        """Current turn window."""
 
-        return int(getattr(self, "_turn_context_window_tokens", self.config.context_window_tokens))
+        return int(self._turn_context_window_tokens)
 
     @property
     def _active_context_budget_tokens(self) -> int:
         """Current turn working budget (the configured budget capped by the real window): what the
-        compression triggers measure against. Derived from the window for narrow test shells."""
+        compression triggers measure against."""
 
-        budget = getattr(self, "_turn_context_budget_tokens", None)
-        if isinstance(budget, int) and budget > 0:
-            return budget
-        return _context_budget_for_window(self.config, self._active_context_window_tokens)
+        return int(self._turn_context_budget_tokens)
 
     @property
     def _turn_impossible_limit_tokens(self) -> int:
@@ -2609,7 +2536,7 @@ class ScigentAgent:
 
         if not self._worker_serves_runtime_controls():
             route = None
-            window = self.config.context_window_tokens
+            window = self._worker_context_window(self.config.worker_model)
         else:
             row = self.state_db.get_session(self.session_id)
             if row is None:
@@ -2638,7 +2565,7 @@ class ScigentAgent:
         self._turn_worker_runtime = route
         self._turn_runtime_active = activate
         self._turn_context_window_tokens = window
-        self._turn_context_budget_tokens = _context_budget_for_window(self.config, window)
+        self._turn_context_budget_tokens = self.config.context_budget(window)
         prefix = getattr(self, "_prefix_est_tokens", None)
         if isinstance(prefix, int):
             self._compression_threshold_tokens = compression.compression_threshold_tokens(
@@ -2663,8 +2590,6 @@ class ScigentAgent:
         acting_model = (
             self._turn_worker_runtime.model
             if role == "worker" and self._turn_runtime_active and self._turn_worker_runtime is not None
-            else self._worker_model_override
-            if role == "worker" and self._worker_model_override is not None
             else resolved_model
         )
         try:
@@ -2715,7 +2640,6 @@ class ScigentAgent:
         return (
             role == "worker"
             and getattr(self, "parent_session_id", None) is None
-            and not getattr(self, "_session_is_delegate", False)
         )
 
     def _with_reply_schema(self, extra: dict[str, Any], role: str) -> dict[str, Any]:
@@ -2930,8 +2854,6 @@ class ScigentAgent:
             # tool_calls the KERNEL dispatches + executes via _invoke_tool instead.
             tool_specs=self.tools or None,
             max_tokens=worker_max_tokens,
-            # Per-agent worker-model override (PR-3): None for the host; manifest.model for a persona child.
-            model_override=self._worker_model_override,
             effort=self._turn_effort,
             worker_runtime=(self._turn_worker_runtime if role == "worker" and self._turn_runtime_active else None),
             stream_callback=stream_cb,
@@ -2941,16 +2863,11 @@ class ScigentAgent:
             tool_progress=tool_progress_cb,
             # obs1 (SOFT-1706): correlation ids for the worker LLM span. On the HOST this
             # worker call is the request's root span (parent_span_id None); the tool calls
-            # it triggers parent under ITS call_id (see _invoke_tool below). A DELEGATED
-            # child instead parents under the parent's delegation span (obs3, below).
+            # it triggers parent under ITS call_id (see _invoke_tool below).
             session_id=self.session_id,
             active_agent_id=self.active_agent_id,
             turn_id=self._turn_id,
             trace_id=self._trace_id,
-            # obs3 (SOFT-1708): a delegated child's LLM spans parent under the parent's delegate_task
-            # tool span (_delegation_parent_span_id); the host leaves this None (its worker call is
-            # the request root, pre-obs1 behavior). router.send already accepts parent_span_id.
-            parent_span_id=self._delegation_parent_span_id or None,
         )
         # SOFT-1795, X1: the in-provider permission callback + registry_lookup go only to a provider that
         # accepts governance handles. build_can_use_tool returns the permission objects such a provider
@@ -3016,10 +2933,7 @@ class ScigentAgent:
             # Ahead of the reseed branch below and re-raised unchanged, because it is neither of the
             # things that branch exists for: not a dead SDK session, and not a model fault. Reseeding
             # would re-issue the very generation the stop just killed. Propagating is what makes the
-            # stop land: for a delegated child, ``delegation.spawn``'s L2 handler catches a raising
-            # ``run_conversation`` and stamps it non-terminally ``interrupted`` — resumable, partial
-            # work readable — which is exactly the shape a stopped child should have, and is what the
-            # wind-down turn in ``delegation.stop_registry`` then builds on.
+            # stop land.
             raise
         except Exception as exc:
             self._log_failed_llm_cost(exc, role=role)
@@ -3142,7 +3056,7 @@ class ScigentAgent:
             model = (
                 failure_model.strip()
                 if isinstance(failure_model, str) and failure_model.strip()
-                else self._worker_model_override or resolved_model
+                else resolved_model
             )
             self.state_db.log_cost(
                 session_id=self.session_id,
@@ -3178,7 +3092,6 @@ class ScigentAgent:
             tools=None,
             tool_specs=None,
             max_tokens=worker_max_tokens,
-            model_override=self._worker_model_override,
             effort=self._turn_effort,
             worker_runtime=(self._turn_worker_runtime if role == "worker" and self._turn_runtime_active else None),
             stream_callback=stream_cb,
@@ -3190,7 +3103,6 @@ class ScigentAgent:
             active_agent_id=self.active_agent_id,
             turn_id=self._turn_id,
             trace_id=self._trace_id,
-            parent_span_id=self._delegation_parent_span_id or None,
         )
         if self._worker_contract.accepts_governance_handles:
             send_kwargs["capability"] = resolve_capability(None, policy="inert")
@@ -3720,7 +3632,7 @@ class ScigentAgent:
         # ``memory``) would observe session_id="" and fail closed. A ``Context`` is single-use (``run`` can be entered only once), so we take a
         # FRESH copy per submission — each seeded identically from this thread (its ContextVars don't
         # change between iterations) but independently runnable. The existing per-thread re-publication
-        # inside _invoke_tool (set_parent_context / set_activity_emitter / set_trace_context) still
+        # inside _invoke_tool (set_parent_context and the sinks) still
         # works — it mutates that thread's isolated copy, not the shared parent.
         max_workers = min(len(tool_calls), self._max_concurrent_tools)
 
@@ -3784,11 +3696,6 @@ class ScigentAgent:
             interrupted_at: int | None = None
             for idx, (call, (future, timeout_s)) in enumerate(zip(tool_calls, dispatches)):
                 if self._interrupt_requested:
-                    # SOFT-3152: reachable for a DELEGATED child too, at last. This flag used to be
-                    # written only by ``interrupt()``, on the object it was called on — and nothing
-                    # ever calls that on a child — so a stopped child sat through its whole remaining
-                    # batch at ``tool_dispatch_timeout_s`` per tool before reaching the loop head that
-                    # reads its cancel Event. ``stop_registry.signal_stop`` now latches both.
                     # Stop collecting results — the user wants out. SOFT-2795 made the rest of this
                     # comment true: the ``finally`` below runs ``shutdown(wait=False, cancel_futures=True)``,
                     # which CANCELS tools still queued for a worker slot and abandons those already
@@ -4154,10 +4061,7 @@ class ScigentAgent:
         """SOFT-2368: this session's authorization fingerprint, as folded into the tool-cache key.
 
         Built from the values fixed at CONSTRUCTION — ``self._access``, ``self.active_agent_id``,
-        ``self._agent_manifest`` — and never re-resolved ambiently. Re-sampling ``resolve_role()`` per call
-        would let ``$SCIGENT_ROLE`` or the role-marker file change the answer mid-session; that is the
-        "fail-ambient, not fail-closed" shape SOFT-2360 rejected when it made ``ctx`` a required
-        keyword-only argument on ``_reachable_lookup`` rather than defaulting it.
+        ``self._agent_manifest`` — and never re-resolved ambiently.
         """
         from scigent.tool_cache.authority import ToolAuthority
 
@@ -4519,12 +4423,7 @@ class ScigentAgent:
         # Publish parent context for delegation. Done here (not at agent
         # construction) because thread-locals persist across calls.
         try:
-            from scigent.delegation.spawn import (
-                set_activity_emitter,
-                set_delegation_span_closer,
-                set_parent_context,
-                set_trace_context,
-            )
+            from scigent.delegation.spawn import set_parent_context
 
             set_parent_context(
                 parent_session_id=self.session_id,
@@ -4532,21 +4431,8 @@ class ScigentAgent:
                 parent_declared_tool_scope=(
                     list(self._agent_manifest.tool_scope) if self._agent_manifest is not None else None
                 ),
-                cancel_event=self._cancel_event or self._delegation_cancel,  # h6: forward the tree's cancel
-                gateway=getattr(self, "_gateway", None),  # SOFT-2464: carry the owning gateway for delegate retention
-                # SOFT-2707 WU-F + nested rail: EFFECTIVE unattended = this turn's own flag OR the root's
-                # inherited-from-above unattended, so a NESTED delegation escalates one level down too.
-                parent_unattended=self._turn_unattended or self._delegation_unattended,
+                cancel_event=self._delegation_cancel,
             )
-            # obs0.5 (SOFT-1715): publish this agent's emitter onto the ContextVar so a tool that spawns
-            # a delegated child (delegate_task) hands it the enclosing turn's observer across the copy_context hop.
-            set_activity_emitter(self._activity_emitter)
-            # obs3 (SOFT-1708): publish THIS tool call's span (call_id) as the parent a delegated
-            # child (delegate_task on the direct-dispatch path) nests under, + the request trace_id.
-            # SOFT-2095: that call_id is the backend-neutral parent the child's DD/OTel sink resolves
-            # cross-sink (peeking the host sink's open-span map) to nest the child agent span under this
-            # delegate_task span — no per-backend context is captured here.
-            set_trace_context(trace_id=self._trace_id, parent_span_id=call_id)
             # LT2-2 (SOFT-1917): publish the skill-load sink for the api dispatch path — load_skill runs
             # here as spec.func and reports its outcome back through the sink.
             set_skill_load_sink(self._on_worker_skill_load)
@@ -4557,7 +4443,7 @@ class ScigentAgent:
             pass
 
         # SOFT-2567: the per-dispatch runtime facts, published OUTSIDE the swallow above.
-        # Those five publishes are best-effort telemetry, so swallowing suits them. This one is
+        # Those publishes are best-effort telemetry, so swallowing suits them. This one is
         # not: a ContextVar read cannot distinguish "published" from "left over from the last
         # dispatch", so a swallowed failure here would hand a tool a STALE turn id rather
         # than letting it fail closed. Re-minted per DISPATCH, never per turn — ``self._turn_id``
@@ -4715,54 +4601,6 @@ class ScigentAgent:
         )
         started_at = time.time()  # wall clock for the LT2-1 tool_exec record
         t0 = time.perf_counter()  # monotonic for latency
-        # obs (SOFT-2095/F3): delegate_task backgrounds by default — it dispatches a detached child and
-        # returns in ~ms. The child's cross-sink parent lookup needs THIS tool span OPEN at the instant the
-        # child emits its AgentPreSpan (the parent link is latched at span CREATION, then immutable). So we
-        # must not close it inline — it would be gone before the child latches and the child would orphan
-        # into a second root. Instead publish a ONE-SHOT closer the child invokes the moment its agent span
-        # has latched (kernel run_conversation, on the child's thread), so the span's duration reflects the
-        # dispatch — NOT the child's whole run — and the child subtree extends beyond it (async-continuation
-        # shape). The bg-thread finally is an idempotent fallback for a child that never emits an agent span
-        # (telemetry off / early return). Sync (background=False) never consumes the closer and closes inline.
-        _bg_span_deferred = False
-        _publish_span_closer = inst.has_sinks and bool(self._trace_id) and name == "delegate_task"
-        if _publish_span_closer:
-            _bg_trace_id, _bg_parent = self._trace_id, (self._active_llm_call_id or None)
-            _bg_fired = [False]  # best-effort one-shot (see below)
-
-            def _close_delegate_span() -> None:
-                # Invoked on the CHILD's thread — once its agent span has latched (primary) or from
-                # _spawn_background_child's finally (fallback). Emits the delegate_task ToolPost so the host
-                # sinks finish the span they kept open. success=True: the DISPATCH succeeded; the child's own
-                # outcome rides its (nested) subtree + CHILD_FINISHED, not this span. `result=""`: a
-                # fire-and-forget dispatch has no inline body here (the handle is the tool's normal return to
-                # the model); keeping it empty also sidesteps a benign fill-vs-fire race. `_bg_fired` is a
-                # BEST-EFFORT guard that keeps the common case to a single emit (so the JSONL post isn't
-                # duplicated) — it is NOT a hard lock: in the child-timeout sub-case the finally (outer
-                # thread) can race the still-running child. The real idempotency is `OpenSpanMap.pop` under
-                # its own lock, so at most one emit finishes a live span; a loser is a harmless "unpaired
-                # post" debug line on the SDK sinks.
-                if _bg_fired[0]:
-                    return
-                _bg_fired[0] = True
-                try:
-                    inst.emit(
-                        ToolPostSpan(
-                            call_id=call_id,
-                            tool_name=name,
-                            success=True,
-                            latency_ms=int((time.perf_counter() - t0) * 1000),
-                            result_chars=0,
-                            error=None,
-                            trace_id=_bg_trace_id,
-                            parent_span_id=_bg_parent,
-                            result="",
-                        )
-                    )
-                except Exception:  # noqa: BLE001 — telemetry must never break the background child
-                    logger.debug("deferred delegate_task span close failed", exc_info=True)
-
-            set_delegation_span_closer(_close_delegate_span)
         _g = None  # sanitize@ingest result for a SUCCESS (findings/truncated ride to the cache + serve)
         is_image_result = False  # D10 (SOFT-2164) Part B: an image content-block return, passed through raw
         # NOTE (SOFT-2139): arg injection (project context + the process_document content_key) was applied
@@ -4866,9 +4704,6 @@ class ScigentAgent:
             if not _is_composite_tool(name):
                 text = _neutralize_tool_bytes(text)
             error: str | None = None
-            # A background dispatch keeps the span OPEN (the child closes it once its agent span latches);
-            # don't close inline.
-            _bg_span_deferred = _publish_span_closer and isinstance(result, dict) and result.get("background") is True
             # SOFT-2123: payload-level ok via the single shared reader of the @wrap_tool {ok} contract
             # (wrap.payload_ok) — the claude_code seam (mcp_server._handler) calls the SAME function, so
             # both backends derive payload success identically (symmetric by construction, not by comment).
@@ -4878,10 +4713,6 @@ class ScigentAgent:
             text = neutralize_skill_markers(f"Tool {name} failed: {exc!r}")
             error = repr(exc)
             payload_ok = False
-        if _publish_span_closer:
-            # Clear the ContextVar so it can't leak to the next tool. A background dispatch already read it
-            # into a local inside _spawn_background_child, so clearing here is safe.
-            set_delegation_span_closer(None)
         # SOFT-2123: ``success`` (boundary_ok — did it raise) drives the SOFT-1795 guard, ToolPostSpan,
         # tool_audit, and batch_log; ``payload_ok`` drives the model's is_error + the LT2-1 trace + the web
         # card, folded here as ``effective_ok``.
@@ -4995,10 +4826,8 @@ class ScigentAgent:
             latency_ms,
             error,
             # SOFT-2123: effective_ok (boundary AND payload) drives the model is_error + the LT2-1 trace; a
-            # soft {ok:false} rides here (success=True, effective_ok=False). SOFT-2095: a backgrounded
-            # delegate_task keeps its host span OPEN (the child closes it), so suppress the inline ToolPost.
+            # soft {ok:false} rides here (success=True, effective_ok=False).
             effective_ok=effective_ok,
-            bg_span_deferred=_bg_span_deferred,
             ordinal=ordinal,
             started_at=started_at,
             ended_at=ended_at,
@@ -5051,7 +4880,6 @@ class ScigentAgent:
         started_at: float | None = None,
         ended_at: float | None = None,
         preview_text: str | None = None,
-        bg_span_deferred: bool = False,
         cache_hit: bool | None = None,
         tokens_saved: int = 0,
         cache_key: str = "",
@@ -5078,10 +4906,6 @@ class ScigentAgent:
         raw (capped) EXECUTION output so those records describe what the tool produced, not the cache
         envelope; a HIT (no fresh execution) leaves it None and both fall back to the served stub.
 
-        ``bg_span_deferred`` (SOFT-2095): a backgrounded delegate_task keeps its host span OPEN (the child
-        closes it once its agent span latches), so the inline ToolPostSpan here is SUPPRESSED — the rationale
-        trace / LT2-1 tool_exec / tool_call row still record normally.
-
         k4/k8 (SOFT-1721/1725): the cache facts (``cache_hit`` / ``tokens_saved`` / ``cache_key``) ride
         THIS ToolPost — the cache event IS an attribute of the tool call, so there is no separate
         ToolCacheSpan. Default None/0/"" for a non-cached call keeps a plain tool call byte-identical.
@@ -5093,7 +4917,7 @@ class ScigentAgent:
         # rationale/tool_exec/tool_call previews below stay string-safe with no per-site guard.
         _text_is_str = isinstance(text, str)
         preview = preview_text if preview_text is not None else (text if _text_is_str else "")
-        if inst.has_sinks and not bg_span_deferred:
+        if inst.has_sinks:
             inst.emit(
                 ToolPostSpan(
                     call_id=call_id,
@@ -5167,8 +4991,7 @@ class ScigentAgent:
         execute-on-behalf resolve.
 
         Deliberately a bound method rather than a module-level function with an ambient
-        context: the session's authority is fixed at construction, and re-resolving it per
-        call would let ``$SCIGENT_ROLE`` or the marker file change the answer mid-session.
+        context: the session's authority is fixed at construction.
         ``tests/test_kernel_reach_tripwire.py`` asserts this is the only production caller of
         :func:`_reachable_lookup`, which is what stops a fourth seam from drifting back to the
         unauthorized form.
@@ -6330,8 +6153,7 @@ class ScigentAgent:
         """Park this session as ``paused_budget`` (checkpoint + status, no model call); never raises.
 
         Runs after the exhausted turn persisted. Nothing resumes it automatically: the user's next
-        message unparks it (the runner), and a delegated child's parent resumes it with
-        ``resume_delegation``; headless wakes are refused while it is parked."""
+        message unparks it (the runner); headless wakes are refused while it is parked."""
         try:
             from scigent.runtime import park
 
@@ -6381,32 +6203,6 @@ class ScigentAgent:
         while budget.remaining > 0:
             if self._interrupt_requested:
                 exit_reason = "interrupted_by_user"
-                # SOFT-3152: this check now fires for a DELEGATED CHILD too — ``stop_registry.signal_stop``
-                # latches the flag alongside the Event, which is what lets a stopped child leave its tool
-                # batch instead of owing K x ``tool_dispatch_timeout_s``. A consequence worth stating,
-                # because it is a real change: a cooperatively stopped child used to exit through
-                # ``_delegation_stop`` below as ``cancelled``, and now exits HERE as
-                # ``interrupted_by_user``. Both are members of ``_STOPPED_EXIT_REASONS``, so
-                # ``classify_exit`` buckets them identically (``completed`` + ``delivered_ok=False``) and
-                # nothing downstream distinguishes them. What WOULD have been lost is the marker below:
-                # a stopped child with nothing to say folded up to its parent as empty text rather than
-                # as visibly stopped, so it is restored here for the delegate shape only (a host that
-                # interrupts itself is not "delegation stopped").
-                if self._session_is_delegate and not final_text:
-                    final_text = f"(delegation stopped: {exit_reason})"
-                break
-            # h6 (SOFT-1514): delegation seatbelts — cooperative wall-clock / cancel check, same shape
-            # as the interrupt check above. Fires between turns. NOTE: the claude_code worker returns
-            # no tool_calls, so a child on that (dominant) path runs ONE iteration — this is checked
-            # only before that single opaque _call_llm and does NOT bound mid-child work; the real
-            # cross-process leash there is delegate_child_timeout_s (the join / worker.join reap). This
-            # truly bounds MULTI-TURN children + carries the cancel rail. Mid-call cut is SOFT-1368.
-            # No-op on the host: the seatbelt state is all None there.
-            stop = self._delegation_stop()
-            if stop:
-                exit_reason = stop
-                if not final_text:
-                    final_text = f"(delegation stopped: {stop})"
                 break
             # d7 (SOFT-1361): consult the resource governor before the next iteration —
             # same shape as the interrupt check. check() runs the disk-quota backstop; a
@@ -6675,7 +6471,7 @@ class ScigentAgent:
         # doesn't cover the worker path. Setting it here (on a ContextVar) means a worker-initiated
         # delegate_task, run via the MCP handler's asyncio.to_thread, resolves the parent's session
         # + inheritable tools. Local import avoids a delegation->agent import cycle.
-        from scigent.delegation.spawn import set_activity_emitter, set_parent_context, set_trace_context
+        from scigent.delegation.spawn import set_parent_context
 
         set_parent_context(
             parent_session_id=self.session_id,
@@ -6683,25 +6479,8 @@ class ScigentAgent:
             parent_declared_tool_scope=(
                 list(self._agent_manifest.tool_scope) if self._agent_manifest is not None else None
             ),
-            cancel_event=self._cancel_event or self._delegation_cancel,  # h6: forward the tree's cancel
-            gateway=getattr(self, "_gateway", None),  # SOFT-2464: carry the owning gateway for delegate retention
-            # SOFT-2707 WU-F + nested rail: EFFECTIVE unattended = this turn's own flag OR the root's
-            # inherited-from-above unattended, so a NESTED delegation escalates one level down too.
-            parent_unattended=self._turn_unattended or self._delegation_unattended,
+            cancel_event=self._delegation_cancel,
         )
-        # obs0.5 (SOFT-1715): publish this agent's emitter onto the ContextVar so a worker-initiated
-        # delegate_task (MCP handler → asyncio.to_thread) inherits the enclosing turn's observer.
-        set_activity_emitter(self._activity_emitter)
-        # obs3 (SOFT-1708) + SOFT-2095: a worker-initiated delegate_task has NO open kernel tool span
-        # to nest under — the worker (claude_code SDK) runs the tool in-process via the scigent_tools MCP
-        # handler, and `_audit_worker_call` only emits its span POST-HOC (Pre+Post back-to-back, closed
-        # instantly). The `_active_llm_call_id` LLM span is likewise already closed by the time a child
-        # spawns. So we parent the delegated child under the HOST AGENT span (keyed by trace_id, open
-        # for the whole turn) — the SAME parent `_audit_worker_call` gives every worker tool span, and
-        # the sinks resolve it cross-sink (SOFT-2095). This gives BOTH worker backends one coherent
-        # tree: api nests the child under the (kernel-instrumented) delegate_task tool span, claude_code
-        # under the host agent — no double-root on either.
-        set_trace_context(trace_id=self._trace_id, parent_span_id=self._trace_id)
         # LT2-2 (SOFT-1917): publish this turn's skill-load sink so a worker load_skill (claude_code
         # native tool OR request_tool execute-on-behalf) reports its outcome back across the to_thread hop.
         set_skill_load_sink(self._on_worker_skill_load)
@@ -6765,27 +6544,11 @@ class ScigentAgent:
         kw["on_expand"] = lambda keys: self._cache_obs.expand(keys or [], seam="worker")[0]
         return kw
 
-    def headless_tool_gate(
-        self, *, user_request: str, user_message_id: int | None, unattended: bool = True
-    ) -> ToolGate:
-        """The child's synchronous ``ToolGate`` without running a turn (wave-2 §6.5).
-
-        Sets the per-turn fields ``run_conversation`` would set for a delegated child turn (the
-        reviewer's user request, the durable user-message id, attendedness, the sticky review bypass)
-        and returns the ``_build_tool_gate`` wiring — the same precheck / soul / reviewer / budget
-        gate the legacy child consults. Used by the fan-out gate for a Claude Code subagent child.
-        """
-        self._turn_user_request = user_request
-        self._turn_user_message_id = user_message_id
-        self._turn_unattended = unattended
-        self._turn_bypass_review = self._force_bypass_review
-        return self._build_tool_gate()
-
     def _build_tool_gate(self) -> ToolGate:
         """SOFT-1795: build the synchronous governance gate for kernel-dispatched tools.
 
-        Used by the kernel tool loop (a provider that does not own its loop), by ``request_tool``
-        escalation, and by ``headless_tool_gate`` (fan-out children). Same ``ToolGate`` (gates.py)
+        Used by the kernel tool loop (a provider that does not own its loop) and by ``request_tool``
+        escalation. Same ``ToolGate`` (gates.py)
         the in-provider ``can_use_tool`` path uses — precheck, soul gate
         on CONSEQUENTIAL calls, gpt-5 reviewer on expensive calls — but consulted directly (no SDK) via
         ``decide_batch`` in ``_dispatch_tools_concurrent``. Reads the same per-turn fields the SDK gate
@@ -6901,7 +6664,7 @@ class ScigentAgent:
         # budgets. The web PATCH deliberately does not take this turn lock.
         self._snapshot_worker_runtime()
         human_present = fold_busy_messages if human_present_to_answer is None else human_present_to_answer
-        with session_run_registered(self.session_id, exclusive=self._session_is_delegate):
+        with session_run_registered(self.session_id):
             # Attendance and user-message authority are independent.
             #
             # Kept OUT of instance state, for the reason that docstring gives about
@@ -7051,9 +6814,7 @@ class ScigentAgent:
         # the request shares it; a fresh id per request keeps it transient (never carried
         # across requests, never persisted). "" when no telemetry sink is registered
         # (mint-only-when-consumed, like call_id) → telemetry-disabled path unchanged.
-        # obs3 (SOFT-1708): a DELEGATED child inherits its parent's trace_id (set across the
-        # delegation hop) instead of minting — its spans then nest in the parent's trace tree.
-        self._trace_id = self._inherited_trace_id or self.router._instrument.new_trace_id()
+        self._trace_id = self.router._instrument.new_trace_id()
         self._active_llm_call_id = ""
 
         # SOFT-2471 Part C: is anyone WATCHING this turn? Set at the TOP, before any early return —
@@ -7193,10 +6954,6 @@ class ScigentAgent:
                         session_id=self.session_id,
                         turn_id=self._turn_id,
                         trace_id=self._trace_id,
-                        # obs (SOFT-2095): carries the delegation parent (None on the host root) for
-                        # span-model symmetry with the Pre span; _finish keys on call_id, so it is the
-                        # Pre span's parent_span_id that drives the DD/OTel cross-sink nesting.
-                        parent_span_id=self._delegation_parent_span_id or None,
                         iterations_used=iterations_used,
                         exit_reason=exit_reason,
                         output_text=output_text,
@@ -7210,11 +6967,6 @@ class ScigentAgent:
                     session_id=self.session_id,
                     turn_id=self._turn_id,
                     trace_id=self._trace_id,
-                    # obs (SOFT-2095): a delegated child's agent span is NOT a root — it nests under the
-                    # parent's delegate_task span. This backend-neutral parent_span_id (set by obs3 on a
-                    # delegated child, None on the host) is what the DD/OTel sinks resolve CROSS-SINK to
-                    # nest the child agent under delegate_task; None keeps the host root byte-identical.
-                    parent_span_id=self._delegation_parent_span_id or None,
                     input_text=user_message,
                     # SOFT-2605: machine narration rides its OWN span field, never merged into
                     # input_text — a machine-only wake carries user_message="" and would otherwise
@@ -7224,12 +6976,6 @@ class ScigentAgent:
                     fold_prefix=kickoff_prefix + fold_prefix,
                 )
             )
-            # obs (SOFT-2095/F3): this child's agent span has now LATCHED its parent (the host's
-            # delegate_task span, kept open across the async hop). Release that span promptly — its parent
-            # link is immutable, so closing it now gives it a ~dispatch duration instead of the child's whole
-            # run. One-shot; None on the host + sync children. The bg-thread finally is an idempotent fallback.
-            if self._delegation_span_closer is not None:
-                self._delegation_span_closer()
 
         try:
             # Deterministic slash/flag dispatch. Ordinary free text is always chat and
@@ -7512,9 +7258,7 @@ class ScigentAgent:
             self._turn_ask_idx = len(self._messages) - 1
             self._turn_ask_turn_id = self._messages[-1].get("turn_id", 0)
 
-            # Delegated children get a tighter budget via _child_iteration_cap.
-            cap = getattr(self, "_child_iteration_cap", None) or self.config.max_iterations
-            budget = IterationBudget(int(cap))
+            budget = IterationBudget(int(self.config.max_iterations))
 
             # obs2a/SOFT-1868: the per-turn AGENT span was opened before intent dispatch (above). Close
             # it here in a finally so an interrupt/exception can't leak it, carrying the turn's final
@@ -7597,9 +7341,8 @@ class ScigentAgent:
         self._flush_turn_skill_loads()
 
         # bg_review runs AFTER the main loop has persisted. It's best-effort —
-        # never blocks the response, never fails the conversation. Child Minds
-        # disable this (their findings flow up via the parent).
-        if self.bg_review_enabled and exit_reason == "completion":
+        # never blocks the response, never fails the conversation.
+        if exit_reason == "completion":
             self._spawn_bg_review()
 
         return result
@@ -7846,8 +7589,7 @@ class ScigentAgent:
         # f7 (SOFT-1325): the no-daemon curator trigger. Every completed host turn we ask the
         # per-project scheduler if a 7-day-cadence pass is due; if so, write the curator report
         # (it changes no skill). Best-effort: wrapped so a failure leaves only a
-        # debug breadcrumb and never affects the user turn. Host-only by virtue of living in
-        # _spawn_bg_review (children set bg_review_enabled=False, so they never reach here).
+        # debug breadcrumb and never affects the user turn.
         try:
             from scigent.skills import curator, curator_schedule
 
@@ -7907,8 +7649,7 @@ class ScigentAgent:
 
         Fully async at normal session end (daemon thread spawned by close()); the process-exit
         sweep runs it inline via close(blocking=True). Best-effort — errors are logged + swallowed;
-        end_session is always attempted. Child agents (bg_review_enabled=False) skip both writes and
-        just end_session, as before.
+        end_session is always attempted.
         """
         if generation is not None and generation != self._run_generation:
             # A newer run has superseded this close — it now owns the session. Bow out rather than
@@ -7925,7 +7666,7 @@ class ScigentAgent:
         # RAW/extraction window. Deliberately AFTER the generation guard — a stale close does not own the
         # session, and the newer run's loop head will drain the very same deque.
         self._sweep_pending_queue_on_close()
-        if self.bg_review_enabled and self._messages:
+        if self._messages:
             boundary = self._context_boundary_idx
             # Mine findings/facts (durable memory) from the UN-EXTRACTED tail [_last_extract_idx:] — a
             # prior /checkpoint or compression may already have mined part of the live region, so we never
@@ -8288,14 +8029,12 @@ class ScigentAgent:
         Mines only the UN-EXTRACTED tail [_last_extract_idx:] and snapshots it synchronously so a later
         turn can't race the (default async) extraction. The RAW window reaches back over a pending
         checkpoint-/self-loaded RAW (``_first_raw_idx``) so its un-summarised content carries forward,
-        exactly as :meth:`_do_close` does. No-op for child agents (``bg_review_enabled=False``) and when
+        exactly as :meth:`_do_close` does. No-op when
         nothing new has been added since the last extraction (the ``_last_extract_idx`` cursor) — so a
         repeated leave-flush, or /exit right after one, doesn't re-run the extractor or re-write the RAW.
 
         Fire-and-forget on a daemon thread by default (keeps the prompt snappy); ``blocking=True`` runs
         inline (tests / a future process-exit caller)."""
-        if not self.bg_review_enabled:
-            return  # child agents never checkpoint — cheap, lock-free bail (no compression races them)
         # SOFT-1833: take the per-agent checkpoint lock for the ENTIRE in-memory critical section — the
         # early-return recheck, both window snapshots, the reconciliation reads (which walk _messages via
         # _coverage_pcts), and the two cursor advances — so a concurrent maybe_compress() splice of
@@ -8377,38 +8116,10 @@ class ScigentAgent:
 
     # ---------- interrupt ----------
 
-    def interrupt(self, *, cancel_children: bool = True) -> None:
-        """Set the interrupt flag — kernel checks at loop head. Also fires the delegation cancel so
-        any children this session spawned stop cooperatively too (h6, SOFT-1514).
-
-        SOFT-2844 (D1): a BACKGROUND child no longer shares this session's cancel Event by reference —
-        it owns a fresh one (see ``scigent.delegation.spawn``), because this Event is TURN-scoped while a
-        background child deliberately outlives its launching turn. Tree-cancel therefore reaches those
-        children by an EXPLICIT fan-out over the live-children registry rather than implicitly.
-
-        ``cancel_children=False`` interrupts only THIS session's in-flight turn and leaves detached
-        background children running. The gateway passes it for LRU eviction, which is a cache decision
-        — the session was merely least-recently-used — and must not destroy work the user is still
-        waiting on. Since SOFT-2871 a fan-out child is itself a background child (its own Event, reached
-        by the explicit fan-out), so it too survives ``cancel_children=False``; only a truly INLINE
-        child — a ``background=False`` delegation (e.g. ``launch_campaign``) that cannot outlive the
-        turn — still stops via the shared Event regardless.
-
-        SOFT-3152: that fan-out now also latches each child's own ``_interrupt_requested`` (via
-        ``stop_registry.signal_stop``), so a signalled child leaves its in-flight tool BATCH at the
-        next collected result instead of only at its next kernel loop head. It is still only the
-        COOPERATIVE half of a stop; the enforceable half (cluster runs, in-flight model IO) belongs to
-        ``spawn.stop_child_execution``, which ``ScigentGateway.interrupt`` drives beside this call.
-        """
+    def interrupt(self) -> None:
+        """Set the interrupt flag the kernel checks at its loop head and fire this agent's delegation cancel."""
         self._interrupt_requested = True
         self._delegation_cancel.set()
-        if cancel_children:
-            try:
-                from scigent.delegation.spawn import cancel_background_children
-
-                cancel_background_children(self.session_id)
-            except Exception:  # noqa: BLE001 — cancel fan-out is best-effort; never break interrupt()
-                logger.debug("background-child cancel fan-out failed", exc_info=True)
 
     def clear_interrupt(self) -> None:
         self._interrupt_requested = False
@@ -8683,20 +8394,6 @@ class ScigentAgent:
                 [len(text) for text in swept],
                 exc_info=True,
             )
-
-    def _delegation_stop(self) -> str | None:
-        """h6 (SOFT-1514): cooperative delegation seatbelt, checked at the kernel loop head. Returns
-        an exit_reason when this (child) run should stop, else None. All state is None on the host, so
-        this is a no-op there (host is never bounded). Cancel takes precedence over the deadlines.
-        """
-        if self._cancel_event is not None and self._cancel_event.is_set():
-            return "cancelled"
-        now = time.monotonic()
-        if self._child_deadline is not None and now >= self._child_deadline:
-            return "wall_clock_timeout"
-        if self._tree_deadline is not None and now >= self._tree_deadline:
-            return "tree_timeout"
-        return None
 
 
 def _decode_db_content(value: Any) -> Any:

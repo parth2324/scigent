@@ -39,10 +39,10 @@ def test_label_reads_the_profile_then_custom(fake_core, make_chat, qtbot) -> Non
     assert controls.button.accessibleName() == "Model profile: Balanced"
     assert [p.name for p in controls.profiles] == ["Balanced", "Deep", "Fast"]
     assert not hasattr(controls, "summary_text")
-    controls.model_combo.setCurrentText("claude-sonnet-5")
+    controls.model_combo.setCurrentText("sonnet")
     controls.model_combo.activated.emit(controls.model_combo.currentIndex())
     qtbot.waitUntil(lambda: controls.button.text() == CUSTOM_LABEL, timeout=3000)
-    assert ("set_runtime_controls", (SID, {"host_model": "claude-sonnet-5"})) in fake_core.calls
+    assert ("set_runtime_controls", (SID, {"host_model": "sonnet"})) in fake_core.calls
     assert controls.button.accessibleName() == "Model profile: Custom"
 
 
@@ -70,7 +70,7 @@ def test_choosing_fast_sends_its_patch(fake_core, make_chat, qtbot) -> None:
     qtbot.waitUntil(lambda: ("set_runtime_controls", (SID, fast.changes())) in fake_core.calls, timeout=3000)
     qtbot.waitUntil(lambda: controls.button.text() == "Fast", timeout=3000)
     assert popover.profile_buttons["Fast"].isChecked() and not popover.profile_buttons["Balanced"].isChecked()
-    assert controls.effort_slider.value() == "low" and controls.model_combo.currentText() == "claude-sonnet-5"
+    assert controls.effort_slider.value() == "low" and controls.model_combo.currentText() == "sonnet"
     popover.hide()
 
 

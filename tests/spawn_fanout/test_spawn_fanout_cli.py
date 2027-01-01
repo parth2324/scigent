@@ -1,12 +1,12 @@
-"""E2E: ``delegate_parallel`` through the TOOL ENTRY with ``SCIGENT_FANOUT_MODE=fresh`` → the real
+"""E2E: ``delegate_parallel`` through the TOOL ENTRY with fresh briefs → the real
 ``FanoutSupervisor`` (workstream B) → a real Claude Code 2.1.337 coordinator + subagents on the mock
 Messages API, with the real ``FanoutGate`` (C) and D's sink. No real model calls; every CLI is killed.
 
 Asserts the D contract end to end: rows are pre-minted (``launching``) before the tool returns,
 ``fanout_state`` progresses minted → … → started, every child is finalized exactly once through the
 terminal CAS, and the host's wake rail (``CHILD_FINISHED``) receives one event per child carrying its
-result. Only the kernel-construction seams are doubled (no Postgres): ``_construct_child_agent`` and
-the definition/gate compilation (``_fanout_child_parts``), which needs a constructed ``ScigentAgent``.
+result. Only the child-mint seams are doubled (no Postgres): ``ChildSpec.mint`` and the definition/gate
+compilation (``_fanout_child_parts``).
 """
 
 from __future__ import annotations
@@ -113,7 +113,6 @@ async def test_delegate_parallel_fresh_mode_end_to_end(
 ) -> None:
     from scigent.delegation.child_events import CHILD_FINISHED
 
-    monkeypatch.setenv("SCIGENT_FANOUT_MODE", "fresh")
     h = Harness(monkeypatch)
     monkeypatch.setattr(h.spawn, "_fanout_child_parts", _parts)
     h.scopes[""] = {"tools": []}  # text-only children: no scigent MCP tools to serve

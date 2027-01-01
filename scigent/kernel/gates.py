@@ -1716,22 +1716,6 @@ class AgentSkillBatches:
             self._generation.pop(key, None)
 
 
-def build_child_tool_gate(agent: Any, *, brief_text: str, brief_row_id: int | None) -> ToolGate:
-    """The ONE construction seam for a delegated child's own :class:`ToolGate` (wave 2).
-
-    Wraps ``ScigentAgent.headless_tool_gate`` (workstream E): the same ``_build_tool_gate``
-    wiring a legacy child's turn would use — its write sandbox, soul set, reviewer policy, budget and
-    skill gate — with the child-turn fields set (the brief as the user request, unattended) and no
-    turn running. One gate per child: its skill batch, budget and Layer-0 policy are its own."""
-    factory = getattr(agent, "headless_tool_gate", None)
-    if factory is None:
-        raise TypeError(f"{type(agent).__name__} has no headless_tool_gate(); cannot gate a fan-out child")
-    gate = factory(user_request=brief_text, user_message_id=brief_row_id, unattended=True)
-    if not isinstance(gate, ToolGate):
-        raise TypeError(f"headless_tool_gate() returned {type(gate).__name__}, not ToolGate")
-    return gate
-
-
 # ---------- LLM reviewer dialog (reviewer) ----------
 
 # gpt-5.x is a reasoning model: the OpenAI provider maps our neutral ``max_tokens`` 1:1 onto

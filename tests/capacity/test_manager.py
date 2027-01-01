@@ -1,14 +1,14 @@
-"""CapacityManager: hysteresis, pressure loop (fake probe), AIMD limiter, kill switch."""
+"""CapacityManager: hysteresis, pressure loop (fake probe), AIMD limiter."""
 
 from __future__ import annotations
 
 import pytest
 
 from scigent.config import ScigentConfig
+from scigent.runtime import ram_governor as rg
 from scigent.runtime.capacity import (
     AimdLimiter,
     CapacityManager,
-    NullProcessSemaphore,
     SystemSample,
     WeightedProcessSemaphore,
     classify_pressure,
@@ -38,51 +38,48 @@ class FakeProbe:
 @pytest.fixture
 def cfg(monkeypatch: pytest.MonkeyPatch, tmp_path) -> ScigentConfig:
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
-    return ScigentConfig(capacity_manager=True)
+    monkeypatch.delenv("SCIGENT_FANOUT_POLICY", raising=False)
+    monkeypatch.delenv("SCIGENT_FANOUT_RESERVE_GB", raising=False)
+    return ScigentConfig()
+
+
+def _manager(cfg: ScigentConfig, probe: FakeProbe | None = None, clock: FakeClock | None = None) -> CapacityManager:
+    return CapacityManager(
+        cfg, probe=probe or FakeProbe(), clock=clock or FakeClock(), owned_sampler=lambda records: rg.OwnedSnapshot()
+    )
 
 
 def test_manager_initial_caps_and_semaphore(cfg: ScigentConfig) -> None:
-    mgr = CapacityManager(cfg, probe=FakeProbe(), clock=FakeClock())
+    mgr = _manager(cfg)
     assert isinstance(mgr.semaphore, WeightedProcessSemaphore)
-    assert mgr.caps.max_live_sessions == 6
-    assert mgr.semaphore.capacity_mb == 4065
+    assert mgr.caps.max_live_sessions == 12
+    assert mgr.semaphore.capacity_mb == 6144
     assert mgr.pressure == "green"
-
-
-def test_kill_switch_off_static(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
-    mgr = CapacityManager(ScigentConfig(), probe=FakeProbe(avail_gb=0.1), clock=FakeClock())
-    assert not mgr.enabled
-    assert isinstance(mgr.semaphore, NullProcessSemaphore)
-    assert (mgr.caps.max_live_sessions, mgr.caps.max_fanout_processes, mgr.caps.max_children_per_fanout) == (4, 1, 4)
-    assert mgr.sample_pressure() == "green"  # no pressure tracking when off
-    mgr.start()
-    assert mgr._thread is None  # loop never starts when off
 
 
 def test_caps_rise_only_after_two_recomputes(cfg: ScigentConfig) -> None:
     probe = FakeProbe(total_gb=16, avail_gb=8)
-    mgr = CapacityManager(cfg, probe=probe, clock=FakeClock())
-    assert mgr.caps.max_live_sessions == 6
+    mgr = _manager(cfg, probe)
+    assert mgr.caps.max_live_sessions == 12
     probe.avail = 12 * GB  # more memory available
     mgr.recompute()
-    assert mgr.caps.max_live_sessions == 6  # first differing recompute: held
-    assert mgr.semaphore.capacity_mb == 4065
+    assert mgr.caps.max_live_sessions == 12  # first differing recompute: held
+    assert mgr.semaphore.capacity_mb == 6144
     mgr.recompute()
-    assert mgr.caps.max_live_sessions > 6  # second: applied
-    assert mgr.semaphore.capacity_mb == mgr.caps.semaphore_capacity_mb > 4065
+    assert mgr.caps.max_live_sessions > 12  # second: applied
+    assert mgr.semaphore.capacity_mb == mgr.caps.semaphore_capacity_mb > 6144
 
 
 def test_transient_blip_does_not_change_caps(cfg: ScigentConfig) -> None:
     probe = FakeProbe(total_gb=16, avail_gb=8)
-    mgr = CapacityManager(cfg, probe=probe, clock=FakeClock())
+    mgr = _manager(cfg, probe)
     probe.avail = 4 * GB
     mgr.recompute()
     probe.avail = 8 * GB
     mgr.recompute()
     probe.avail = 4 * GB
     mgr.recompute()
-    assert mgr.caps.max_live_sessions == 6
+    assert mgr.caps.max_live_sessions == 12
 
 
 def test_classify_pressure_bands() -> None:
@@ -94,20 +91,20 @@ def test_classify_pressure_bands() -> None:
 
 def test_pressure_sequence_hysteresis_and_queueing(cfg: ScigentConfig) -> None:
     clock = FakeClock()
-    probe = FakeProbe(total_gb=16, avail_gb=8)  # reserve 3277
-    mgr = CapacityManager(cfg, probe=probe, clock=clock)
+    probe = FakeProbe(total_gb=16, avail_gb=8)  # reserve 2048
+    mgr = _manager(cfg, probe, clock)
     changes: list[tuple[str, str]] = []
     reds: list[float] = []
     mgr.add_pressure_listener(lambda old, new: changes.append((old, new)))
     mgr.add_sustained_red_listener(lambda: reds.append(clock.t))
 
-    probe.avail = 4000  # yellow band
+    probe.avail = 2500  # yellow band
     assert mgr.sample_pressure() == "green"  # 1 sample: not yet
     assert mgr.sample_pressure() == "yellow"
     assert not mgr.admits_new_fanouts()
-    assert mgr.live_session_target() == 3
+    assert mgr.live_session_target() == 6
 
-    probe.avail = 3000  # red band
+    probe.avail = 1500  # red band
     mgr.sample_pressure()
     assert mgr.sample_pressure() == "red"
     assert mgr.semaphore.paused
@@ -137,7 +134,7 @@ def test_pressure_sequence_hysteresis_and_queueing(cfg: ScigentConfig) -> None:
 
 def test_listener_errors_do_not_break_loop(cfg: ScigentConfig) -> None:
     probe = FakeProbe()
-    mgr = CapacityManager(cfg, probe=probe, clock=FakeClock())
+    mgr = _manager(cfg, probe)
     mgr.add_pressure_listener(lambda old, new: (_ for _ in ()).throw(RuntimeError("boom")))
     probe.avail = 1000
     mgr.sample_pressure()
@@ -145,7 +142,7 @@ def test_listener_errors_do_not_break_loop(cfg: ScigentConfig) -> None:
 
 
 def test_boot_in_red_starts_paused(cfg: ScigentConfig) -> None:
-    mgr = CapacityManager(cfg, probe=FakeProbe(total_gb=8, avail_gb=1), clock=FakeClock())
+    mgr = _manager(cfg, FakeProbe(total_gb=8, avail_gb=1))
     assert mgr.pressure == "red" and mgr.semaphore.paused
 
 
@@ -172,8 +169,7 @@ def test_aimd_halves_and_recovers() -> None:
 
 
 def test_manager_aimd_wiring(cfg: ScigentConfig) -> None:
-    clock = FakeClock()
-    mgr = CapacityManager(cfg, probe=FakeProbe(), clock=clock)
+    mgr = _manager(cfg)
     assert mgr.effective_children_per_fanout() == 8
     mgr.record_api_overload()
     assert mgr.effective_children_per_fanout() == 4
@@ -181,15 +177,15 @@ def test_manager_aimd_wiring(cfg: ScigentConfig) -> None:
 
 
 def test_weights(cfg: ScigentConfig) -> None:
-    mgr = CapacityManager(cfg, probe=FakeProbe(), clock=FakeClock())
-    assert mgr.host_weight_mb() == 420
-    assert mgr.ephemeral_weight_mb() == pytest.approx(360)
-    assert mgr.fanout_weight_mb(4, j_mb=1.0) == pytest.approx(570)
-    assert mgr.fanout_weight_mb(4) == pytest.approx(534)  # fresh (j=0)
+    mgr = _manager(cfg)
+    assert mgr.host_weight_mb() == pytest.approx(300 * 1.15)
+    assert mgr.ephemeral_weight_mb() == pytest.approx(300 * 1.15)
+    assert mgr.fanout_weight_mb(4) == pytest.approx((300 + 4 * 13) * 1.15)  # fresh (j=0)
+    assert mgr.fanout_weight_mb(4, j_mb=1.0) == pytest.approx((300 + 4 * 13 + 30) * 1.15)
 
 
 def test_gauges_shape(cfg: ScigentConfig) -> None:
-    g = CapacityManager(cfg, probe=FakeProbe(), clock=FakeClock()).gauges()
+    g = _manager(cfg).gauges()
     for key in ("pressure", "cli_budget_mb", "alpha", "semaphore", "max_live_sessions", "effective_children_per_fanout"):
         assert key in g
 
@@ -204,7 +200,7 @@ def test_memoized_singleton(cfg: ScigentConfig) -> None:
 
 
 def test_real_probe_smoke() -> None:
-    from scigent.runtime.capacity import probe_system
+    from scigent.runtime import probe_system
 
     s = probe_system()
     assert s.total_mb > 0 and 0 <= s.avail_mb <= s.total_mb and s.cores_logical >= 1

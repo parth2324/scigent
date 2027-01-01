@@ -113,6 +113,22 @@ def test_bridge_drives_the_sink_through_the_child_lifecycle() -> None:
     assert last["current_task_status"] == "completed" and last["busy"] is False
 
 
+def test_a_relayed_message_lands_in_the_child_transcript_and_tells_the_viewer() -> None:
+    db = FakeDB()
+    db.insert_child("c1", "host", "lit")
+    frames: list[tuple[dict, str | None]] = []
+    sink = SessionUpdatesFanoutSink(
+        "host", store=db, publish=lambda frame, owner: frames.append((frame, owner)) or 1, open_stream=lambda sid: None
+    )
+    bridge = _bridge(db, sink, [])
+    child = bridge.register_child(child_session_id="c1", brief_id="b1", persona="lit")
+    frames.clear()
+    bridge.record_relay(child, "Also look up golgi.")
+    assert db.messages["c1"][-1] == {"role": "user", "turn_id": 1, "content": "Also look up golgi."}
+    assert [f[0]["event"]["child"] for f in frames] == [{"relayed": True}]
+    assert frames[0][0]["child_session_id"] == "c1"
+
+
 def test_muted_fanout_sends_no_beats() -> None:
     db = FakeDB()
     db.insert_child("c1", "host", "lit")

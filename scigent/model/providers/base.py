@@ -351,8 +351,8 @@ class ProviderClient(ABC):
         """The exact id to send for a user-facing ``model`` (e.g. add a context-window suffix)."""
         return model
 
-    def list_efforts(self) -> tuple[str, ...]:
-        """Reasoning-effort levels this provider understands, lowest first. Empty: no effort knob."""
+    def list_efforts(self, model: str | None = None) -> tuple[str, ...]:
+        """Effort levels this provider understands for ``model`` (any if omitted), lowest first; empty: no knob."""
         return ()
 
     def wire_effort(self, effort: str) -> str:

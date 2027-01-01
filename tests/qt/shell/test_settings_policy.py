@@ -39,9 +39,9 @@ def _choose(pane: SettingsPane, policy: str) -> None:
 
 
 def test_defaults_mean_no_overrides(pane, store) -> None:
-    assert pane.fanout_policy() == "" and pane.policy_combo.currentText() == "Core default"
-    assert [pane.policy_combo.itemData(i) for i in range(pane.policy_combo.count())] == ["", "high", "custom", "none"]
-    assert not pane.reserve_spin.isEnabled()  # only Custom uses the reserve
+    assert pane.fanout_policy() == "custom" and pane.policy_combo.currentText() == "Custom"
+    assert [pane.policy_combo.itemData(i) for i in range(pane.policy_combo.count())] == ["high", "custom", "none"]
+    assert pane.reserve_spin.isEnabled()  # Custom uses the reserve
     assert pane.reserve_spin.value() == DEFAULT_RESERVE_GB
     assert pane.depth_spin.value() == 0 and pane.depth_spin.text().startswith("Core default")
     assert policy_config_overrides(store, environ={}) == {}
@@ -75,8 +75,7 @@ def test_high_and_none_skip_the_reserve_and_depth_zero_clears(pane, store) -> No
     pane.depth_spin.setValue(2)
     assert policy_config_overrides(store, environ={}) == {"fanout_policy": "none", "max_delegation_depth": 2}
     pane.depth_spin.setValue(0)
-    _choose(pane, "")
-    assert policy_config_overrides(store, environ={}) == {}
+    assert policy_config_overrides(store, environ={}) == {"fanout_policy": "none"}
 
 
 def test_environment_wins_and_bad_stored_values_are_ignored(store) -> None:
@@ -104,7 +103,7 @@ def _isolated_process_overrides(monkeypatch) -> None:
 
 
 def test_app_builds_the_core_config_from_the_policy(store, monkeypatch) -> None:
-    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB", "SCIGENT_CAPACITY_MANAGER"):
+    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB"):
         monkeypatch.delenv(name, raising=False)
     assert qt_app.policy_config(store) is None  # nothing chosen: the core reads its own defaults
     store.setValue(FANOUT_POLICY_KEY, "custom")
@@ -113,7 +112,6 @@ def test_app_builds_the_core_config_from_the_policy(store, monkeypatch) -> None:
     cfg = qt_app.policy_config(store)
     assert cfg is not None
     assert (cfg.fanout_policy, cfg.fanout_reserve_gb, cfg.max_delegation_depth) == ("custom", 3.0, 6)
-    assert cfg.capacity_manager is True  # a policy turns the capacity manager on
 
 
 def test_app_drops_a_policy_the_config_rejects(store, monkeypatch) -> None:
@@ -130,7 +128,7 @@ def test_policy_reaches_the_enforcing_paths(store, monkeypatch) -> None:
     from scigent.config import ScigentConfig
     from scigent.delegation import depth
 
-    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB", "SCIGENT_CAPACITY_MANAGER"):
+    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB"):
         monkeypatch.delenv(name, raising=False)
     assert ScigentConfig.from_env().max_delegation_depth == 3
     store.setValue(FANOUT_POLICY_KEY, "none")

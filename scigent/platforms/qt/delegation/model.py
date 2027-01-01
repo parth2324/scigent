@@ -45,7 +45,7 @@ ProgressRole = Qt.ItemDataRole.UserRole + 3  # float 0..1 | None
 StatusRole = Qt.ItemDataRole.UserRole + 4  # status key ("running", ...); groups: "running"/"completed"/...
 DetailRole = Qt.ItemDataRole.UserRole + 5  # second line of the task cell (persona · last tool · uses)
 KeyRole = Qt.ItemDataRole.UserRole + 6  # node key (child id, or "fanout:<parent>:<fanout_id>")
-PendingRole = Qt.ItemDataRole.UserRole + 7  # "stopping" | "resuming" | None
+PendingRole = Qt.ItemDataRole.UserRole + 7  # "stopping" | None
 #: Status word for the row's status colour (the list's edge, the graph's border): the most CURRENT
 #: status in the row's subtree (itself included; :func:`urgent_status`: running > needs-you > failed >
 #: interrupted > done), so a collapsed parent still shows work or a failure below it.
@@ -287,9 +287,9 @@ class ChildTreeModel(QAbstractItemModel):
     summaryChanged = Signal(object)  # ActivitySummary
     childChanged = Signal(object)  # ChildSummary — after a flush, for each changed child
     #: ``(key, kind)`` live lifecycle edges for flash feedback: "started" (first seen live while active,
-    #: or resumed) and "finished" (reached "completed"). Snapshots never emit.
+    #: or restarted) and "finished" (reached "completed"). Snapshots never emit.
     transition = Signal(str, str)
-    #: ``(key, pending)`` when a row's pending action changes ("stopping" / "resuming" / None).
+    #: ``(key, pending)`` when a row's pending action changes ("stopping" / None).
     pendingChanged = Signal(str, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -473,7 +473,7 @@ class ChildTreeModel(QAbstractItemModel):
             if old is not None and old.terminal != child.terminal:
                 node.first_seen = time.monotonic()
             node.child = child
-            cleared = node.pending == "stopping" and child.terminal or node.pending == "resuming" and not child.terminal
+            cleared = node.pending == "stopping" and child.terminal
             if cleared:
                 node.pending = None
             self._mark_dirty(node)
@@ -701,8 +701,6 @@ class ChildTreeModel(QAbstractItemModel):
             if col == COL_STATUS:
                 if node.pending == "stopping":
                     return "Stopping…"
-                if node.pending == "resuming":
-                    return "Resuming…"
                 badge = self._permission_badges.get(c.id)
                 if badge:
                     return badge

@@ -1,4 +1,4 @@
-"""Config knobs for persistent sessions / capacity / fan-out: defaults off, env readers, reject-never-clamp."""
+"""Config knobs for persistent sessions / capacity / fan-out: defaults, env readers, reject-never-clamp."""
 
 from __future__ import annotations
 
@@ -11,19 +11,13 @@ from scigent.config import ScigentConfig
 
 _KNOB_ENVS = [
     "SCIGENT_PERSISTENT_SESSIONS",
-    "SCIGENT_CAPACITY_MANAGER",
-    "SCIGENT_CAPACITY_PROFILE",
-    "SCIGENT_FANOUT_MODE",
-    "SCIGENT_FANOUT_REVIEW",
-    "SCIGENT_FANOUT_SINGLE",
+    "SCIGENT_FANOUT_POLICY",
     "SCIGENT_SESSION_FORK",
     "SCIGENT_SESSION_RESUME_AFTER_RESTART",
     "SCIGENT_MAX_LIVE_SESSIONS",
     "SCIGENT_MAX_FANOUT_PROCESSES",
     "SCIGENT_MAX_CHILDREN_PER_FANOUT",
     "SCIGENT_CLI_MEMORY_BUDGET_MB",
-    "SCIGENT_MEMORY_RESERVE_MB",
-    "SCIGENT_CAPACITY_APPETITE_PCT",
     "SCIGENT_SESSION_IDLE_TTL_S",
     "SCIGENT_SESSION_RECYCLE_TURNS",
     "SCIGENT_SESSION_RECYCLE_MB",
@@ -44,21 +38,16 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
 
 
-def test_defaults_are_off_and_legacy() -> None:
+def test_defaults() -> None:
     cfg = ScigentConfig.from_env()
-    assert cfg.persistent_sessions is False
-    assert cfg.capacity_manager is False
-    assert cfg.fanout_mode == "legacy"
-    assert cfg.capacity_profile == "auto"
-    assert not any((cfg.fanout_review, cfg.fanout_single))
+    assert cfg.persistent_sessions is True
+    assert cfg.fanout_policy == "custom" and cfg.fanout_reserve_gb == 2.0
     assert cfg.session_fork is False and cfg.session_resume_after_restart is False
     for derived in (
         cfg.max_live_sessions,
         cfg.max_fanout_processes,
         cfg.max_children_per_fanout,
         cfg.cli_memory_budget_mb,
-        cfg.memory_reserve_mb,
-        cfg.capacity_appetite_pct,
         cfg.session_idle_ttl_s,
     ):
         assert derived is None
@@ -69,40 +58,26 @@ def test_defaults_are_off_and_legacy() -> None:
 
 
 def test_env_readers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "1")
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", "true")
-    monkeypatch.setenv("SCIGENT_FANOUT_MODE", " Fork ")
-    monkeypatch.setenv("SCIGENT_CAPACITY_PROFILE", "server")
-    monkeypatch.setenv("SCIGENT_FANOUT_SINGLE", "on")
+    monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "0")
+    monkeypatch.setenv("SCIGENT_FANOUT_POLICY", " High ")
     monkeypatch.setenv("SCIGENT_MAX_CHILDREN_PER_FANOUT", "12")
-    monkeypatch.setenv("SCIGENT_MEMORY_RESERVE_MB", "0")
     monkeypatch.setenv("SCIGENT_SESSION_IDLE_TTL_S", "60")
-    monkeypatch.setenv("SCIGENT_CAPACITY_APPETITE_PCT", "")  # blank = unset
+    monkeypatch.setenv("SCIGENT_CLI_MEMORY_BUDGET_MB", "")  # blank = unset
     cfg = ScigentConfig.from_env()
-    assert cfg.persistent_sessions and cfg.capacity_manager and cfg.fanout_single
-    assert cfg.fanout_mode == "fork" and cfg.capacity_profile == "server"
+    assert cfg.persistent_sessions is False and cfg.fanout_policy == "high"
     assert cfg.max_children_per_fanout == 12
-    assert cfg.memory_reserve_mb == 0
     assert cfg.session_idle_ttl_s == 60
-    assert cfg.capacity_appetite_pct is None
-
-
-@pytest.mark.parametrize("mode", ["legacy", "auto", "fresh", "fork"])
-def test_all_fanout_modes_accepted(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
-    monkeypatch.setenv("SCIGENT_FANOUT_MODE", mode)
-    assert ScigentConfig.from_env().fanout_mode == mode
+    assert cfg.cli_memory_budget_mb is None
 
 
 @pytest.mark.parametrize(
     ("env", "value"),
     [
-        ("SCIGENT_FANOUT_MODE", "forked"),
-        ("SCIGENT_CAPACITY_PROFILE", "laptop"),
+        ("SCIGENT_FANOUT_POLICY", "laptop"),
         ("SCIGENT_MAX_LIVE_SESSIONS", "0"),
         ("SCIGENT_MAX_CHILDREN_PER_FANOUT", "13"),
         ("SCIGENT_MAX_FANOUT_PROCESSES", "-1"),
         ("SCIGENT_CLI_MEMORY_BUDGET_MB", "0"),
-        ("SCIGENT_CAPACITY_APPETITE_PCT", "101"),
         ("SCIGENT_SESSION_RECYCLE_TURNS", "0"),
         ("SCIGENT_HOST_LOOP_SHARDS", "0"),
         ("SCIGENT_FANOUT_QUEUE_PER_SESSION", "20"),
@@ -119,7 +94,6 @@ def test_invalid_values_raise(monkeypatch: pytest.MonkeyPatch, env: str, value: 
     ("env", "value", "field"),
     [
         ("SCIGENT_PERSISTENT_SESSIONS", "ture", "persistent_sessions"),
-        ("SCIGENT_CAPACITY_MANAGER", "2", "capacity_manager"),
         ("SCIGENT_MAX_LIVE_SESSIONS", "four", "max_live_sessions"),
         ("SCIGENT_SESSION_RECYCLE_MB", "1.5", "session_recycle_mb"),
     ],
@@ -137,9 +111,9 @@ def test_programmatic_invalid_raises() -> None:
     with pytest.raises(ValidationError):
         ScigentConfig(max_children_per_fanout=0)
     with pytest.raises(ValidationError):
-        ScigentConfig(fanout_mode="sometimes")
+        ScigentConfig(fanout_policy="sometimes")
     with pytest.raises(ValidationError):
-        ScigentConfig(memory_reserve_mb=-5)
+        ScigentConfig(fanout_reserve_gb=-5)
 
 
 def test_env_untouched_by_reading() -> None:

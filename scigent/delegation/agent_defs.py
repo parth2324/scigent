@@ -6,24 +6,21 @@ off (callers are the fan-out supervisor, the spawn-path fan-out branch and the Q
 
 The child system prompt has ONE assembly seam: ``scigent.kernel.prompt_assembly.compose_system_prompt``
 (extracted by workstream E from ``ScigentAgent._build_system_prompt``, which then calls it). This
-module never re-authors a layer; it only feeds that seam and packages the result. Structural test
-(A15, workstream E): for every delegatable persona and the ad-hoc ``delegated_worker``,
-``build_agent_definition(..., brief=BriefContext(prompt_inputs=prompt_inputs_from_agent(child)))
-.prompt == child._build_system_prompt()`` byte for byte.
+module never re-authors a layer; it only feeds that seam and packages the result. A per-brief
+definition's prompt is composed from ``ChildSpec.prompt_layer_inputs`` (the child's own session row).
 
 Two shapes:
 
 * **Per-brief** (process B; ``brief`` given): one agent type per brief, named
-  ``agent_type_name(persona, brief_id)``. The prompt is the FULL legacy child prompt including the
-  L10 runtime tail (child session id), so it is byte-identical to the legacy child.
+  ``agent_type_name(persona, brief_id)``. The prompt is the FULL child prompt including the L10
+  runtime tail (child session id).
 * **Per-persona** (Q-11 in-host single delegate; ``brief=None``): registered on the HOST client at
   connect time, before any child exists. The prompt is the static part only (L1-L9, snapshot at host
   spawn); the per-child L10 tail travels in the dispatched prompt via
   :func:`render_child_runtime_block` (allowed varying layer in the A15 test: ``L10``).
 
-Also the ONE home of the child brief prefix (moved from ``spawn.py`` ``_run_one_brief`` inline text
-to ``delegation/prompts/child_brief_prefix.md``); legacy ``system_prompt_extras`` and fan-out briefs
-both go through :func:`compose_child_brief`.
+Also the ONE home of the child brief prefix (``delegation/prompts/child_brief_prefix.md``); every
+child brief goes through :func:`compose_child_brief`.
 """
 
 from __future__ import annotations
@@ -53,7 +50,6 @@ __all__ = [
     "definition_tool_names",
     "host_agent_definitions",
     "prompt_inputs_for_persona",
-    "prompt_inputs_from_agent",
     "render_child_runtime_block",
 ]
 
@@ -87,7 +83,7 @@ class BriefContext:
     brief_id: str
     child_session_id: str
     #: The composed layer inputs of THIS child (L4 user md, memory snapshot, skills, L7, L8 extras
-    #: incl. :func:`compose_child_brief`, L10 session id). Built by :func:`prompt_inputs_from_agent`.
+    #: incl. :func:`compose_child_brief`, L10 session id). Built by ``ChildSpec.prompt_layer_inputs``.
     prompt_inputs: PromptLayerInputs
     model: str | None = None
     effort: str | None = None
@@ -159,11 +155,7 @@ def agent_type_name(persona: str, brief_id: str | None = None) -> str:
 
 
 def compose_child_brief(parent_session_id: str, *, advisory: str | None = None) -> str:
-    """The child brief prefix (L8 ``system_prompt_extras``) from ``prompts/child_brief_prefix.md``.
-
-    Byte-identical to today's inline text in ``spawn._run_one_brief`` for the same inputs (test).
-    Workstream D switches ``spawn.py`` to call this.
-    """
+    """The child brief prefix (L8 ``system_prompt_extras``) from ``prompts/child_brief_prefix.md``."""
     template = CHILD_BRIEF_PREFIX_FILE.read_text(encoding="utf-8").strip()
     if template.count(_PLACEHOLDER) != 1:
         raise ValueError(f"{CHILD_BRIEF_PREFIX_FILE.name} must contain exactly one {_PLACEHOLDER} placeholder")
@@ -173,14 +165,8 @@ def compose_child_brief(parent_session_id: str, *, advisory: str | None = None) 
     return brief
 
 
-def prompt_inputs_from_agent(agent: Any) -> PromptLayerInputs:
-    """The layer inputs of a constructed (not run) ``ScigentAgent`` — the same values its own
-    ``_build_system_prompt`` feeds ``compose_system_prompt``. Used for per-brief definitions."""
-    return agent.prompt_layer_inputs()
-
-
 def _child_manifest(manifest: Any) -> Any:
-    """The manifest a legacy delegated child runs under (bounded persona / synthetic ad-hoc)."""
+    """The manifest a delegated child runs under (bounded persona / synthetic ad-hoc)."""
     from scigent.delegation.spawn import _adhoc_child_manifest, _bounded_persona_manifest
 
     if manifest is None:
@@ -205,8 +191,8 @@ def prompt_inputs_for_persona(
     yet: memory snapshot / L4 / skills as of the host process spawn; L10 left to
     :func:`render_child_runtime_block`.
 
-    The same gatherer the kernel uses (``prompt_assembly.gather_prompt_layer_inputs``), fed what
-    ``spawn._run_one_brief`` would build the child from: the bounded persona manifest (or the
+    The same gatherer the kernel uses (``prompt_assembly.gather_prompt_layer_inputs``), fed the
+    child's inputs: the bounded persona manifest (or the
     synthetic ad-hoc manifest for ``manifest=None``), the host's owner partition (a delegated child
     inherits its parent's user/project, SOFT-2818), the persona's resolved tool names and the
     availability advisory in the brief prefix. ``session_id`` is ``""``: L10 is not part of a
@@ -227,7 +213,7 @@ def prompt_inputs_for_persona(
 
         state_db = get_state_db(config)
     if access is None:
-        access = resolve_access_context(config)
+        access = resolve_access_context()
     if user_id is None or project_id is None:
         identity = state_db.get_session_identity(host_session_id)
         if identity is None:
@@ -326,7 +312,7 @@ def _check_tools(tools: Sequence[str], *, delegation_granted: Iterable[str] = ()
 def _definition_model(manifest: Any, override: str | None) -> str | None:
     """Explicit override, else the persona's declared model; ``None`` (inherit) for the ad-hoc worker.
 
-    Mirrors ``_run_one_brief``: a persona child runs on ``manifest.model``; the ad-hoc manifest's
+    A persona child runs on ``manifest.model``; the ad-hoc manifest's
     ``model=""`` keeps the worker default. The id goes through the CLI's one model rule
     (``claude_code._cli_model``): a requested ``[1m]`` passes through where the model has the 1M
     window (never Haiku); any other bracketed suffix is dropped.
@@ -443,7 +429,7 @@ def host_agent_definitions(
                 manifest, config=config, parent_tools=parent_tools if manifest is None else ()
             )
         except ValueError:
-            # The legacy rail would refuse this persona too (e.g. every scoped tool gated out by
+            # The spawn scope would refuse this persona too (e.g. every scoped tool gated out by
             # missing credentials): register no definition rather than fail the host spawn.
             logger.warning(
                 "Q-11: persona %r not delegatable here; no agent definition", getattr(manifest, "name", ADHOC_AGENT_ID)
@@ -502,6 +488,6 @@ def render_child_runtime_block(
     return prompt_assembly.render_runtime_metadata(
         session_id=child_session_id,
         active_agent_id=persona or ADHOC_AGENT_ID,
-        role=resolve_access_context(config).role,
+        role=resolve_access_context().role,
         access_paths=prompt_assembly.render_access_paths(child_session_id),
     )

@@ -374,7 +374,7 @@ class UsageGovernor:
 
 class GatewayUsageActions:
     """:class:`UsageActions` over the gateway: steer = the kernel's single-slot steer on every running
-    host turn and live delegated child; park = :func:`scigent.runtime.park.park_tree` over every
+    host turn; park = :func:`scigent.runtime.park.park_tree` over every
     session this process serves, bottom-up, skipping idle sessions."""
 
     def __init__(self, gateway: Any, state_db: Any, *, grace_s: float | None = None) -> None:
@@ -387,25 +387,13 @@ class GatewayUsageActions:
         fn = getattr(self._gateway, "served_session_ids", None)
         if callable(fn):
             ids.extend(fn())
-        try:
-            from scigent.delegation import stop_registry
-
-            ids.extend(stop_registry.live_session_ids())
-        except Exception:  # noqa: BLE001
-            pass
         return list(dict.fromkeys(i for i in ids if isinstance(i, str) and i))
 
     def wind_down(self, message: str) -> int:
-        from scigent.delegation import stop_registry
-
         count = 0
         for sid in self._served():
             try:
-                agent = stop_registry.live_agent(sid)
-                if agent is not None:
-                    agent.steer(message)
-                    count += 1
-                elif self._gateway.is_running(sid):
+                if self._gateway.is_running(sid):
                     self._gateway.submit(sid, message, mode="steer")
                     count += 1
             except Exception:  # noqa: BLE001 - one session's steer must not stop the rest

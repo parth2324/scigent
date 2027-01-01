@@ -1,8 +1,7 @@
 """Grok (xAI) provider — the OpenAI wire protocol pointed at ``api.x.ai``.
 
-OPT-IN ONLY, and capped exactly like its base: registered but never a default, reached by a text
-role only when the user names it in ``config.role_providers`` AND exports its key
-(``config.xai_key_env``). Text roles only (the router refuses it as the worker), no effort knob;
+Capped exactly like its base: registered but never a default, and no role selects it. Its key is
+``config.xai_key_env``. Text roles only (the router refuses it as the worker), no effort knob;
 the conversation-affinity header and the long-context pricing tier are private internals.
 
 xAI serves an OpenAI-compatible ``chat.completions`` surface, so this is deliberately a thin
@@ -154,8 +153,7 @@ class GrokProvider(OpenAIProvider):
         self._base_url = base_url
 
     # ---- provider contract: vocabulary ----
-    def list_models(self) -> tuple[str, ...]:
-        return _GROK_MODELS
+    static_models = _GROK_MODELS
 
     def accepts_model(self, model: str) -> bool:
         return is_servable(model)

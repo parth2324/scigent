@@ -1,7 +1,6 @@
 """Per-call gate and S1 binding for Claude Code subagents (plan §3.2.3/§3.2.4, task 4.4, workstream C).
 
-Pinned by ``scigent/delegation/WAVE2_INTERFACES.md`` (§5.C). Nothing here runs while
-``SCIGENT_FANOUT_MODE=legacy`` and ``SCIGENT_FANOUT_SINGLE=0``: only process B
+Pinned by ``scigent/delegation/WAVE2_INTERFACES.md`` (§5.C). Only process B
 (``fanout.FanoutSession``) and a Q-11 host's agent router construct a :class:`FanoutGate`.
 
 Spike verdicts this module implements (``scigent_spikes.md``):
@@ -19,8 +18,9 @@ Spike verdicts this module implements (``scigent_spikes.md``):
 * **S2 — joins.** ``agent_id == task_id``; the bridge binds on the FIRST ``TaskStarted`` per task.
 * **S3b — dispatch is scigent's.** The PreToolUse(Agent) rewrite sets ``subagent_type``, ``prompt``
   (full brief), ``description`` and ``run_in_background`` EXPLICITLY (omitted = background).
-* **S5 — deny model-initiated ``SendMessage`` / ``TaskStop``** on the main thread (a SendMessage to a
-  completed child re-opens it and breaks exactly-once).
+* **S5 — deny model-initiated ``TaskStop``** on the main thread, and admit a main-thread ``SendMessage``
+  only to a running child of this process (a SendMessage to a completed child re-opens it and breaks
+  exactly-once). An admitted message is written to the child's transcript as a user row.
 * **S10 — hook timeout / failure / concurrency (recorded 2026-12-21, CLI 2.1.337 + mock API,
   ``tests/fanout_gate/test_s10_hook_semantics.py`` pins it):**
 
@@ -40,10 +40,12 @@ Spike verdicts this module implements (``scigent_spikes.md``):
 Two main-thread policies (``agent_id is None``):
 
 * ``"coordinator"`` (process B): only ``Agent`` — and only with a known, undispatched ``BRIEF:<id>``
-  within the slot cap. Everything else is denied with :data:`DENY_COORDINATOR`.
+  within the slot cap — and the ``SendMessage`` relay above. Everything else is denied with
+  :data:`DENY_COORDINATOR`.
 * ``"host"`` (Q-11, the host's own live process): main-thread non-``Agent`` calls are NOT judged here
   (they fall through to the host turn binding's gate); main-thread ``Agent`` must name a brief minted
-  by a host-routed ``delegate_task`` of THIS session, else denied.
+  by a host-routed ``delegate_task`` of THIS session, else denied; main-thread ``SendMessage`` follows
+  the relay rule above.
 
 Every exception inside a callback → deny (logged). Nothing here imports the kernel at runtime.
 """
@@ -77,11 +79,13 @@ __all__ = [
     "DENY_HOST_ONLY",
     "DENY_MAIN_THREAD_CONTROL",
     "DENY_OUT_OF_SCOPE",
+    "DENY_RELAY_TARGET",
     "DENY_UNBOUND",
     "MAIN_THREAD_DENIED_TOOLS",
     "JOIN_WAIT_S",
     "PRE_TOOL_USE_DECIDE_BUDGET_S",
     "PRE_TOOL_USE_HOOK_TIMEOUT_S",
+    "RELAY_TOOL",
     "SCIGENT_MCP_PREFIX",
     "BriefBook",
     "ChildGateEntry",
@@ -92,8 +96,10 @@ __all__ = [
 
 #: S1c: the only tool the coordinator's main thread may call.
 COORDINATOR_ALLOWED_TOOLS: frozenset[str] = frozenset({"Agent"})
-#: S5: never callable by a model main thread in B or in a Q-11 host (scigent drives them itself).
-MAIN_THREAD_DENIED_TOOLS: frozenset[str] = frozenset({"SendMessage", "TaskStop"})
+#: S5: never callable by a model main thread in B or in a Q-11 host (scigent stops children itself).
+MAIN_THREAD_DENIED_TOOLS: frozenset[str] = frozenset({"TaskStop"})
+#: The one main-thread tool that reaches a running child: admitted only for this process's own live children.
+RELAY_TOOL = "SendMessage"
 #: The in-process scigent server's tool prefix (``mcp_server.SERVER_NAME`` = ``scigent_tools``).
 SCIGENT_MCP_PREFIX = "mcp__scigent_tools__"
 
@@ -115,6 +121,7 @@ DENY_MAIN_THREAD_CONTROL = "scigent manages delegated children itself; this tool
 DENY_GATE_ERROR = "the scigent tool gate could not decide this call; it was not run"
 DENY_AGENT_EXTRA_INPUT = "Agent may carry only subagent_type, prompt, description and run_in_background"
 DENY_DEPTH_LIMIT = "delegation depth limit reached; this delegated child cannot delegate further"
+DENY_RELAY_TARGET = "SendMessage may only carry a text message to a running delegated child of this session"
 # The capacity refusal wording has its one home with the depth counter (shared with delegate_*).
 DENY_NO_CAPACITY = _CAPACITY_HINT
 
@@ -186,12 +193,12 @@ class ChildGateEntry:
     child_session_id: str
     brief_id: str
     #: The child's own ``ToolGate`` (``gates.ToolGate``; one instance per child: its own skill batch
-    #: and budget). Built by ``gates.build_child_tool_gate`` (workstream C).
+    #: and budget). Built by ``ChildSpec.tool_gate``.
     tool_gate: Any
     allowed_mcp_tools: frozenset[str]  # bare scigent tool names
     dispatch: DispatchContext
     allow_fork_subagent: bool = False  # brief opted into ``context:"inherit"``
-    #: Seatbelt clock checks (``_child_deadline``, ``tree_deadline``, brief-pin staleness): returns a
+    #: Seatbelt clock checks (child deadline, ``tree_deadline``, brief-pin staleness): returns a
     #: deny reason or None. A breach is denied AND reported to the supervisor (``on_breach``).
     seatbelt: Callable[[], str | None] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -462,6 +469,8 @@ class FanoutGate:
     ) -> dict[str, Any]:
         if tool in MAIN_THREAD_DENIED_TOOLS:
             return self._denied(tid, None, tool, DENY_MAIN_THREAD_CONTROL)
+        if tool == RELAY_TOOL:
+            return self._relay(tid, tool_input)
         if tool not in COORDINATOR_ALLOWED_TOOLS:
             if self._policy == "host":
                 # Q-11: the host turn binding's own gate judges the host's main-thread tools.
@@ -469,6 +478,18 @@ class FanoutGate:
                 return {}
             return self._denied(tid, None, tool, DENY_COORDINATOR)
         return self._dispatch_agent(hook_input, tid, tool_input)
+
+    def _relay(self, tid: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
+        """Admit a text ``SendMessage`` to a running child of this process and record it in the child's transcript."""
+        target = tool_input.get("to")
+        message = tool_input.get("message")
+        child = self._bridge.live_child_for_agent(target) if isinstance(target, str) else None
+        text_ok = isinstance(message, str) and bool(message.strip())
+        if child is None or child.child_session_id in self._forgotten or not text_ok:
+            return self._denied(tid, None, RELAY_TOOL, DENY_RELAY_TARGET)
+        self._bridge.record_relay(child, message)
+        self._record(tid, _Verdict(None, RELAY_TOOL, True, child_session_id=child.child_session_id))
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
     def _dispatch_agent(self, hook_input: Mapping[str, Any], tid: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
         from scigent.delegation.fanout_bridge import BRIEF_TAG_RE
@@ -563,7 +584,7 @@ class FanoutGate:
             await asyncio.sleep(0.02)
 
     def _scope_reason(self, entry: ChildGateEntry, tool: str) -> str | None:
-        if tool == "Agent" or tool in MAIN_THREAD_DENIED_TOOLS:
+        if tool in ("Agent", RELAY_TOOL) or tool in MAIN_THREAD_DENIED_TOOLS:
             # Children never dispatch or steer CLI subagents directly: a nested delegate is minted by
             # the scigent delegate_* tools (row, depth, gate entry), which this gate admits below.
             return DENY_HOST_ONLY
@@ -662,9 +683,9 @@ class FanoutGate:
             if not recorded.allow:
                 return PermissionResultDeny(message=recorded.reason or DENY_UNBOUND)
             if agent_id is None:
-                # Main thread: only a recorded Agent dispatch (or, for a host, a host-judged tool that
-                # A's router should never send here) — deny anything else.
-                if tool_name in COORDINATOR_ALLOWED_TOOLS:
+                # Main thread: only a recorded Agent dispatch or relay (or, for a host, a host-judged tool
+                # that A's router should never send here) — deny anything else.
+                if tool_name in COORDINATOR_ALLOWED_TOOLS or tool_name == RELAY_TOOL:
                     return PermissionResultAllow()
                 return PermissionResultDeny(message=DENY_COORDINATOR if self._policy == "coordinator" else DENY_UNBOUND)
             verdict = self._bridge.check_tool_call(agent_id, tid)

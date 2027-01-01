@@ -24,10 +24,11 @@ Policy:
   comma-separated list of extra names to forward verbatim (e.g. a site toolchain var such as
   ``PYTHONPATH`` or ``SLURM_JOB_ID``). Names with a credential shape (:func:`_is_denied_shape`)
   are refused with a warning and stay shadowed; the list var itself is shadowed.
-- Forward at most one credential: ``CLAUDE_CODE_OAUTH_TOKEN`` when present (the worker bills
-  the Claude Code **subscription**). ``ANTHROPIC_API_KEY`` is ALWAYS shadowed: subscription
-  only, so a metered key never reaches the worker. Without a token the CLI uses its
-  ``claude login`` credentials.
+- Forward at most one credential, chosen by ``SCIGENT_CLAUDE_CLI_AUTH``. Under ``subscription``
+  (the default) that is ``CLAUDE_CODE_OAUTH_TOKEN`` when present, ``ANTHROPIC_API_KEY`` is
+  shadowed, and without a token the CLI uses its ``claude login`` credentials. Under ``api_key``
+  ``ANTHROPIC_API_KEY`` is forwarded (the worker bills it per token) and the OAuth token is
+  shadowed.
 - **Shadow everything else to ``''``** — ``PGPASSWORD``/``PG*``, ``DATABASE_URL``, ``AWS_*``,
   ``*_PAT``, ``OTEL_EXPORTER_OTLP_HEADERS``, ``ANTHROPIC_AUTH_TOKEN``, arbitrary unknown vars.
   ``ANTHROPIC_BASE_URL`` (where the credential goes) is forwarded (:data:`_ALLOWED_ENDPOINT`).
@@ -50,8 +51,8 @@ onboarding) must therefore finish before the first worker is built. The kernel's
   session's id, messaging socket, ...), except the OAuth token, ``CLAUDE_CODE_GIT_BASH_PATH``
   (Windows Git Bash location, a path) and the SDK-owned names
   (:data:`_SDK_OWNED`) that the SDK sets itself and an explicit ``''`` would break;
-- the ``CLAUDE_CONFIG_DIR`` policy: a fixed scigent-owned dir **only** when token auth is
-  active. With ``claude login`` credentials the default (or operator-set) dir is kept,
+- the ``CLAUDE_CONFIG_DIR`` policy: a fixed scigent-owned dir **only** when token or API-key
+  auth is active. With ``claude login`` credentials the default (or operator-set) dir is kept,
   because the credentials live there. ``os.environ`` is never modified.
 """
 
@@ -63,6 +64,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
+
+from scigent.config import _default_claude_cli_auth
 from urllib.parse import urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
@@ -177,7 +180,7 @@ _ALLOWED_ENDPOINT: frozenset[str] = frozenset({"ANTHROPIC_BASE_URL"})
 # The single credential we intentionally pass through.
 _OAUTH_TOKEN_NAME = "CLAUDE_CODE_OAUTH_TOKEN"
 
-# The metered-API key. Always shadowed to '' (subscription only): the worker never bills it.
+# The metered-API key: forwarded only under ``SCIGENT_CLAUDE_CLI_AUTH=api_key``, else shadowed to ''.
 _ANTHROPIC_KEY_NAME = "ANTHROPIC_API_KEY"
 
 # A name is "secret" if it carries one of these tokens. Advisory (doctor leak-scan); the env
@@ -294,13 +297,13 @@ def build_worker_env(
     passthrough = _passthrough_names(src)
     shadowed: list[str] = []
 
+    api_key = _default_claude_cli_auth(src) == "api_key"
     for name, value in src.items():
         upper = name.upper()
         if name == _OAUTH_TOKEN_NAME:
-            out[name] = value or ""  # the sole forwarded credential — bills the subscription
-        elif name.upper() == _ANTHROPIC_KEY_NAME:
-            # Subscription only: a metered key is never forwarded, token or not.
-            out[name] = ""
+            out[name] = "" if api_key else value or ""
+        elif upper == _ANTHROPIC_KEY_NAME:
+            out[name] = (value or "") if api_key else ""
         elif upper in _PROXY_URL_NAMES:
             out[name] = _strip_proxy_userinfo(upper, value)
         elif _is_allowed(name) or upper in passthrough:
@@ -372,24 +375,26 @@ _CONFIG_DIR_NAME = "CLAUDE_CONFIG_DIR"
 # A path, not a secret; forwarded to the CLI worker only (the generic scrub shadows CLAUDE_*).
 _GIT_BASH_PATH_NAME = "CLAUDE_CODE_GIT_BASH_PATH"
 
-WorkerAuthMode = Literal["oauth_token", "login"]
+WorkerAuthMode = Literal["api_key", "oauth_token", "login"]
 
 
 def worker_auth_mode(source_env: Mapping[str, str] | None = None) -> WorkerAuthMode:
     """How the CLI worker authenticates under :func:`build_worker_env`'s credential policy.
 
+    ``api_key``: ``SCIGENT_CLAUDE_CLI_AUTH=api_key``; ``ANTHROPIC_API_KEY`` is forwarded.
     ``oauth_token``: a ``CLAUDE_CODE_OAUTH_TOKEN`` is forwarded.
     ``login``: no token; the CLI uses ``claude login`` credentials from its config dir.
-    An ``ANTHROPIC_API_KEY`` never counts: it is always shadowed (subscription only).
     """
     src = os.environ if source_env is None else source_env
+    if _default_claude_cli_auth(src) == "api_key":
+        return "api_key"
     if src.get(_OAUTH_TOKEN_NAME):
         return "oauth_token"
     return "login"
 
 
 def resolve_worker_config_dir(source_env: Mapping[str, str] | None = None) -> Path:
-    """The fixed scigent-owned ``CLAUDE_CONFIG_DIR`` used under token auth.
+    """The fixed scigent-owned ``CLAUDE_CONFIG_DIR`` used under token or API-key auth.
 
     ``SCIGENT_CLAUDE_CONFIG_DIR`` wins; otherwise ``<SCIGENT_HOME>/claude_config`` (``SCIGENT_HOME``
     defaults to ``~/.scigent``, the same default as ``ScigentConfig.scigent_home``).
@@ -414,7 +419,7 @@ def build_claude_worker_env(
     (:data:`_SDK_OWNED`), :data:`CLAUDE_WORKER_HERMETIC_ENV`, the ``CLAUDE_CONFIG_DIR`` policy, then
     ``overrides``.
 
-    ``CLAUDE_CONFIG_DIR``: under ``oauth_token`` auth it is set to
+    ``CLAUDE_CONFIG_DIR``: under ``oauth_token`` or ``api_key`` auth it is set to
     :func:`resolve_worker_config_dir` (isolates the worker from the user's personal CLI state and
     ``~/.claude.json`` lock contention). Under ``login`` auth it is left alone: an inherited value
     passes through untouched (the SDK merge keeps it) and an absent one keeps the CLI default,

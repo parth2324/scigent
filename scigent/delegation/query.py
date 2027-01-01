@@ -17,8 +17,8 @@ from typing import Any
 _MAX_DEPTH = 12
 
 # SOFT-2844 (D2): exit reasons that mean the child was STOPPED before finishing its work.
-# ``ScigentAgent._delegation_stop`` returns ``"cancelled"`` when the cancel Event fires; the interrupt
-# paths stamp ``"interrupted_by_user"``. Kept HERE, beside ``classify_exit``, as the single home.
+# ``"cancelled"`` is the historic cancel-Event reason on older rows; the interrupt paths stamp
+# ``"interrupted_by_user"``. Kept HERE, beside ``classify_exit``, as the single home.
 _STOPPED_EXIT_REASONS = frozenset({"cancelled", "interrupted_by_user"})
 
 # Governance stops with a durable child transcript. ``governing_brief_superseded`` can only appear on

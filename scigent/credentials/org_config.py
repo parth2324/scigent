@@ -73,42 +73,10 @@ POINTER_KEYS = frozenset(
 )
 
 
-# X1 (subscription only): metered model-API keys the store may still serve. Dropped before either pass,
-# like the retired Datadog keys: never filled as a literal, never dereferenced. Leaving one in
-# ``POINTER_KEYS`` would put a live API key into every process; dropping it from ``POINTER_KEYS`` alone
-# would plant the pointer STRING as the key's value.
-#
-# Owner decision 2026-12-24 (opt-in API keys): the org store keeps dropping all of them, but LOCALLY a key
-# whose provider the user opted into via ``config.role_providers`` is no longer retired — it may live in
-# ``<SCIGENT_HOME>/.env`` (never a walked-up CWD ``.env``: ``scigent.onboarding.walkup_env_key_denied``),
-# doctor reports it as in use for its role(s), and ``scigent init --env`` keeps it. Each key is mapped
-# to the registry provider name that reads it; a key for a provider NOT opted in stays retired.
-MODEL_API_KEY_PROVIDERS: dict[str, str] = {
-    "ANTHROPIC_API_KEY": "anthropic",
-    "XAI_API_KEY": "grok",
-    "SCIGENT_DEEPSEEK_API_KEY": "deepseek",
-}
-RETIRED_MODEL_API_KEYS = frozenset(MODEL_API_KEY_PROVIDERS)
-
-
-def opted_in_model_api_keys(role_providers: Mapping[str, str] | None) -> dict[str, tuple[str, ...]]:
-    """``{key: (role, ...)}`` for each model-API key whose provider ``role_providers`` opts into.
-
-    ``role_providers`` is ``config.role_providers`` (``{role: provider}``). Only the selection is read
-    here — whether the key is exported is the caller's question; no value is ever touched."""
-    roles_by_provider: dict[str, list[str]] = {}
-    for role, provider in (role_providers or {}).items():
-        roles_by_provider.setdefault(provider, []).append(role)
-    return {
-        key: tuple(sorted(roles_by_provider[provider]))
-        for key, provider in MODEL_API_KEY_PROVIDERS.items()
-        if provider in roles_by_provider
-    }
-
-
-def retired_model_api_keys(role_providers: Mapping[str, str] | None) -> frozenset[str]:
-    """The model-API keys still retired locally: those whose provider is NOT opted in."""
-    return RETIRED_MODEL_API_KEYS - opted_in_model_api_keys(role_providers).keys()
+# X1 (subscription only): metered model-API keys the store may still serve. Dropped before either pass:
+# never filled as a literal, never dereferenced. Leaving one in ``POINTER_KEYS`` would put a live API key
+# into every process; dropping it from ``POINTER_KEYS`` alone would plant the pointer STRING as the key's value.
+RETIRED_MODEL_API_KEYS = frozenset({"ANTHROPIC_API_KEY", "XAI_API_KEY", "SCIGENT_DEEPSEEK_API_KEY"})
 
 
 class ConfigHydrationError(RuntimeError):

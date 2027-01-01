@@ -17,8 +17,6 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from scigent.config import ScigentConfig
 from scigent.datasets import access_contract as access_contract_metadata
 from scigent.kernel.agent import ToolSpec
@@ -188,8 +186,6 @@ class ToolsRegistry:
         self._reload()
 
     def _reload(self) -> None:
-        from scigent.kernel.extension_guard import quarantine, scan_extension
-
         with self._lock:
             self._manifests.clear()
             # SOFT-2882: drop the cached ranker eagerly here as well as fingerprint-checking in
@@ -200,38 +196,12 @@ class ToolsRegistry:
             self._index_corpus = ()
             self._manifest_files: dict[str, str] = {}
             self.quarantined = []
-            roots = [
-                ("bundled", self.config.tools_bundled_dir),
-                ("user", self.config.tools_user_dir(self.user_id)),
-                ("project", self.config.tools_project_dir(self.user_id, self.project_id)),
-            ]
-            for label, root_dir in roots:
-                if not root_dir.exists():
-                    continue
+            root_dir = self.config.tools_bundled_dir
+            if root_dir.exists():
                 for path in sorted(root_dir.rglob("*.yaml")):
-                    if label == "bundled":
-                        # Bundled manifests are trusted + CI-validated; let a parse
-                        # error surface (test_no_duplicate_tool_names et al.).
-                        manifest = ToolManifest.from_yaml_file(path)
-                    else:
-                        try:
-                            manifest = ToolManifest.from_yaml_file(path)
-                        except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
-                            # One unparseable user/project manifest must not abort the
-                            # whole build (yaml.YAMLError is NOT a ValueError subclass).
-                            logger.warning("tools_registry: skipping unparseable manifest %s: %s", path, exc)
-                            continue
-                        # LOAD-time scan + manifests-only impl gate (d2.4). This runs
-                        # BEFORE to_tool_spec/_resolve_impl, so a non-allowlisted or
-                        # threat-bearing manifest never reaches importlib.import_module.
-                        result = scan_extension(path, "tool", name=manifest.name)
-                        if result.blocked:
-                            quarantine(result, config=self.config)
-                            self.quarantined.append(result)
-                            logger.warning(
-                                "tools_registry: quarantined tool %r from %r root (%s)", manifest.name, label, path
-                            )
-                            continue
+                    # Bundled manifests are trusted + CI-validated; let a parse
+                    # error surface (test_no_duplicate_tool_names et al.).
+                    manifest = ToolManifest.from_yaml_file(path)
                     if manifest.name in _UNHOOKED_TOOLS:
                         # Withdrawn surface — see _UNHOOKED_TOOLS. DEBUG, not WARNING: this is the
                         # intended state on every load, and an operator-visible warning per tool per
@@ -295,7 +265,7 @@ class ToolsRegistry:
         return index
 
     def list_quarantined(self) -> list[ScanResult]:
-        """ScanResults for tools refused at load (critical findings / non-allowlisted impl)."""
+        """ScanResults for tools refused at load."""
         with self._lock:
             return list(self.quarantined)
 

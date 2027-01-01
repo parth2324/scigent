@@ -15,7 +15,6 @@ from typing import Any
 from scigent.tools.wrap import wrap_tool
 from scigent.config import ScigentConfig
 from scigent.profile import get_profile
-from scigent.profile.role import resolve_role
 from scigent.reasoning.skill_load_sink import emit_skill_load
 from scigent.skills.index import get_skills_index
 from scigent.skills.manage import archive_skill, create_skill, patch_skill, promote_skill
@@ -142,7 +141,6 @@ def skill_manage(
 ) -> str:
     """Author or curate a skill. Returns a JSON result string."""
     config = ScigentConfig.from_env()
-    role = resolve_role(config)
     user_id, project_id = _partition()
     if action == "create":
         result = create_skill(
@@ -152,7 +150,6 @@ def skill_manage(
             slash=slash,
             scope=scope,
             status=status,
-            role=role,
             config=config,
             user_id=user_id,
             project_id=project_id,
@@ -176,7 +173,7 @@ def skill_manage(
             }
         else:
             result = patch_skill(
-                name, body, scope=scope, role=role, config=config, user_id=user_id, project_id=project_id
+                name, body, scope=scope, config=config, user_id=user_id, project_id=project_id
             )
     elif action == "delete":
         result = archive_skill(name, scope=scope, config=config, user_id=user_id, project_id=project_id)
@@ -197,6 +194,6 @@ def skill_promote(name: str, scope: str = "project") -> str:
     user_id, project_id = _partition()
     return json.dumps(
         promote_skill(
-            name, scope=scope, role=resolve_role(config), config=config, user_id=user_id, project_id=project_id
+            name, scope=scope, config=config, user_id=user_id, project_id=project_id
         )
     )

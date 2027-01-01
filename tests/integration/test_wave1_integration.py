@@ -169,22 +169,13 @@ def test_spawn_tracks_cli_pid(monkeypatch: pytest.MonkeyPatch) -> None:
         lt.stop()
 
 
-def test_get_manager_capacity_off_is_null(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scigent.model.providers import worker_process as wp
-
-    monkeypatch.delenv("SCIGENT_CAPACITY_MANAGER", raising=False)
-    cfg = wp.WorkerProcessConfig(sweep_interval_s=None)
-    assert wp._capacity_wiring(cfg) == (cfg, None)
-
-
-def test_get_manager_capacity_on_uses_weight_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_manager_capacity_uses_weight_adapter() -> None:
     from scigent.model.providers import worker_process as wp
     from scigent.runtime import capacity
 
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", "1")
     capacity.reset_capacity_manager()
     try:
-        cfg, sem = wp._capacity_wiring(None)
+        cfg, sem, _cap = wp._capacity_policy_wiring(None)
         mgr = capacity.get_capacity_manager()
         assert isinstance(sem, capacity.WeightCapacityAdapter)
         assert cfg is not None and cfg.host_weight_mb == mgr.host_weight_mb()
@@ -198,20 +189,11 @@ def test_get_manager_capacity_on_uses_weight_adapter(monkeypatch: pytest.MonkeyP
 # ---------------------------------------------------------------------------------------------
 
 
-def test_db_pool_size_static_when_capacity_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scigent.config import ScigentConfig
-    from scigent.state.engine import _pool_size
-
-    monkeypatch.delenv("SCIGENT_CAPACITY_MANAGER", raising=False)
-    assert _pool_size(ScigentConfig()) == 5
-
-
-def test_db_pool_size_derived_when_capacity_on(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_db_pool_size_derived_from_capacity() -> None:
     from scigent.config import ScigentConfig
     from scigent.runtime import capacity
     from scigent.state.engine import _pool_size
 
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", "1")
     capacity.reset_capacity_manager()
     try:
         cfg = ScigentConfig()
@@ -227,28 +209,6 @@ def test_runner_eviction_reads_max_resident_agents() -> None:
     from scigent.gateway import runner
 
     assert ScigentConfig().max_resident_agents == runner._MAX_SESSIONS == 64
-
-
-# ---------------------------------------------------------------------------------------------
-# item 2.8: launcher pins the desktop capacity profile
-# ---------------------------------------------------------------------------------------------
-
-
-def test_launcher_child_env_sets_desktop_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import sys
-
-    sys.path.insert(0, str(ROOT / "packaging/launcher"))
-    try:
-        from scigent_launcher import core
-    finally:
-        sys.path.pop(0)
-
-    layout = type("L", (), {"app_dir": tmp_path, "pg_bin": None})()  # no bundled Postgres: pg_dump on PATH
-    kw = dict(scigent_home=tmp_path, pg_port=1, password="p", db_name="d")
-    monkeypatch.delenv("SCIGENT_CAPACITY_PROFILE", raising=False)
-    assert core.child_env(layout, **kw)["SCIGENT_CAPACITY_PROFILE"] == "desktop"
-    monkeypatch.setenv("SCIGENT_CAPACITY_PROFILE", "server")
-    assert core.child_env(layout, **kw)["SCIGENT_CAPACITY_PROFILE"] == "server"
 
 
 # ---------------------------------------------------------------------------------------------

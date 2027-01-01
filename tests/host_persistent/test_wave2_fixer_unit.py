@@ -219,32 +219,6 @@ def test_in_host_spend_offsets_the_hosts_turn_delta(live_session: Any) -> None:
     assert live_session.consume_in_host_spend(5.0) == 0.0
 
 
-def test_legacy_child_with_capacity_only_never_takes_a_second_permit(monkeypatch: pytest.MonkeyPatch) -> None:
-    import scigent.model.providers.claude_code as cc
-    from scigent.delegation import spawn
-    from scigent.runtime import capacity
-
-    kinds: list[str] = []
-
-    class _Sem:
-        def acquire(self, weight: float, *, kind: str, label: str = "") -> Any:
-            kinds.append(kind)
-            return SimpleNamespace(release=lambda: None)
-
-    monkeypatch.setattr(
-        capacity, "get_capacity_manager", lambda cfg=None: SimpleNamespace(semaphore=_Sem(), ephemeral_weight_mb=lambda: 1.0)
-    )
-    config = SimpleNamespace(persistent_sessions=False, capacity_manager=True)
-
-    def body(**_: Any) -> dict[str, Any]:
-        assert wp.LIVE_SESSION_ELIGIBLE.get() is True  # persistent off: untouched
-        assert cc._acquire_oneshot_permit(True) is None  # rides the child's permit
-        return {"ok": True}
-
-    assert spawn._scoped_legacy_child(body)(config=config) == {"ok": True}
-    assert kinds == ["legacy_child"] and wp.HOLDS_CHILD_PERMIT.get() is False
-
-
 def test_fanout_child_dispatch_ctx_publishes_the_childs_values() -> None:
     from scigent.delegation import spawn
     from scigent.kernel.agent import ScigentAgent
@@ -255,9 +229,9 @@ def test_fanout_child_dispatch_ctx_publishes_the_childs_values() -> None:
 
     class _Child:
         session_id = "CHILD"
-        _skill_scope = None
+        skill_scope = None
 
-        def publish_worker_dispatch_context(self) -> None:
+        def publish_dispatch_context(self) -> None:
             spawn.set_parent_context(parent_session_id=self.session_id, parent_tools=[], cancel_event=cancel)
 
     ctx = spawn._child_dispatch_ctx("CHILD", _Child())
@@ -265,7 +239,7 @@ def test_fanout_child_dispatch_ctx_publishes_the_childs_values() -> None:
     assert parent["parent_session_id"] == "CHILD" and parent["cancel_event"] is cancel
     assert ctx.run(active_session_id.get) == "CHILD"
     assert spawn.resolve_parent_context()["parent_session_id"] == "HOST"  # the host's own ctx untouched
-    # One home: the kernel's per-send publish is the method the fan-out path reuses.
+    # One home: the kernel's per-send publish goes through its own method.
     src = inspect.getsource(ScigentAgent._call_llm)
     assert "self.publish_worker_dispatch_context()" in src and "set_parent_context(" not in src
 

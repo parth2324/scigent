@@ -101,31 +101,20 @@ def cap_cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     from scigent.config import ScigentConfig
 
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
-    return ScigentConfig(capacity_manager=True)
+    return ScigentConfig()
 
 
 def test_bash_shell_weight_and_admission(cap_cfg: Any) -> None:
     from scigent.runtime.capacity import KIND_BASH_SHELL, CapacityManager
 
     mgr = CapacityManager(cap_cfg, probe=_Probe(), clock=lambda: 1000.0)
-    assert mgr.weight_for(KIND_BASH_SHELL) == pytest.approx(mgr.cost.bash_shell * mgr.cost.peak)
+    assert mgr.weight_for(KIND_BASH_SHELL) == pytest.approx(mgr.cost.bash_shell * mgr.costs.snapshot().safety)
     assert mgr.weight_for(KIND_BASH_SHELL) < mgr.ephemeral_weight_mb()
     permit = mgr.admit_bash_shell("shell-1")
     assert permit is not None and permit.kind == KIND_BASH_SHELL
     permit.release()
     mgr.semaphore.set_paused(True)  # red: no new shells, and admission never blocks
     assert mgr.admit_bash_shell("shell-2") is None
-
-
-def test_bash_shell_weight_under_a_fanout_policy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from scigent.config import ScigentConfig
-    from scigent.runtime.capacity import KIND_BASH_SHELL, CapacityManager
-
-    monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
-    mgr = CapacityManager(ScigentConfig(fanout_policy="high"), probe=_Probe(), clock=lambda: 1000.0)
-    assert mgr.policy == "high"
-    safety = mgr.costs.snapshot().safety
-    assert mgr.weight_for(KIND_BASH_SHELL) == pytest.approx(mgr.cost.bash_shell * safety)
 
 
 def test_devd_pressure_listener_sheds_on_red_only(cap_cfg: Any) -> None:
@@ -159,9 +148,9 @@ def test_config_defaults_defer_to_their_owners() -> None:
     from scigent.workspace.step_mode import STEP_LIMITS, step_limits
 
     cfg = ScigentConfig()
-    assert DaemonSettings.from_config(cfg) == DaemonSettings()
+    assert DaemonSettings.from_config(cfg) == DaemonSettings(ram_policy="CUSTOM_FANOUT")
     assert step_limits(0, cfg) == STEP_LIMITS
-    assert cfg.workspace_ram_policy is None
+    assert cfg.workspace_ram_policy == "CUSTOM_FANOUT"
 
 
 def test_config_values_reach_devd_and_step_policy(monkeypatch: pytest.MonkeyPatch) -> None:

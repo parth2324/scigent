@@ -59,7 +59,7 @@ def compression_threshold_tokens(context_window_tokens: int, prefix_est_tokens: 
     the caller sizes it from the assembled system prompt + tools schema), leaving the MESSAGE budget:
         threshold = FRAC*window/slope − prefix_est_tokens
     ``context_window_tokens`` is the turn's working context budget (``config.context_budget_tokens``
-    capped by the model's real window, ``ScigentConfig.context_budget_for_window``), not necessarily the
+    capped by the model's real window, ``ScigentConfig.context_budget``), not necessarily the
     window itself; ``prefix_est_tokens`` ≈ 32K for a
     host agent but varies by persona's tool set (hence computed, not constant). 200K + ~32K prefix -> ~51K.
     """
@@ -769,15 +769,13 @@ def _maybe_fold_loaded_layer(agent: ScigentAgent) -> None:
     the in-memory loaded layer shrinks while the live region ``[boundary:]`` is left untouched.
 
     The summary-of-summaries is **never persisted** — ``session_contexts`` keeps its granular chain on
-    disk; this only compacts the in-memory mirror. Best-effort + host-only (the collapse is an LLM call,
-    like path 2's extract); a child or a failed/empty collapse leaves the loaded layer intact.
+    disk; this only compacts the in-memory mirror. Best-effort (the collapse is an LLM call, like path 2's
+    extract); a failed/empty collapse leaves the loaded layer intact.
 
     Deviation from the spec's "reset _context_boundary_idx to 1": the loaded layer is replaced by a
     role-alternating user->assistant PAIR (boundary -> 2), not a lone message, to keep ``_messages``
     role-alternating — the same invariant ``inject_prior_context`` / ``compress_middle`` rely on.
     """
-    if not agent.bg_review_enabled:
-        return
     boundary = agent._context_boundary_idx
     if boundary <= 0:
         return
@@ -940,14 +938,11 @@ def maybe_compress(agent: ScigentAgent) -> None:
     region = [m for m in agent._messages[start:F] if not is_ledger_message(m)]
     if len(region) < 2:
         return
-    # Findings/facts/summary extraction is host-only (children set bg_review_enabled=False — they must
-    # not write findings/facts). A child over the threshold skips the LLM and takes the deterministic
-    # compress_middle fallback below.
     summary = None
     payload = None
     # Ledger first, summarizer fallback (see the design note at ``ledger_sufficient``): the LLM summary
     # below runs only while the ledger is not yet sufficient on its own — today always.
-    if agent.bg_review_enabled and not ledger_sufficient(_load_ledger_view(agent)):
+    if not ledger_sufficient(_load_ledger_view(agent)):
         budget = summary_budget_chars(agent._compression_threshold_tokens)
         mine_memory = True
         try:

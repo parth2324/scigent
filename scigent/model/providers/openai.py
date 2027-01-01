@@ -1,9 +1,6 @@
 """OpenAI provider — opt-in metered chat.completions, capped to what the subscription path offers.
 
-OPT-IN ONLY: registered with the provider registry but never a default. A text role (e.g. the
-``reviewer``, for a different model family than the worker) reaches it only when the user names it
-in ``config.role_providers`` AND exports its key (``config.openai_key_env``); otherwise the role
-stays on the subscription provider. It declares
+Registered with the provider registry but never a default, and no role selects it. It declares
 :data:`~scigent.model.providers.base.API_TEXT_ROLE_CAPABILITIES`: text roles only (never the worker,
 which the router refuses), no effort knob, no native structured output, and no caller ``extra`` /
 ``tools`` reach the wire. The escalating timeout schedule and message translation are private
@@ -21,6 +18,7 @@ import openai
 from pydantic import ValidationError
 
 from scigent.model.cost import get_model_pricing
+from scigent.model.providers import model_catalog
 from scigent.model.providers.base import (
     API_TEXT_ROLE_CAPABILITIES,
     ProviderCapacityError,
@@ -34,6 +32,7 @@ from scigent.model.providers.base import (
     ToolProgressCallback,
     missing_api_key_problem,
     require_api_key,
+    wire_bare_model,
 )
 
 _PERMANENT_QUOTA_VALUES = frozenset({"insufficient_quota", "credit_balance_exhausted"})
@@ -403,6 +402,7 @@ _OPENAI_RETRYABLE: tuple[type[Exception], ...] = (
 _OPENAI_MODELS: tuple[str, ...] = ("gpt-5.6-sol", "gpt-5.5")
 _OPENAI_CONTEXT_WINDOW = 400_000
 _OPENAI_MAX_OUTPUT_TOKENS = 128_000
+_NON_CHAT_MARKERS = ("embed", "tts", "whisper", "dall-e", "image", "moderation", "audio", "realtime", "transcribe")
 
 
 class OpenAIProvider(ProviderClient):
@@ -434,9 +434,34 @@ class OpenAIProvider(ProviderClient):
     def _resolve_key(self) -> str:
         return self._api_key or require_api_key(self._key_env, provider=self.name)
 
-    # ---- provider contract: vocabulary (subclasses override) ----
+    # ---- provider contract: vocabulary (subclasses set ``static_models``) ----
+    static_models: tuple[str, ...] = _OPENAI_MODELS
+
     def list_models(self) -> tuple[str, ...]:
-        return _OPENAI_MODELS
+        if self.check_auth() is not None:
+            return self.static_models
+        return model_catalog.listed_models(self._models_key(), self._fetch_models) or self.static_models
+
+    def default_model(self) -> str:
+        return self.static_models[0]
+
+    def accepts_model(self, model: str) -> bool:
+        bare = wire_bare_model(model)
+        return bare in self.static_models or bare in model_catalog.listed_models(self._models_key())
+
+    def _models_key(self) -> str:
+        """The process cache key of this provider's ``/models`` list."""
+        return f"{self.name}:{getattr(self, '_base_url', None) or ''}"
+
+    def _fetch_models(self) -> list[str]:
+        """The chat ids ``GET /models`` lists in a ``static_models`` family, the static ones first."""
+        families = {m.split("-")[0] for m in self.static_models}
+        ids = [
+            m.id
+            for m in self._ensure_client().models.list()
+            if m.id.split("-")[0] in families and not any(marker in m.id for marker in _NON_CHAT_MARKERS)
+        ]
+        return [m for m in self.static_models if m in ids] + [m for m in ids if m not in self.static_models]
 
     def max_output_tokens(self, model: str) -> int | None:
         return _OPENAI_MAX_OUTPUT_TOKENS

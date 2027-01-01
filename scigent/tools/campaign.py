@@ -140,8 +140,8 @@ def launch_campaign(
             #
             # This branch was written for PRE-spawn refusals, where there is no child and no spend, so
             # it hardcoded ``child_session_id=None, cost_usd=None``. Routing POST-spawn stops through it
-            # made both wrong: ``_delegation_stop`` runs at the loop head of EVERY iteration, so a child
-            # can burn paid iterations and then stop, and dropping its cost here also drops it from
+            # made both wrong: a child can burn paid iterations and then stop, and dropping its cost
+            # here also drops it from
             # ``total_cost`` (the accumulate below is never reached), from the returned
             # ``total_cost_usd`` and from ``status_campaign``'s sum — while the child id is the
             # operator's only handle on what stopped. Both are carried through when present; a

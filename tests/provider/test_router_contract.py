@@ -259,6 +259,16 @@ def test_claude_code_strips_a_metered_key_from_worker_options() -> None:
     assert _strip_worker_api_key(opts).env == {"ANTHROPIC_API_KEY": "", "PATH": "p"}
 
 
+def test_claude_code_keeps_the_key_under_api_key_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from scigent.model.providers.claude_code import _strip_worker_api_key
+
+    monkeypatch.setenv("SCIGENT_CLAUDE_CLI_AUTH", "api_key")
+    opts = SimpleNamespace(env={"ANTHROPIC_API_KEY": "sk-x"})
+    assert _strip_worker_api_key(opts).env == {"ANTHROPIC_API_KEY": "sk-x"}
+
+
 class _EnvelopeProvider(FakeProvider):
     """Returns one reply envelope on every send."""
 

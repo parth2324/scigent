@@ -297,7 +297,7 @@ stricter evidence, integrity, provenance, statistics, and `soul.md` rule.
 - `code_dev` — Code-development persona for code sessions. Navigates a codebase by region ids, edits through the shared edit buffer, runs builds and tests in the barrier-ordered shell, and reports what changed and how it was verified. Its tool set and active directory are its authorization boundary.
 - `librarian` — Literature librarian. Searches OpenAlex, Crossref, arXiv, Europe PMC and Wikipedia through the Scigent crawler (gather_*), gathers full text into a corpus, and reads only the documents its own gather jobs downloaded (gather_read: outline first, then the sections it needs). Returns a typed, citation-grounded result. It cannot open local files or directories — route those to `analyst`. Read-only — its tool set is its authorization boundary.
 
-- `reviewer` — Independent reviewer, separate from the worker's context. Owns two rubrics: the pre-execution plan rubric (entry gate — catches methodology errors in a consequential tool call before it runs) and the computational-analysis completion rubric (audits a finished analysis's INTERNAL discipline — model outputs labeled as predictions, numbers carrying their stated confidence, required reporting descriptors present, no causal or out-of-scope over-reach — on the text it presents, without the raw artifact bundle, which is the exit gate's job). Pure text dialog — no tool calls.
+- `reviewer` — Independent reviewer, separate from the worker's context. Owns the pre-execution plan rubric (entry gate — catches methodology errors in a consequential tool call before it runs). Pure text dialog — no tool calls.
 
 
 ## L8 — Project context

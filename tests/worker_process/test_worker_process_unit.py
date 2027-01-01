@@ -1,4 +1,4 @@
-"""worker_process without a CLI: kill switch, fingerprint, binding generations, callback queue."""
+"""worker_process without a CLI: fingerprint, binding generations, callback queue."""
 
 from __future__ import annotations
 
@@ -6,21 +6,9 @@ import asyncio
 import contextvars
 import threading
 
-import pytest
 from claude_agent_sdk import AssistantMessage, PermissionResultDeny, ToolPermissionContext, ToolUseBlock
 
 from scigent.model.providers import worker_process as wp
-
-
-def test_kill_switch_defaults_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(wp.PERSISTENT_SESSIONS_ENV, raising=False)
-    assert wp.persistent_sessions_enabled() is False
-    for on in ("1", "true", "YES", " on "):
-        monkeypatch.setenv(wp.PERSISTENT_SESSIONS_ENV, on)
-        assert wp.persistent_sessions_enabled() is True
-    for off in ("0", "", "false", "no"):
-        monkeypatch.setenv(wp.PERSISTENT_SESSIONS_ENV, off)
-        assert wp.persistent_sessions_enabled() is False
 
 
 def test_null_capacity_satisfies_protocol() -> None:

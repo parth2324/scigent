@@ -2,7 +2,7 @@
 
 Layer -1 (research-brief readiness) and the memo-governed brief substitution are gone. Removing a
 deny source must not open an allow path: every surviving layer still denies what it denied before.
-Also pins the delegation-brief seam (``build_child_tool_gate(brief_text=...)``), which is a different
+Also pins the delegation-brief seam (``ChildSpec.tool_gate(brief_text=...)``), which is a different
 concept from the removed research brief and must keep threading the child's task text to Layer 2.
 """
 
@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from scigent.kernel import gates
-from scigent.kernel.gates import ReviewedPlan, ToolGate, build_child_tool_gate
+from scigent.kernel.gates import ReviewedPlan, ToolGate
 
 
 def _red_review(plan_text: str, tool_name: str = "") -> ReviewedPlan:
@@ -65,37 +65,27 @@ def test_no_brief_readiness_seam_survives() -> None:
     assert typing.get_args(typing.get_type_hints(gates.OpenAsk)["origin"]) == ("activity",)
 
 
-class _ChildAgent:
-    """Stands in for ``ScigentAgent.headless_tool_gate``: builds the child's gate from the turn fields."""
+def test_child_gate_threads_the_delegation_brief_into_the_reviewer_packet(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
 
-    def __init__(self, reviewer: Any) -> None:
-        self.reviewer = reviewer
-        self.calls: list[dict[str, Any]] = []
+    from scigent.delegation.child_spec import ChildSpec
 
-    def headless_tool_gate(self, *, user_request: str, user_message_id: int | None, unattended: bool) -> ToolGate:
-        self.calls.append({"user_request": user_request, "user_message_id": user_message_id, "unattended": unattended})
-        return ToolGate(
-            consequential=set(),
-            expensive={"probe"},
-            reviewer=self.reviewer,
-            reviewer_enabled=True,
-            user_request=user_request,
-            user_message_id=user_message_id,
-            unattended=unattended,
-        )
-
-
-def test_child_gate_threads_the_delegation_brief_into_the_reviewer_packet() -> None:
     seen: list[str] = []
 
-    def reviewer(plan_text: str, tool_name: str = "") -> ReviewedPlan:
+    def reviewer(plan_text: str, *, router: Any, user_request: str, tool_name: str = "") -> ReviewedPlan:
         seen.append(plan_text)
         return ReviewedPlan(verdict="green", issues=[], suggested_revisions="", rationale="ok", original_plan=plan_text)
 
-    agent = _ChildAgent(reviewer)
+    monkeypatch.setattr(gates, "review_plan_with_llm", reviewer)
+    config = SimpleNamespace(reviewer_enabled=True, max_revise_rounds=3)
+    child = ChildSpec(
+        config=config, state_db=None, session_id="child", parent_session_id="host", agent_id="delegated_worker",
+        manifest=None, tools=[SimpleNamespace(name="probe", compute_class="remote")], brief_prefix="",
+        access=None, user_id="local", project_id="default", user_id_int=1, worker_model_override=None,
+    )  # fmt: skip
+    child.router = object()
     brief = "Measure the dose response of trametinib in the KRAS-mutant lines and return the EC50s."
-    gate = build_child_tool_gate(agent, brief_text=brief, brief_row_id=7)
-    assert agent.calls == [{"user_request": brief, "user_message_id": 7, "unattended": True}]
+    gate = child.tool_gate(brief_text=brief, brief_row_id=7)
     decision = gate.decide("probe", {"x": 1})
     assert decision.allow is True
     (packet,) = seen

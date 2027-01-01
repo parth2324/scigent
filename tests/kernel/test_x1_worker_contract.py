@@ -97,10 +97,9 @@ def _shell(contract: WorkerContract, router: Any = None, **cfg: Any) -> ScigentA
     agent = ScigentAgent.__new__(ScigentAgent)
     agent._worker_contract = contract
     agent.router = router or _Router(_Provider())
-    agent.config = SimpleNamespace(max_tokens_per_call=8192, context_window_tokens=200_000, **cfg)
+    agent.config = SimpleNamespace(max_tokens_per_call=8192, **cfg)
     agent._turn_worker_runtime = None
     agent._turn_runtime_active = False
-    agent._worker_model_override = None
     agent.session_home = Path("C:/work/session")
     return agent
 
@@ -127,8 +126,9 @@ def test_runtime_controls_follow_the_provider_vocabulary() -> None:
     assert _shell(WorkerContract(list_models=lambda: ("m-1",)))._worker_serves_runtime_controls() is True
 
 
-def test_runtime_controls_off_keeps_the_configured_window() -> None:
-    agent = _shell(WorkerContract())
+def test_runtime_controls_off_keeps_the_configured_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_mod, "context_window_tokens_for_model", lambda model, config: 200_000)
+    agent = _shell(WorkerContract(), worker_model="m-1", context_budget=lambda window: window)
     agent._snapshot_worker_runtime(activate=True)
     assert agent._turn_worker_runtime is None
     assert agent._turn_context_window_tokens == 200_000

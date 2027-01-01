@@ -1,7 +1,7 @@
 """RAM governor (throttling plan layer A): fan-out policy, measured costs, tree admission, park order.
 
-The pieces the :class:`scigent.runtime.capacity.CapacityManager` composes when a fan-out policy is
-set (``SCIGENT_FANOUT_POLICY``):
+The pieces the :class:`scigent.runtime.capacity.CapacityManager` composes under the fan-out policy
+(``SCIGENT_FANOUT_POLICY``, default ``custom``):
 
 * **Policy.** ``high`` (HIGH_FANOUT) keeps :data:`HIGH_FANOUT_RESERVE_MB` (256 MB) free; ``custom``
   (CUSTOM_FANOUT) keeps ``SCIGENT_FANOUT_RESERVE_GB`` free (default 2); ``none`` (NO_FANOUT) keeps
@@ -53,8 +53,9 @@ _POLICY_ALIASES: dict[str, FanoutPolicy] = {
     "none": "none",
     "no_fanout": "none",
 }
-#: Values accepted by ``SCIGENT_FANOUT_POLICY`` (blank = no policy: today's behaviour).
+#: Values accepted by ``SCIGENT_FANOUT_POLICY`` (blank = :data:`DEFAULT_POLICY`).
 FANOUT_POLICY_CHOICES = tuple(_POLICY_ALIASES)
+DEFAULT_POLICY: FanoutPolicy = CUSTOM_FANOUT
 
 #: HIGH_FANOUT keeps this much RAM free; it is also the hard-kill floor for every policy.
 HIGH_FANOUT_RESERVE_MB = 256.0
@@ -83,19 +84,19 @@ _MAX_OBS_MB = 32768.0
 _MB = 1024 * 1024
 
 
-def parse_fanout_policy(raw: str | None) -> FanoutPolicy | None:
-    """``high|custom|none`` (or the owner names ``HIGH_FANOUT`` ...), case-insensitive; blank → None.
+def parse_fanout_policy(raw: str | None) -> FanoutPolicy:
+    """``high|custom|none`` (or the owner names ``HIGH_FANOUT`` ...), case-insensitive; blank → ``custom``.
 
     Raises ``ValueError`` on anything else (an operator knob: reject, never default)."""
     text = (raw or "").strip().lower()
     if not text:
-        return None
+        return DEFAULT_POLICY
     try:
         return _POLICY_ALIASES[text]
     except KeyError:
         raise ValueError(
-            f"fanout_policy={raw!r} is not supported; use one of {FANOUT_POLICY_CHOICES} or leave it blank "
-            "(env SCIGENT_FANOUT_POLICY)."
+            f"fanout_policy={raw!r} is not supported; use one of {FANOUT_POLICY_CHOICES} "
+            "(env SCIGENT_FANOUT_POLICY, default custom)."
         ) from None
 
 
@@ -157,20 +158,17 @@ class MeasuredCosts:
         """The measured costs in :class:`CostModel` form, so :func:`compute_caps` can plan with them.
 
         ``peak`` carries the safety factor: ``fanout_mb(n) = (B + n·child)·safety``, ``h_hw`` is the
-        host charge and ``ephemeral_mb`` the one-shot CLI charge."""
+        host charge."""
         from scigent.runtime.capacity import CostModel
 
         child = self.mb(KIND_CHILD)
         return CostModel(
-            h_idle=self.mb(KIND_HOST),
             h_hw=self.charge(KIND_HOST),
             b_a=self.mb(KIND_FANOUT),
             b_b=0.0,
             c_first=child,
             c_each=child,
             peak=self.safety,
-            core=0.0,
-            pg=0.0,
             planning_j_mb=0.0,
         )
 
@@ -283,14 +281,13 @@ def compute_policy_caps(
     cores: int,
     cli_mb: float,
     costs: MeasuredCosts,
-    profile: str,
     overrides: CapOverrides | None = None,
 ) -> Caps:
     """Caps under a fan-out policy. Pure: same (policy, snapshot, costs), same caps.
 
     ``cli_budget = ours_cli + avail − reserve`` clamped to at least one host charge (an operator's
     ``cli_memory_budget_mb`` still wins). NO_FANOUT plans one child per fan-out (the tree gate makes
-    it one active child per tree). The profile supplies only internal defaults (N target, TTLs)."""
+    it one active child per tree)."""
     from scigent.runtime.capacity import CapOverrides, compute_caps
 
     ov = overrides or CapOverrides()
@@ -302,22 +299,16 @@ def compute_policy_caps(
     children = ov.max_children_per_fanout
     if policy == "none" and children is None:
         children = 1
-    planned = replace(
-        ov,
-        cli_memory_budget_mb=math.floor(cli_budget),
-        memory_reserve_mb=round(reserve_mb),
-        max_children_per_fanout=children,
-        capacity_appetite_pct=None,
-    )
-    caps = compute_caps(
+    return compute_caps(
+        policy=policy,
         total_mb=total_mb,
         avail_mb=avail_mb,
         cores=cores,
-        profile=profile,
+        reserve_mb=float(reserve_mb),
+        cli_budget_mb=float(math.floor(cli_budget)),
         cost=costs.cost_model(),
-        overrides=planned,
+        overrides=replace(ov, max_children_per_fanout=children),
     )
-    return replace(caps, reserve_mb=float(reserve_mb), policy=policy)
 
 
 # ---------- delegation tree ----------

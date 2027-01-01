@@ -105,14 +105,6 @@ def test_in_host_definitions_are_snapshotted_per_host_process(monkeypatch: pytes
     assert again is not first and calls == ["h", "h"]
 
 
-def test_apply_in_host_options_is_inert_with_flags_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SCIGENT_FANOUT_SINGLE", raising=False)
-    monkeypatch.setattr(cc, "_in_host_definitions", lambda *a, **k: pytest.fail("definitions built with flags off"))
-    options = SimpleNamespace(tools=["Read"], disallowed_tools=["Agent"], env={}, agents=None)
-    assert cc._apply_in_host_options(options, "h") == (None, [], ())
-    assert options.tools == ["Read"] and options.agents is None and options.disallowed_tools == ["Agent"]
-
-
 def test_a_swept_router_never_detaches_its_successor(live_session: Any) -> None:
     old, new = object(), object()
     live_session.agent_router = new

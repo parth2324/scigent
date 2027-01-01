@@ -47,8 +47,8 @@ def fixed_owned(cli_mb: float = 0.0, observations: tuple[rg.ProcessObservation, 
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB", "SCIGENT_CAPACITY_MANAGER",
-                 "SCIGENT_MEMORY_RESERVE_MB", "SCIGENT_CLI_MEMORY_BUDGET_MB", "SCIGENT_MAX_CHILDREN_PER_FANOUT"):  # fmt: skip
+    for name in ("SCIGENT_FANOUT_POLICY", "SCIGENT_FANOUT_RESERVE_GB", "SCIGENT_CLI_MEMORY_BUDGET_MB",
+                 "SCIGENT_MAX_CHILDREN_PER_FANOUT"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
 
@@ -73,12 +73,12 @@ def manager(policy: str, *, probe: FakeProbe | None = None, clock: FakeClock | N
         ("Custom_Fanout", "custom"),
         ("none", "none"),
         ("no_fanout", "none"),
-        ("", None),
-        ("  ", None),
-        (None, None),
+        ("", "custom"),
+        ("  ", "custom"),
+        (None, "custom"),
     ],  # fmt: skip
 )
-def test_parse_policy(raw: str | None, want: str | None) -> None:
+def test_parse_policy(raw: str | None, want: str) -> None:
     assert rg.parse_fanout_policy(raw) == want
 
 
@@ -94,17 +94,12 @@ def test_policy_reserve() -> None:
     assert rg.policy_reserve_mb("none", 1) == 1024.0
 
 
-def test_config_policy_turns_manager_on_and_kill_switch_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert ScigentConfig().capacity_manager is False
-    assert ScigentConfig().fanout_policy == "" and ScigentConfig().fanout_reserve_gb == 2.0
-    assert ScigentConfig(fanout_policy="high").capacity_manager is True
-    assert ScigentConfig(fanout_policy="high", capacity_manager=False).capacity_manager is False
-    monkeypatch.setenv("SCIGENT_FANOUT_POLICY", "custom")
+def test_config_policy_defaults_to_custom(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ScigentConfig().fanout_policy == "custom" and ScigentConfig().fanout_reserve_gb == 2.0
+    monkeypatch.setenv("SCIGENT_FANOUT_POLICY", "none")
     monkeypatch.setenv("SCIGENT_FANOUT_RESERVE_GB", "3")
     cfg = ScigentConfig.from_env()
-    assert (cfg.capacity_manager, cfg.fanout_policy, cfg.fanout_reserve_gb) == (True, "custom", 3.0)
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", "0")
-    assert ScigentConfig.from_env().capacity_manager is False
+    assert (cfg.fanout_policy, cfg.fanout_reserve_gb) == ("none", 3.0)
 
 
 def test_config_rejects_bad_policy_and_reserve(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,7 +127,6 @@ def _caps(
         cores=8,
         cli_mb=cli_mb,
         costs=costs or rg.MeasuredCosts(),
-        profile="desktop",
     )
 
 
@@ -299,21 +293,20 @@ def test_park_order_is_bottom_up_and_victim_is_newest_first_level_subtree() -> N
 
 def test_manager_policy_mode_uses_measured_weights() -> None:
     mgr = manager("custom")
-    assert mgr.enabled and mgr.policy == "custom" and mgr.caps.policy == "custom"
+    assert mgr.policy == "custom" and mgr.caps.policy == "custom"
     assert mgr.caps.reserve_mb == 2048
     assert mgr.host_weight_mb() == pytest.approx(300 * 1.15)
     assert mgr.ephemeral_weight_mb() == pytest.approx(300 * 1.15)
-    assert mgr.in_host_subagent_weight_mb(first=True) == pytest.approx(13 * 1.15)
+    assert mgr.in_host_subagent_weight_mb() == pytest.approx(13 * 1.15)
     assert mgr.fanout_weight_mb(4) == pytest.approx((300 + 4 * 13) * 1.15)
     g = mgr.gauges()
     assert g["policy"] == "custom" and g["measured_cost_mb"][rg.KIND_HOST] == 300.0
 
 
-def test_manager_without_policy_keeps_profile_behaviour(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    mgr = CapacityManager(ScigentConfig(capacity_manager=True), probe=FakeProbe(), clock=FakeClock())
-    assert mgr.policy is None and mgr.caps.policy is None
-    assert mgr.host_weight_mb() == mgr.cost.h_hw
-    assert mgr.semaphore.capacity_mb == 4065  # the profile number pinned in test_manager.py
+def test_manager_default_policy_is_custom() -> None:
+    mgr = CapacityManager(ScigentConfig(), probe=FakeProbe(), clock=FakeClock(), owned_sampler=fixed_owned())
+    assert mgr.policy == "custom" and mgr.caps.reserve_mb == 2048
+    assert mgr.semaphore.capacity_mb == 8 * GB - 2048
 
 
 def test_refresh_costs_folds_sources_into_ewma() -> None:
@@ -391,18 +384,6 @@ def test_hard_floor_parks_at_once_then_kills_after_grace() -> None:
     probe.avail = 4 * GB
     mgr.sample_pressure()
     assert mgr._floor_parked_at is None  # episode over
-
-
-def test_profile_mode_sustained_red_still_kills() -> None:
-    probe, clock = FakeProbe(), FakeClock()
-    mgr = CapacityManager(ScigentConfig(capacity_manager=True), probe=probe, clock=clock)
-    kills: list[int] = []
-    parks: list[rg.ParkRequest] = []
-    mgr.add_sustained_red_listener(lambda: kills.append(1))
-    mgr.add_park_listener(parks.append)
-    mgr.tree.try_admit("A", "R")
-    _drive_red(mgr, probe, clock, avail_mb=1000)
-    assert kills == [1] and parks == []
 
 
 def test_admit_child_no_fanout_and_release() -> None:

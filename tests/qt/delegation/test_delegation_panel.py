@@ -159,9 +159,10 @@ def test_seeded_fanout_tree_shape_and_summary(qtbot, hub, fake_core, shot) -> No
     assert failed.siblingAtColumn(COL_COST).data() == "$0.21"
     assert failed.siblingAtColumn(COL_PROGRESS).data() == "5/12"
     assert panel.tree.isExpanded(group) and panel.tree.isExpanded(hif)
-    # selecting a failed child enables resume, not stop
+    # selecting a failed child enables open, not stop; there is no resume anywhere
     panel.select_child(failed.data(ChildRole).id)
-    assert panel.act_resume.isEnabled() and not panel.act_stop.isEnabled() and panel.act_open.isEnabled()
+    assert not panel.act_stop.isEnabled() and panel.act_open.isEnabled()
+    assert not hasattr(panel, "act_resume") and "resume" not in panel.buttons
     shot(panel, "delegation_seeded_fanout")
 
 
@@ -202,7 +203,7 @@ def test_live_fanout_streams_into_tree(qtbot, hub, fake_core_factory, shot) -> N
     shot(panel, "delegation_live_fanout_done")
 
 
-def test_stop_then_resume_a_running_child(qtbot, hub, fake_core_factory) -> None:
+def test_stop_a_running_child(qtbot, hub, fake_core_factory) -> None:
     # children live for seconds, so Stop lands before they finish even on a loaded machine
     core = fake_core_factory(delay_scale=4.0)
     panel = _make_panel(qtbot, core, hub, "sess_blank")
@@ -218,10 +219,7 @@ def test_stop_then_resume_a_running_child(qtbot, hub, fake_core_factory) -> None
     assert panel.model.index_for(target.id).siblingAtColumn(COL_STATUS).data() == "Stopping…"
     qtbot.waitUntil(lambda: panel.model.child(target.id).status == "stopped", timeout=10000)
     assert ("stop_child", (target.id,)) in core.calls
-    qtbot.waitUntil(lambda: panel.act_resume.isEnabled(), timeout=2000)
-    panel.act_resume.trigger()
-    qtbot.waitUntil(lambda: panel.model.child(target.id).status == "running", timeout=10000)
-    assert ("resume_child", (target.id,)) in core.calls
+    qtbot.waitUntil(lambda: not panel.act_stop.isEnabled(), timeout=2000)
     core.interrupt("sess_blank")  # tear the rest down quickly
 
 
@@ -272,7 +270,8 @@ def test_open_transcript_tab_from_tree_and_live_updates(qtbot, hub, fake_core_fa
     tab.stop()
     qtbot.waitUntil(lambda: tab.summary is not None and tab.summary.status == "stopped", timeout=10000)
     qtbot.waitUntil(lambda: any(isinstance(view.item(i), SystemNotice) for i in view.item_ids()), timeout=3000)
-    assert tab.resume_btn.isVisible() and tab.resume_btn.isEnabled()
+    assert not tab.stop_btn.isVisible() and not hasattr(tab, "resume_btn")
+    assert not tab.relay_input.isEnabled() and not tab.relay_btn.isEnabled()
     assert "Stopped" in tab.detail.text()
     center.close_current()
     # the last item closed: no empty pane is left behind, the chat fills the pane again
@@ -292,7 +291,7 @@ def test_open_child_from_elsewhere_looks_up_summary(qtbot, hub, fake_core, shot)
     qtbot.waitUntil(lambda: tab.summary is not None, timeout=2000)
     qtbot.waitUntil(lambda: len(tab.view.item_ids()) >= 2, timeout=2000)
     assert tab.title.text() == child.title and "Failed" in tab.detail.text()
-    assert tab.resume_btn.isEnabled() and not tab.stop_btn.isVisible()
+    assert not tab.stop_btn.isVisible() and not tab.relay_btn.isEnabled()
     assert titles == [child.title]  # the chat-pane tab retitles from the child id to its title
     shot(tab, "delegation_transcript_seeded_failed")
 

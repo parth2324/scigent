@@ -164,7 +164,7 @@ def notify_child_spawned(child_session_id: str, parent_session_id: str, persona:
     caller already evaluated ``child_session_id``, so the "evaluate NOTHING new" rule this module
     exists to honour (:func:`child_streams_enabled`) cannot be enforced from inside. Gate the call on
     :func:`child_spawn_hook_registered` and read the id with ``getattr(..., None)`` — see the call
-    site in ``spawn._run_one_brief``. An earlier cut of this hook passed ``child.session_id``
+    site in ``spawn._mint_child``. An earlier cut of this hook passed ``child.session_id``
     unguarded and silently reintroduced the exact AttributeError that broke CI for
     ``child_stream_callbacks``; the review that caught it is why this paragraph exists.
 

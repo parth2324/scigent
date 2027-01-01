@@ -13,10 +13,10 @@ semantic_description: >
   empty result (``ok`` only means the read itself succeeded). The [background task …] block folds only a
   brief one-line gist + child_session_id handle (not the full result), so call this to expand it into the
   complete synthesis once the user wants it — or to recover a result whose live delivery was missed.
-  A stopped child with retrievable partial work is ready with status:"stopped", resumable:false,
+  A stopped child with retrievable partial work is ready with status:"stopped",
   complete:false, partial:true, a stop_reason, and its preserved partial text; it is not a successful
   final synthesis. Read-only; only your own delegations are accessible. Returns
-  {ok, child_session_id, persona, status, ready, exit_reason, text, resumable?, complete?, partial?,
+  {ok, child_session_id, persona, status, ready, exit_reason, text, complete?, partial?,
   stop_reason?, partial_result?, note?}.
 used_for:
   - reading the full synthesis of a background delegate_task after the host narrated only the brief gist
@@ -28,7 +28,7 @@ not_used_for:
 examples:
   - input:
       child_session_id: "c1a2b3..."
-    output: "{ok, child_session_id, persona, status, ready, exit_reason, text, resumable?, complete?, partial?, stop_reason?, partial_result?, note?}"
+    output: "{ok, child_session_id, persona, status, ready, exit_reason, text, complete?, partial?, stop_reason?, partial_result?, note?}"
     context: "Host pulling the full synthesis of a finished background librarian (ready:true)"
 latency_ms: 50
 compute_class: local

@@ -3,7 +3,7 @@
 The suite has no Postgres, so a real ``ScigentAgent(...)`` cannot be constructed. The system-prompt
 path reads a small, fixed attribute set off ``self``; :func:`make_prompt_agent` builds an instance via
 ``ScigentAgent.__new__`` and sets exactly that set, with the SAME derivations ``__init__`` and
-``spawn._run_one_brief`` use (bounded persona manifest, persona tool resolution, role/persona tool
+the delegation scope resolver use (bounded persona manifest, persona tool resolution, role/persona tool
 narrowing, ``SkillScope``). Every other input is a fixed sentinel so captures are deterministic.
 
 Used by the golden refactor guard (``test_golden_prompts.py``), the A15 structural test, and the
@@ -64,7 +64,7 @@ def make_prompt_agent(
     from scigent.skills.scope import SkillScope, UnscopedPolicy
 
     agent = ScigentAgent.__new__(ScigentAgent)
-    access = resolve_access_context(config)
+    access = resolve_access_context()
     agent.config = config
     agent.state_db = _FakeStateDB()
     agent.profile = SimpleNamespace(user_id="local", project_id="default", user_id_int=user_id_int)
@@ -83,7 +83,10 @@ def make_prompt_agent(
     agent.parent_session_id = None
     agent._cached_system_prompt = None
     agent._cached_system_prompt_split = None
-    agent._turn_context_window_tokens = config.context_window_tokens
+    from scigent.model.runtime_controls import context_window_tokens_for_model
+
+    agent._turn_context_window_tokens = context_window_tokens_for_model(config.worker_model, config)
+    agent._turn_context_budget_tokens = config.context_budget(agent._turn_context_window_tokens)
     agent._tools_schema_tokens = 0
     # The shipped worker provider's prompt-composition hook (X1 WorkerContract).
     from scigent.kernel.agent import WorkerContract
@@ -93,24 +96,6 @@ def make_prompt_agent(
     return agent
 
 
-def legacy_child_brief(parent_session_id: str, advisory: str | None) -> str:
-    """Frozen copy of the PRE-wave-2 inline brief in ``spawn._run_one_brief`` (test oracle only).
-
-    Used to prove ``agent_defs.compose_child_brief`` is byte-identical to the inline text until
-    workstream D switches ``spawn.py`` to call it.
-    """
-    child_brief = (
-        f"You are a delegated worker spawned by parent session {parent_session_id}. "
-        f"Your sole task is below. "
-        f"Be concise — return a structured result "
-        f"with key findings, numbers, and any artifact paths. Don't ask clarifying "
-        f"questions; do your best with the brief as given."
-    )
-    if advisory:
-        child_brief = f"{child_brief}\n\n{advisory}"
-    return child_brief
-
-
 def make_child_agent(
     config: Any,
     persona: str,
@@ -118,7 +103,7 @@ def make_child_agent(
     parent_session_id: str = FAKE_PARENT_SESSION_ID,
     advisory: str | None = None,
 ) -> Any:
-    """A legacy delegated child as ``_run_one_brief`` builds it (``persona=""`` = ad-hoc worker).
+    """A kernel-built reference child for ``persona`` (``persona=""`` = ad-hoc worker).
 
     Same manifest derivation as ``_resolve_child_scope`` (bounded persona manifest / ad-hoc synthetic
     manifest). Tool availability is deployment-dependent (credentials, optional imports), so the
@@ -126,6 +111,7 @@ def make_child_agent(
     except the advisory paragraph of L8, which is passed in.
     """
     from scigent.agents.registry import get_agents_registry
+    from scigent.delegation.agent_defs import compose_child_brief
     from scigent.delegation.spawn import _adhoc_child_manifest, _bounded_persona_manifest
 
     if persona:
@@ -139,7 +125,7 @@ def make_child_agent(
         active_agent_id=agent_id,
         manifest=manifest,
         tool_names=(),
-        system_prompt_extras=legacy_child_brief(parent_session_id, advisory),
+        system_prompt_extras=compose_child_brief(parent_session_id, advisory=advisory),
     )
 
 

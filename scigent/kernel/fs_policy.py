@@ -79,7 +79,7 @@ def _is_within(child: Path, parent: Path) -> bool:
 
 # Scigent's own authorization and config state under SCIGENT_HOME: persona and tool manifests (home,
 # per-user and per-project), the role marker, quarantine and the home env file. Skill roots stay writable.
-_STATE_NAMES = frozenset({"agents", "tools", "role", "quarantine", ".env"})
+_STATE_NAMES = frozenset({"agents", "tools", "quarantine", ".env"})
 
 
 # The environment the state roots come from; they are re-resolved only when one of these changes.
@@ -122,8 +122,8 @@ def deny_keys() -> tuple[str, ...]:
 
 def is_scigent_state_path(path: str | os.PathLike[str], *, real: str | None = None) -> bool:
     """True if ``path`` (realpath-resolved, or ``real`` when the caller already resolved it) is Scigent's own
-    authorization state: the settings folder (``permissions.json``, autonomy settings) or a manifest, role or
-    quarantine root under SCIGENT_HOME."""
+    authorization state: the settings folder (``permissions.json``, autonomy settings) or a manifest or
+    quarantine root directly under SCIGENT_HOME."""
     settings, home = _state_keys()
     key = os.path.normcase(os.path.realpath(path) if real is None else real)
     if _key_within(key, settings):
@@ -131,12 +131,7 @@ def is_scigent_state_path(path: str | os.PathLike[str], *, real: str | None = No
     if key == home or not _key_within(key, home):
         return False
     parts = [p for p in re.split(r"[\\/]+", key[len(home.rstrip(os.sep)) :]) if p]
-    if parts[0] in _STATE_NAMES:
-        return True
-    if len(parts) < 3 or parts[0] != "users":
-        return False
-    manifests = ("agents", "tools")
-    return parts[2] in manifests or (len(parts) > 4 and parts[2] == "projects" and parts[4] in manifests)
+    return parts[0] in _STATE_NAMES
 
 
 def is_protected_write_path(path: str | os.PathLike[str], *, real: str | None = None) -> bool:

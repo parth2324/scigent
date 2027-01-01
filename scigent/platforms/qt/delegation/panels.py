@@ -1,7 +1,7 @@
 """Registers the delegation panel and viewer kind (imported by ``panels.load_builtin_panels``).
 
 * ``subagents`` (panel) — activity strip + children / fan-out GRAPH growing to the right (or the List
-  view, the tree) with stop / resume / open. On demand: the chat shows a one-line status
+  view, the tree) with stop / open. On demand: the chat shows a one-line status
   (``status_line.DelegationStatusLine``, fed by ``activityChanged``) that opens it; the drawer is never
   opened automatically. The shell hosts it in the side drawer's "Subagents" tab.
 * ``subagent`` (item kind) — an opened child transcript (``hub.openChildRequested``) is a TAB of the chat

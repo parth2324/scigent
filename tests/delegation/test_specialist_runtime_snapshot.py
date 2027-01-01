@@ -67,7 +67,9 @@ def test_an_explicit_root_selection_wins_over_the_persona() -> None:
 
 
 def test_the_snapshot_authors_no_model_id_and_has_no_backend_gate() -> None:
-    source = inspect.getsource(spawn._specialist_runtime_snapshot) + inspect.getsource(spawn._construct_child_agent)
+    from scigent.delegation.child_spec import ChildSpec
+
+    source = inspect.getsource(spawn._specialist_runtime_snapshot) + inspect.getsource(ChildSpec)
     for literal in ("deepseek", "grok", "claude-", "worker_backend"):
         assert literal not in source
     assert not hasattr(spawn, "_SEARCH_PERSONA_RUNTIME_IDS")

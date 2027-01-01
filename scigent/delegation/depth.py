@@ -3,7 +3,7 @@
 Children may have children at any depth, bounded only by ``ScigentConfig.max_delegation_depth``. A
 host is depth 0; its delegates are depth 1, theirs depth 2, and so on. The same number governs:
 
-* legacy kernel children (``spawn._run_one_brief``; the ``_depth_var`` ContextVar is the runtime copy),
+* the delegating call's Context (``spawn._depth_var`` is the runtime copy),
 * fan-out children in process B (the gate's ``ChildGateEntry.depth`` and the child's dispatch Context),
 * CLI in-process subagents (``CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH``, :func:`cli_spawn_depth_env`).
 
@@ -167,7 +167,7 @@ def depth_refusal(depth: int, config: Any = None) -> dict[str, Any] | None:
 
 def usage_refusal() -> dict[str, Any] | None:
     """``None`` while the usage governor admits new children; else the refusal (soft / hard: no new
-    children, plan B.2). Every spawn substrate asks this, the legacy rail included. Never blocks; a
+    children, plan B.2). Both placements ask this. Never blocks; a
     probe fault admits."""
     try:
         from scigent.runtime import usage_governor

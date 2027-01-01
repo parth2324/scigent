@@ -253,13 +253,13 @@ def _agent_shell(*, threshold: int) -> ScigentAgent:
     agent.session_id = "sess-kr1"
     agent.state_db = _FakeDB()
     agent.router = object()
-    agent.bg_review_enabled = False  # a delegate child: no LLM summary, straight to compress_middle
-    agent.config = SimpleNamespace(impossible_limit_ratio=0.30, context_window_tokens=10**9)
+    agent.config = SimpleNamespace(impossible_limit_ratio=0.30)
     agent.callbacks = SimpleNamespace(on_status=None)
     agent.profile = SimpleNamespace(user_id_int=1, project_id_int=1)
     agent._compression_threshold_tokens = threshold
     agent._impossible_limit_tokens = 10**9
     agent._turn_context_window_tokens = 10**9
+    agent._turn_context_budget_tokens = 10**9
     agent._checkpoint_lock = threading.Lock()
     agent._messages = []
     agent._wire_messages = []
@@ -281,10 +281,10 @@ def _agent_shell(*, threshold: int) -> ScigentAgent:
 def test_maybe_compress_fallback_on_tool_pairs(
     loops: list[int], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def no_llm(**kw: Any) -> dict[str, Any]:
-        raise AssertionError("a bg_review-disabled child must not call the extractor")
+    def failing_extract(**kw: Any) -> dict[str, Any]:
+        raise RuntimeError("summarizer unavailable")
 
-    monkeypatch.setattr(bg_review, "extract_checkpoint_payload", no_llm)
+    monkeypatch.setattr(bg_review, "extract_checkpoint_payload", failing_extract)
     live = _history(loops, out_size=3000)  # realistic tool outputs: the blob truncates each to ~200 chars
     # A stray ledger pair in the live region (at the first turn boundary, so the input is valid) must be
     # filtered out before compress_middle sees it; the empty fake ledger re-injects nothing afterwards.

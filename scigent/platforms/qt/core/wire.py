@@ -479,7 +479,7 @@ def child_summary_from_row(view: ChildRowView, *, root_id: str, host_id: str, de
         persona=str(persona) if persona else None,
         kind="delegate",
         status=status,  # type: ignore[arg-type]
-        fanout_id=(str(runtime["fanout_id"]) if runtime.get("fanout_id") else None),
+        fanout_id=str(runtime["fanout_id"]) if runtime.get("fanout_id") and runtime.get("mode") != "in_host" else None,
         depth=depth,
         current_tool=row.get("current_span"),
         cost_usd=float(view.cost_usd or 0.0),
@@ -487,10 +487,7 @@ def child_summary_from_row(view: ChildRowView, *, root_id: str, host_id: str, de
         error=error,
         started_at=epoch_of(row.get("started_at")),
         finished_at=finished if status in ("completed", "failed", "stopped", "interrupted") else None,
-        # Stop: `gateway.interrupt(child_id)` is the core's stop-that-child door (RealCore.stop_child).
-        # Resume has no human-facing core seam yet (ARCHITECTURE.md §6).
         can_stop=status not in ("completed", "failed", "stopped", "interrupted"),
-        can_resume=False,
         active_dir=dir_or_none(row.get("active_dir")),
         active_dir_label=dir_label(dir_or_none(row.get("active_dir")), dir_or_none(row.get("parent_active_dir"))),
         contract_met=int(view.contract_progress[0]),
@@ -1035,6 +1032,9 @@ class WireTranslator:
         child = data.get("child") if isinstance(data.get("child"), Mapping) else {}
         if not isinstance(child_id, str) or not child_id or child_id == host:
             return  # the host's own row: its state already rides turnStateChanged
+        if child.get("relayed") is True:
+            self._hub.post("transcriptReset", child_id)
+            return
         preview = child.get("last_message_preview")
         self._hub.post(
             "childProgress",

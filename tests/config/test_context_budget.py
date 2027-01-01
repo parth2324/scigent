@@ -42,28 +42,9 @@ def test_budget_below_the_floor_is_rejected() -> None:
 
 def test_budget_is_capped_by_the_real_window() -> None:
     cfg = ScigentConfig(context_budget_tokens=400_000)
-    assert cfg.context_budget_for_window(1_000_000) == 400_000
-    assert cfg.context_budget_for_window(200_000) == 200_000
-    assert cfg.context_budget_for_window(0) == 400_000  # unknown window: uncapped
-    # The window itself is untouched by the budget.
-    assert ScigentConfig(enable_1m_context=True, context_budget_tokens=400_000).context_window_tokens == 1_000_000
-
-
-def test_effective_budget_reads_the_model_window_from_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    windows = {"big": 1_000_000, "small": 200_000}
-    monkeypatch.setattr(
-        "scigent.model.runtime_controls.context_window_tokens_for_model", lambda model, config: windows[model]
-    )
-    cfg = ScigentConfig(context_budget_tokens=600_000, enable_1m_context=False)
-    assert cfg.effective_context_budget("big") == 600_000
-    assert cfg.effective_context_budget("small") == 200_000
-    assert cfg.effective_context_budget() == 200_000  # config-level default window (200k with 1M off)
-
-    def boom(model: str, config: object) -> int:
-        raise RuntimeError("no provider")
-
-    monkeypatch.setattr("scigent.model.runtime_controls.context_window_tokens_for_model", boom)
-    assert cfg.effective_context_budget("big") == 200_000  # falls back to the config window
+    assert cfg.context_budget(1_000_000) == 400_000
+    assert cfg.context_budget(200_000) == 200_000
+    assert cfg.context_budget(0) == 400_000  # unknown window: uncapped
 
 
 def test_budget_is_a_process_run_policy_override() -> None:

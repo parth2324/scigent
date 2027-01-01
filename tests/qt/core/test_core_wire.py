@@ -216,6 +216,14 @@ def test_child_frames_notification_and_progress() -> None:
     )
     assert len(activity) == 1
 
+    # A message relayed to a child re-reads the child's transcript page (its new user row).
+    tr.publish(
+        "host",
+        wire.EVT_CHILD_SESSION_UPDATED,
+        {"conversation_id": "host", "child_session_id": "child_1", "child": {"relayed": True}},
+    )
+    assert log.named("transcriptReset") == [("child_1",)] and len(activity) == 1
+
     # A child's own tool card ticks the parent's tree row too.
     tr.publish(
         "child_1",
@@ -232,6 +240,29 @@ def test_child_frames_notification_and_progress() -> None:
     )
     assert notes and notes[0].kind == "child_finished" and notes[0].run_id == "7"
     assert log.named("notification")[0][0] == notes[0]
+
+
+def test_children_of_either_placement_are_separate_boxes() -> None:
+    def row(cid: str, runtime: dict) -> wire.ChildRowView:
+        return wire.ChildRowView(
+            row={
+                "kind": "delegate",
+                "id": cid,
+                "parent_session_id": "host",
+                "started_at": "2026-01-01 00:00:00",
+                "ended_at": None,
+                "delegate_runtime": json.dumps(runtime),
+            },
+            summary={"tool": "Analyst", "busy": True},
+            durable_status="active",
+        )
+
+    same = [row(f"s{k}", {"fanout_id": "host:host", "mode": "in_host", "brief_id": f"b{k}"}) for k in range(2)]
+    new = [row(f"n{k}", {"fanout_id": "fo-1", "mode": "fresh", "brief_id": f"c{k}"}) for k in range(2)]
+    kids = [wire.child_summary_from_row(v, root_id="host", host_id="host", depth=1) for v in same + new]
+    assert [k.id for k in kids] == ["s0", "s1", "n0", "n1"]
+    assert [k.fanout_id for k in kids] == [None, None, "fo-1", "fo-1"]
+    assert all(k.can_stop and k.status == "running" for k in kids)
 
 
 def test_removed_events_are_not_translated() -> None:
@@ -419,7 +450,7 @@ def test_child_summary_from_row_reads_fanout_and_lineage() -> None:
     child = wire.child_summary_from_row(view, root_id="host", host_id="host", depth=1)
     assert child.status == "running" and child.fanout_id == "fan_1" and child.parent_id == "host"
     assert child.current_tool == "fit_model" and child.cost_usd == 0.5 and child.started_at > 0
-    assert child.can_stop and not child.can_resume  # stop: gateway.interrupt(child); resume: gap
+    assert child.can_stop and not hasattr(child, "can_resume")
     done = wire.child_summary_from_row(
         wire.ChildRowView(
             row={**view.row, "ended_at": "2026-01-01 00:01:00"}, summary=view.summary, durable_status="completed"

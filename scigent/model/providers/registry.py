@@ -8,8 +8,7 @@ Which provider serves the worker is configuration (``config.worker_provider``). 
 is the only place the shipped provider's name appears outside its own module.
 
 The metered API providers (``anthropic``, ``openai``, ``grok``, ``deepseek``) are registered too, but
-they are OPT-IN ONLY: never a default, reached only by a text role the user names in
-``config.role_providers``, and only while their key / endpoint is present. Each declares
+no role selects them: every role runs on the worker provider. Each declares
 ``ProviderCapabilities.text_roles_only``, so :func:`role_refusal` refuses it as the worker.
 """
 
@@ -97,8 +96,7 @@ def role_refusal(role: str, provider: ProviderClient) -> str | None:
         return (
             f"provider {name!r} serves text roles only and cannot be the worker "
             f"(it does not own a tool loop); set SCIGENT_WORKER_PROVIDER / worker_provider to a "
-            f"worker-capable provider such as {DEFAULT_PROVIDER!r}, and select {name!r} per text role "
-            f"in role_providers instead"
+            f"worker-capable provider such as {DEFAULT_PROVIDER!r}"
         )
     return None
 

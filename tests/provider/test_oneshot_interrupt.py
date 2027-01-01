@@ -275,11 +275,7 @@ def test_abort_after_the_stream_finished_keeps_the_finished_turn(
     assert fake_sdk.instances[0].interrupt_loops == [], "nothing to interrupt on a finished turn"
 
 
-def test_non_arming_abort_and_soft_stop_skip_api_streams() -> None:
-    # arm=False closes only live streams; a soft stop never touches a stream without a soft closer.
-    assert inflight.abort_inflight("sess-noarm", arm=False) is False
-    assert inflight.disarm("sess-noarm") is False
-
+def test_soft_stop_skips_api_streams() -> None:
     closed: list[int] = []
     token = inflight.register_stream("sess-api", lambda: closed.append(1))
     assert inflight.soft_stop_inflight("sess-api") is False

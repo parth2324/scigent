@@ -48,31 +48,24 @@ async def _gate(tool_name: str, tool_input: dict[str, Any], context: Any) -> Any
 
 
 def _router_extra(
-    monkeypatch: pytest.MonkeyPatch, *, flag: bool, gate: Any = _gate, eligible: bool = True
+    monkeypatch: pytest.MonkeyPatch, *, flag: bool, gate: Any = _gate
 ) -> dict[str, Any]:
     from scigent.config import ScigentConfig
     from scigent.model.router import ModelRouter
 
-    if flag:
-        monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "1")
-    else:
-        monkeypatch.delenv("SCIGENT_PERSISTENT_SESSIONS", raising=False)
+    monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", "1" if flag else "0")
     monkeypatch.setenv("SCIGENT_WORKER_BACKEND", "claude_code")
     router = ModelRouter(config=ScigentConfig.from_env())
     fake = _CapturingProvider()
     router._providers["claude_code"] = fake  # type: ignore[assignment]
-    token = wp.LIVE_SESSION_ELIGIBLE.set(eligible)
-    try:
-        router.send(
-            role="worker",
-            system="s",
-            messages=[{"role": "user", "content": "hi"}],
-            can_use_tool=gate,
-            session_id="S1",
-            active_agent_id="",
-        )
-    finally:
-        wp.LIVE_SESSION_ELIGIBLE.reset(token)
+    router.send(
+        role="worker",
+        system="s",
+        messages=[{"role": "user", "content": "hi"}],
+        can_use_tool=gate,
+        session_id="S1",
+        active_agent_id="",
+    )
     return fake.extras[-1]
 
 
@@ -84,9 +77,8 @@ def test_router_flag_off_extra_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> 
     assert set(on) == set(off)  # the flag adds exactly one key and nothing else
 
 
-def test_router_keeps_text_only_and_legacy_children_one_shot(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_router_keeps_text_only_one_shot(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "session_key" not in _router_extra(monkeypatch, flag=True, gate=None)  # _call_llm_text_only
-    assert "session_key" not in _router_extra(monkeypatch, flag=True, eligible=False)  # legacy child thread
 
 
 # ---------------------------------------------------------------------------------------------
@@ -159,6 +151,10 @@ def test_subagent_and_main_thread_agent_go_to_the_router(live_session: Any) -> N
     # A main-thread non-Agent call is the turn binding's: with no turn it is denied, never routed.
     out = call(live_session._hook_pre_tool_use({"tool_name": "mcp__scigent_tools__x"}, "t4", None))
     assert _decision(out) == "deny" and len(router.calls) == 4
+    # A main-thread SendMessage (the relay to an own child) is the router's too.
+    out = call(live_session._hook_pre_tool_use({"tool_name": "SendMessage"}, "t5", None))
+    call(live_session._can_use_tool("SendMessage", {}, SimpleNamespace(tool_use_id="t5", agent_id=None)))
+    assert _decision(out) == "allow" and router.calls[4:] == [("pre", "SendMessage"), ("can", "SendMessage")]
 
 
 def test_fail_closed_without_or_with_a_broken_router(live_session: Any) -> None:
@@ -291,7 +287,7 @@ def test_state_db_recorder_is_duck_typed() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_oneshot_permit_only_with_the_capacity_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_oneshot_permit(monkeypatch: pytest.MonkeyPatch) -> None:
     import scigent.model.providers.claude_code as cc
     from scigent.runtime import capacity
 
@@ -304,22 +300,9 @@ def test_oneshot_permit_only_with_the_capacity_manager(monkeypatch: pytest.Monke
 
     fake = SimpleNamespace(semaphore=_Sem(), ephemeral_weight_mb=lambda: 155.0)
     monkeypatch.setattr(capacity, "get_capacity_manager", lambda cfg=None: fake)
-    monkeypatch.delenv("SCIGENT_CAPACITY_MANAGER", raising=False)
-    assert cc._acquire_oneshot_permit() is None and acquired == []
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", "1")
     permit = cc._acquire_oneshot_permit()
     permit.release()
     assert acquired == [(155.0, "oneshot"), (-155.0, "oneshot")]
-    token = wp.HOLDS_CHILD_PERMIT.set(True)  # inside a legacy child: its own permit covers it
-    try:
-        assert cc._acquire_oneshot_permit() is None
-    finally:
-        wp.HOLDS_CHILD_PERMIT.reset(token)
-    # The router's config is the single source when it threads the flag (``extra``): env is ignored.
-    assert cc._acquire_oneshot_permit(False) is None
-    monkeypatch.delenv("SCIGENT_CAPACITY_MANAGER", raising=False)
-    cc._acquire_oneshot_permit(True).release()
-    assert acquired[-2:] == [(155.0, "oneshot"), (-155.0, "oneshot")]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -340,9 +323,8 @@ def test_gateway_hooks_are_no_ops_with_flags_off(monkeypatch: pytest.MonkeyPatch
     ScigentGateway._release_live_session("s1")
     ScigentGateway._fanout_turn_epilogue(SimpleNamespace(lock_for=_no_lock), "s1")  # type: ignore[arg-type]
     assert ScigentGateway._interrupt_live_session("s1") is False
-    cfg = SimpleNamespace(persistent_sessions=False, fanout_mode="legacy", session_resume_after_restart=False)
+    cfg = SimpleNamespace(persistent_sessions=False, session_resume_after_restart=False)
     gw = SimpleNamespace(config=cfg, _state_db=SimpleNamespace())
-    ScigentGateway._wire_worker_processes(gw, "g1")  # type: ignore[arg-type]
     resumable = SimpleNamespace(_worker_contract=SimpleNamespace(supports_session_resume=True))
     ScigentGateway._offer_user_resume(gw, "s1", resumable)  # type: ignore[arg-type]
     assert wp.current_manager() is None and wp.take_user_resume("s1") is None

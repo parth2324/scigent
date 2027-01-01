@@ -1,13 +1,10 @@
-"""The one reviewer transport backing both gates (SOFT-2469).
+"""The one reviewer transport behind the entry gate (SOFT-2469).
 
 ``Reviewer`` owns the shared invoke → parse → classify machine. It is deliberately
 free of any ``scigent.kernel`` import so it can sit below the kernel.
-The two *rubrics* stay where they are: the entry gate assembles ``reviewer.entry.system_prompt.md`` +
-the armed tool's guidance and passes it with the plan; the exit gate passes
-a completion rubric + the deliverable/evidence. The
-per-rubric verdict coercion (green/yellow/red vs passed/flagged) also stays with
-each caller — it is inherently different per rubric. What is shared, and lives
-here, is: the ``router.send`` call, the strict ``json_schema`` response_format, the
+The rubric stays with the entry gate, which assembles ``reviewer.entry.system_prompt.md`` +
+the armed tool's guidance and passes it with the plan, and coerces the verdict itself. What
+lives here is: the ``router.send`` call, the strict ``json_schema`` response_format, the
 empty-input short-circuit, the lenient parse, and the typed-failure classification.
 
 Recovery: NONE. SOFT-2467 already raised the budget to the 128000 output ceiling, so
@@ -18,7 +15,6 @@ there is no higher budget to retry into; a truncation there is terminal. See
 from __future__ import annotations
 
 import logging
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,7 +24,7 @@ from scigent.review.parse import parse_review_json
 
 log = logging.getLogger(__name__)
 
-# SOFT-2467 raised both gates to the model's 128000 output ceiling; there is no
+# SOFT-2467 raised the gate to the model's 128000 output ceiling; there is no
 # higher budget to retry into, so a truncation at this cap is terminal.
 _REVIEW_MAX_TOKENS = 128000
 
@@ -128,70 +124,9 @@ PLAN_SCHEMA: dict[str, Any] = {
     },
 }
 
-# Exit rubric: passed/flagged report audit. NEW for the exit path (SOFT-2469) — the exit
-# call had no response_format; adding it deletes most of review.py's coercion. Shape matches
-# the completion rubrics' OUTPUT CONTRACT (status / flagged_claims[{section,claim,why_unsupported}]
-# / assessment).
-REPORT_SCHEMA: dict[str, Any] = {
-    "type": "json_schema",
-    "json_schema": {
-        "name": "report_review_result",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "status": {"type": "string", "enum": ["passed", "flagged"]},
-                "flagged_claims": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            # Exit-review flags drive targeted report correction, so keep this strict
-                            # and routeable. Completion rubrics use COMPLETION_REPORT_SCHEMA below,
-                            # whose section vocabulary is intentionally open.
-                            "section": {
-                                "type": "string",
-                                "enum": [
-                                    "executive_summary",
-                                    "introduction",
-                                    "methods",
-                                    "results_narrative",
-                                    "interpretation",
-                                    "critical_analysis",
-                                    "computational_validation",
-                                    "experimental_validation",
-                                    "verdict",
-                                    "evidence_grade",
-                                ],
-                            },
-                            "claim": {"type": "string"},
-                            "why_unsupported": {"type": "string"},
-                        },
-                        "required": ["section", "claim", "why_unsupported"],
-                        "additionalProperties": False,
-                    },
-                },
-                "assessment": {"type": "string"},
-            },
-            "required": ["status", "flagged_claims", "assessment"],
-            "additionalProperties": False,
-        },
-    },
-}
-
-# Completion reviewers share the report-shaped status/flagged_claims/assessment envelope but use
-# rubric-specific section vocabularies (literature, analysis, and future deliverable types). Keep a
-# separate wire schema so broadening completion review cannot weaken the exit reviewer's deterministic
-# section-to-correction routing contract.
-COMPLETION_REPORT_SCHEMA: dict[str, Any] = deepcopy(REPORT_SCHEMA)
-COMPLETION_REPORT_SCHEMA["json_schema"]["name"] = "completion_review_result"
-COMPLETION_REPORT_SCHEMA["json_schema"]["schema"]["properties"]["flagged_claims"]["items"]["properties"]["section"] = {
-    "type": "string"
-}
-
 
 class Reviewer:
-    """Transport for the ``reviewer`` model role (gpt-5.6-sol), shared by both gates."""
+    """Transport for the ``reviewer`` model role (gpt-5.6-sol), used by the entry gate."""
 
     def __init__(self, router: Any) -> None:
         self._router = router
@@ -210,7 +145,7 @@ class Reviewer:
 
         The three classes and their log lines mirror the SOFT-2467 exit-side
         messages (transport / truncation / parse) so the observability the prereq
-        added is preserved, just centralized here for both gates.
+        added is preserved, just centralized here.
 
         Parameters
         ----------

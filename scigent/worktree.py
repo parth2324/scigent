@@ -15,7 +15,7 @@ merges it into ``os.environ`` at ``import scigent`` time (``scigent/__init__.py`
 everything else follows from it:
 
 ===================  ==========================================================================
-``SCIGENT_HOME``        artifacts, downloads, ``users/``, ``projects/``, role marker, quarantine
+``SCIGENT_HOME``        artifacts, downloads, ``users/``, ``projects/``, quarantine
 ``SCIGENT_DB_NAME``     the state DB — and with it a private ``alembic_version`` lineage
 ===================  ==========================================================================
 

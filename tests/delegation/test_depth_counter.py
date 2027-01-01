@@ -174,16 +174,6 @@ def test_delegate_task_refuses_at_the_cap_before_anything_else() -> None:
     assert out["error"] == "recursion_cap_exceeded" and out["depth_cap"] == cap
 
 
-def test_nested_parallel_needs_the_fanout_substrate(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SCIGENT_FANOUT_MODE", "legacy")
-    token = spawn._depth_var.set(1)
-    try:
-        out = delegation_tools.delegate_parallel(briefs=[{"task": "x"}])
-    finally:
-        spawn._depth_var.reset(token)
-    assert out["error"] == "no_nested_fanout"
-
-
 # -- nested delegation (synchronous, fan-out placed, cascade on cancel) ---------------------------------------
 
 
@@ -194,9 +184,6 @@ def _nested_rig(monkeypatch: pytest.MonkeyPatch, *, finish: bool) -> tuple[_DB, 
     monkeypatch.setattr(spawn, "_NESTED_POLL_S", 0.01)
     monkeypatch.setattr(
         spawn, "_resolve_child_scope", lambda **kw: {"child_tools": [], "child_manifest": None, "child_agent_id": "w"}
-    )
-    monkeypatch.setattr(
-        spawn, "route_brief", lambda brief, **kw: spawn.BriefRoute(kw.get("brief_index", 0), "fanout", "R4", "fresh")
     )
     monkeypatch.setattr(d, "capacity_refusal", lambda capacity=None: None)
 
@@ -214,36 +201,39 @@ def _nested_rig(monkeypatch: pytest.MonkeyPatch, *, finish: bool) -> tuple[_DB, 
         )
 
     monkeypatch.setattr(spawn, "_submit_fanout", submit)
-    monkeypatch.setattr(delegation_tools, "get_delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
+    monkeypatch.setattr(spawn, "delegation_result", lambda csid: {"ok": True, "child_session_id": csid})
     monkeypatch.setattr(spawn, "_stop_nested_children", lambda ids, reason: seen["stopped"].append((tuple(ids), reason)))
     return db, seen
 
 
+def _run_nested(briefs: list[Any], parent_ctx: dict[str, Any]) -> tuple[dict[int, Any], list[dict[str, Any]]]:
+    cfg = SimpleNamespace(max_delegation_depth=3, delegate_child_timeout_s=5)
+    scoped, refusals = spawn._scoped_briefs(briefs, parent_ctx=parent_ctx, config=cfg)
+    return spawn._run_and_wait(scoped, parent_ctx=parent_ctx, config=cfg, max_iterations=16, nested=True), refusals
+
+
 def test_nested_delegation_waits_and_returns_results_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     _db, seen = _nested_rig(monkeypatch, finish=True)
-    cfg = SimpleNamespace(max_delegation_depth=3, delegate_child_timeout_s=5, fanout_mode="auto")
-    out = spawn._run_nested_delegation(
-        briefs=[{"task": "a"}, {"task": "b"}, "junk"],
-        parent_ctx={"parent_session_id": "c", "parent_tools": []},
-        config=cfg,
-        max_iterations=16,
-    )
-    assert [r.get("child_session_id") for r in out[:2]] == ["g0", "g1"]
-    assert out[2]["error"] == "malformed_brief"
+    out, refusals = _run_nested([{"task": "a"}, {"task": "b"}, "junk"], {"parent_session_id": "c", "parent_tools": []})
+    assert [out[k].get("child_session_id") for k in (0, 1)] == ["g0", "g1"] and "warnings" not in out[0]
+    assert [(r["brief_index"], r["error"]) for r in refusals] == [(2, "malformed_brief")]
     assert seen["submits"][0]["nested"] is True and seen["stopped"] == []
+
+
+def test_nested_inherit_brief_runs_fresh_with_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    _nested_rig(monkeypatch, finish=True)
+    out, _ = _run_nested(
+        [{"task": "a", "context": "inherit"}, {"task": "b"}], {"parent_session_id": "c", "parent_tools": []}
+    )
+    assert out[0]["warnings"] == ["brief 0: context inherit runs fresh in a nested delegation"]
+    assert "warnings" not in out[1]
 
 
 def test_nested_delegation_cascades_a_stop_when_the_delegator_is_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
     _db, seen = _nested_rig(monkeypatch, finish=False)
     cancel = threading.Event()
     cancel.set()
-    cfg = SimpleNamespace(max_delegation_depth=3, delegate_child_timeout_s=5, fanout_mode="auto")
-    spawn._run_nested_delegation(
-        briefs=[{"task": "a"}, {"task": "b"}],
-        parent_ctx={"parent_session_id": "c", "parent_tools": [], "cancel_event": cancel},
-        config=cfg,
-        max_iterations=16,
-    )
+    _run_nested([{"task": "a"}, {"task": "b"}], {"parent_session_id": "c", "parent_tools": [], "cancel_event": cancel})
     assert seen["stopped"] == [(("g0", "g1"), "fanout_stopped")]
 
 
@@ -264,11 +254,10 @@ def test_nested_wait_ends_when_the_delegator_itself_finished(monkeypatch: pytest
 
 
 def test_fanout_child_parts_carry_the_grant_and_one_depth(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The REAL ``_fanout_child_parts`` (definition / gate builders doubled): a granted depth-2 child's
+    """The REAL ``_fanout_child_parts`` (definition builder and child spec doubled): a granted depth-2 child's
     definition receives the grant, its gate entry admits delegate_* and stores depth 2, and its MCP
     dispatch Context runs at that same depth."""
     from scigent.delegation import agent_defs
-    from scigent.kernel import gates
 
     captured: dict[str, Any] = {}
 
@@ -276,18 +265,23 @@ def test_fanout_child_parts_carry_the_grant_and_one_depth(monkeypatch: pytest.Mo
         captured["granted"] = tuple(delegation_granted)
         return SimpleNamespace(name="scigent-data", prompt="P", tools=tools)
 
-    monkeypatch.setattr(agent_defs, "prompt_inputs_from_agent", lambda child: None)
     monkeypatch.setattr(agent_defs, "build_agent_definition", build)
-    monkeypatch.setattr(gates, "build_child_tool_gate", lambda child, **kw: SimpleNamespace(decide=None))
 
     class _Child:
         session_id = "g"
-        _skill_scope = None
+        skill_scope = None
+        worker_model_override = None
 
-        def worker_dispatch_kwargs(self) -> dict[str, Any]:
+        def dispatch_kwargs(self) -> dict[str, Any]:
             return {}
 
-        def publish_worker_dispatch_context(self) -> None:
+        def prompt_layer_inputs(self) -> None:
+            return None
+
+        def tool_gate(self, **kw: Any) -> Any:
+            return SimpleNamespace(decide=None)
+
+        def publish_dispatch_context(self) -> None:
             spawn.set_parent_context(parent_session_id=self.session_id, parent_tools=[])
 
     scope = {

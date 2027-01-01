@@ -54,7 +54,7 @@ ContractScope: TypeAlias = Literal["session", "project"]
 #: ``RuntimeControls.models`` / ``.efforts`` (host: ``RuntimeControlsView.models`` / ``.efforts``); these
 #: tuples are what FakeCore and a core that serves none fall back to (the default provider's offer).
 EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh")
-MODELS: tuple[str, ...] = ("claude-opus-5", "claude-sonnet-5")
+MODELS: tuple[str, ...] = ("opus", "sonnet")
 
 TERMINAL_CHILD_STATUSES: frozenset[str] = frozenset({"completed", "failed", "stopped", "interrupted"})
 
@@ -326,9 +326,9 @@ class RuntimeProfile:
 #: The one authored home of the runtime profiles (UI_PHASE_B §2.6). Served per session by
 #: ``CoreFacade.list_runtime_profiles``; a core-side store can replace that later without UI changes.
 RUNTIME_PROFILES: tuple[RuntimeProfile, ...] = (
-    RuntimeProfile("Balanced", "claude-opus-5", "high", "claude-sonnet-5", "medium"),  # == FakeCore's seed
-    RuntimeProfile("Deep", "claude-opus-5", "xhigh", "claude-opus-5", "high"),
-    RuntimeProfile("Fast", "claude-sonnet-5", "low", "claude-sonnet-5", "low"),
+    RuntimeProfile("Balanced", "opus", "high", "sonnet", "medium"),  # == FakeCore's seed
+    RuntimeProfile("Deep", "opus", "xhigh", "opus", "high"),
+    RuntimeProfile("Fast", "sonnet", "low", "sonnet", "low"),
 )
 
 
@@ -556,7 +556,6 @@ class ChildSummary:
     started_at: float = 0.0
     finished_at: float | None = None
     can_stop: bool = True
-    can_resume: bool = False
     tokens: int | None = None  # additive (integrate): total tokens used when the core knows them
     #: a code-session child's directory (absolute) and its short form relative to its parent's
     #: (``.`` / ``./sub``; else ``~/..`` or the absolute path); None outside code sessions
@@ -923,7 +922,6 @@ class SessionUsage:
 class CapacitySnapshot:
     """Read-only view of the process-wide capacity manager (``scigent.runtime.capacity``)."""
 
-    enabled: bool
     pressure: str | None = None  # "green" | "yellow" | "red" (memory pressure), None when unknown
     in_use_mb: float = 0.0  # weighted process slots in use
     capacity_mb: float = 0.0
@@ -1250,7 +1248,10 @@ class CoreFacade(Protocol):
     # delegation --------------------------------------------------------------------------------
     def list_children(self, session_id: str) -> list[ChildSummary]: ...
     def stop_child(self, child_id: str) -> bool: ...
-    def resume_child(self, child_id: str) -> bool: ...
+    def relay_to_child(self, child_id: str, text: str) -> bool:
+        """Pass the user's text to a running child through its parent; False when the child is not running."""
+        ...
+
     def load_child_transcript(self, child_id: str, *, before: str | None = None, limit: int = 50) -> TranscriptPage: ...
 
     # workspace ---------------------------------------------------------------------------------

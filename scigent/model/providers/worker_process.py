@@ -31,8 +31,6 @@ ContextVars set by the kernel are visible and no SDK loop thread ever blocks on 
 
 Wave 2 (workstream A, ``scigent/delegation/WAVE2_INTERFACES.md`` §5.A / §6.2):
 
-* :data:`LIVE_SESSION_ELIGIBLE` -- the router adds ``session_key`` only while it is true; legacy
-  delegated children run with it set to ``False`` so they stay one-shot.
 * :class:`AgentRouter` + :meth:`LiveSession.attach_agent_router` -- the Q-11 seam: subagent calls
   (``agent_id`` set) and main-thread ``Agent`` go to the router, never to a turn binding; a
   background reader feeds it between turns. ``None`` (the default) is the wave-1 path.
@@ -90,15 +88,12 @@ try:
 except ImportError:  # pragma: no cover - psutil is added by plan item 0.7
     psutil = None  # type: ignore[assignment]
 
-from scigent.model.providers import proc_tree
+from scigent.model.providers import model_catalog, proc_tree
 from scigent.model.providers.structured_reply import STRUCTURED_OUTPUT_TOOL
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "HOLDS_CHILD_PERMIT",
-    "LIVE_SESSION_ELIGIBLE",
-    "PERSISTENT_SESSIONS_ENV",
     "RUNTIME_CONTINUE_PROMPT",
     "AgentRouter",
     "CapacitySemaphore",
@@ -120,7 +115,6 @@ __all__ = [
     "managed_blocking",
     "offer_user_resume",
     "options_fingerprint",
-    "persistent_sessions_enabled",
     "reconcile_orphaned_worker_processes",
     "release_live_session",
     "shutdown_manager",
@@ -128,33 +122,12 @@ __all__ = [
     "worker_process_config_from",
 ]
 
-#: Kill switch (plan §5.1). Off (the default) = the legacy per-send ``WorkerSession`` path.
-PERSISTENT_SESSIONS_ENV = "SCIGENT_PERSISTENT_SESSIONS"
-
-#: Whether a send on this thread may use a persistent live session (WAVE2 §5.A). The router reads
-#: it; legacy delegated children (``spawn._run_one_brief``, workstream D) set it to ``False`` inside
-#: the child thread so they keep the one-shot path (and the one-shot capacity permit is then the
-#: child's own ``legacy_child`` permit, never a second one).
-LIVE_SESSION_ELIGIBLE: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "scigent_live_session_eligible", default=True
-)
-
-#: True while this thread runs inside a legacy delegated child that already holds its own
-#: ``legacy_child`` capacity permit (``spawn._scoped_legacy_child``): a one-shot send in it must not
-#: take a second ``E`` (2E per child could starve children queued for their second permit).
-HOLDS_CHILD_PERMIT: contextvars.ContextVar[bool] = contextvars.ContextVar("scigent_holds_child_permit", default=False)
-
 #: Sent once after a mid-turn crash + resume. The CLI already recorded the original prompt and a
 #: synthetic "No response requested." (plan §3.1, [V Q4]), so the prompt itself is never resent.
 RUNTIME_CONTINUE_PROMPT = (
     "[runtime] The worker process restarted in the middle of your previous turn. "
     "Continue that turn from where it stopped."
 )
-
-
-def persistent_sessions_enabled() -> bool:
-    """True when ``SCIGENT_PERSISTENT_SESSIONS`` is on. Read per call (the provider asks per send)."""
-    return os.environ.get(PERSISTENT_SESSIONS_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class WorkerCrashed(RuntimeError):
@@ -1160,6 +1133,7 @@ class LiveSession:
                 await client.disconnect()
             raise
         self.client = client
+        await model_catalog.capture_from_client(client)
         self.pid = _client_pid(client)
         self.tree = proc_tree.track(self.pid) if self.pid is not None else None
         self.spawns += 1
@@ -1364,11 +1338,11 @@ class LiveSession:
             return 1
 
     def _routed(self, agent_id: str | None, tool_name: str | None = None) -> AgentRouter | None:
-        """The router owns subagent calls and main-thread ``Agent``; everything else is the turn's."""
+        """The router owns subagent calls and main-thread ``Agent`` / ``SendMessage``; everything else is the turn's."""
         router = self.agent_router
         if router is None:
             return None
-        if agent_id or tool_name == "Agent":
+        if agent_id or tool_name in ("Agent", "SendMessage"):
             return router
         return None
 
@@ -1401,7 +1375,7 @@ class LiveSession:
         * main-thread ``Agent`` with no router attached -- in-host dispatch is only ever the
           router's (``Agent`` is in ``disallowed_tools`` on a wave-1 host, so this never fires there);
         * Q-11 widened ``tools``: a subagent call with no router, or a main-thread builtin outside
-          the host's own set (this also covers S5 ``SendMessage``/``TaskStop``). MCP tools stay
+          the host's own set (this also covers S5 ``TaskStop``, and ``SendMessage`` with no router). MCP tools stay
           with the turn's gate.
 
         The CLI's ``StructuredOutput`` tool (ledger v2: the reply envelope of a schema turn) is never
@@ -2530,26 +2504,15 @@ def worker_process_config_from(
     )
 
 
-def _capacity_wiring(config: WorkerProcessConfig | None) -> tuple[WorkerProcessConfig | None, CapacitySemaphore | None]:
-    """Plan item 2.3: live hosts hold ``H_hw`` in the global semaphore when the capacity manager
-    is on (``SCIGENT_CAPACITY_MANAGER``). Off: ``(config, None)``, i.e. :class:`NullCapacity`."""
-    config, sem, _cap = _capacity_policy_wiring(config, derive_off=False)
-    return config, sem
-
-
 def _capacity_policy_wiring(
-    config: WorkerProcessConfig | None, *, derive_off: bool = True
+    config: WorkerProcessConfig | None,
 ) -> tuple[WorkerProcessConfig | None, CapacitySemaphore | None, Any]:
-    """:func:`_capacity_wiring` plus the capacity manager (for the 2.4 policies). With no config
-    passed, the lifecycle knobs come from ``ScigentConfig`` (``derive_off``: also when off)."""
+    """Plan items 2.3/2.4: live hosts hold ``H_hw`` in the global semaphore, and with no config
+    passed the lifecycle knobs come from ``ScigentConfig`` and the capacity manager."""
     from scigent.config import ScigentConfig
     from scigent.runtime.capacity import get_capacity_manager
 
     cfg = ScigentConfig.from_env()
-    if not cfg.capacity_manager:
-        if config is None and derive_off:
-            config = worker_process_config_from(cfg)
-        return config, None, None
     cap = get_capacity_manager(cfg)
     if config is None:
         config = worker_process_config_from(

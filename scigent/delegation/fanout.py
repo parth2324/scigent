@@ -2,9 +2,9 @@
 4.10/4.12, workstream B).
 
 Pinned by ``scigent/delegation/WAVE2_INTERFACES.md``. The module-level hook functions at the bottom are
-called by ``gateway/runner.py`` (workstream A) and ``delegation/spawn.py`` (workstream D); while
-``SCIGENT_FANOUT_MODE=legacy`` and ``SCIGENT_FANOUT_SINGLE=0`` they are cheap no-ops that never create
-the supervisor, a loop or a process (flags-off = wave-1 behaviour byte for byte).
+called by ``gateway/runner.py`` (workstream A) and ``delegation/spawn.py`` (workstream D); until a
+fan-out or in-host child exists they are cheap no-ops that never create the supervisor, a loop or a
+process.
 
 Shape
 -----
@@ -17,19 +17,21 @@ Shape
   and the gate (``fanout_gate.FanoutGate``), the always-on reader over ``receive_messages()``, the
   coordinator state machine, the child timers (§3.2.9) and the exit sweep. Implements
   ``fanout_gate.BriefBook``.
-* :class:`InHostDelegates` (Q-11, ``SCIGENT_FANOUT_SINGLE``): the same bridge + gate + timers for
+* :class:`InHostDelegates` (Q-11): the same bridge + gate + timers for
   background ``delegate_task`` children that run as Claude Code background subagents INSIDE the host's
   own live process. Attached to the host ``LiveSession`` through its agent router (workstream A).
 
 Spike verdicts applied here (``scigent_spikes.md``)
 --------------------------------------------------
-* S1c: B's session ``tools`` = ``{Agent}`` (children have no native CLI tool, only scigent MCP tools);
+* S1c: B's session ``tools`` = ``{Agent, SendMessage}`` (children have no native CLI tool, only scigent
+  MCP tools);
   PreToolUse (the gate) is the authoritative verdict for every call of every thread; ``can_use_tool``
   is the second layer.
 * S3b: dispatch is scigent's. :meth:`FanoutSession.dispatch_spec` always returns an explicit
   ``run_in_background`` (fresh: ``True``; fork: ``False`` = foreground, one coordinator wake), and
   ``CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`` = this B's slot cap (the CLI's own cap is a hard 20).
-* S5: ``SendMessage``/``TaskStop`` are never in B's tools and are denied on the main thread; a second
+* S5: ``TaskStop`` is never in B's tools and is denied on the main thread; ``SendMessage`` reaches only
+  a running child of this B (:meth:`FanoutSession.relay` asks for it); a second
   ``TaskStarted`` for a task (a resume of a completed child) or a ``TaskStarted`` for a child that is
   already terminal is answered with ``stop_task`` (exactly-once guard). ``stop_task`` is the hard stop.
 
@@ -97,9 +99,7 @@ __all__ = [
     "apply_fanout_retention",
     "child_specs_by_brief",
     "current_fanout_supervisor",
-    "fanout_enabled",
     "get_fanout_supervisor",
-    "in_host_single_enabled",
     "on_host_interrupt",
     "on_host_released",
     "reset_fanout_supervisor",
@@ -156,9 +156,6 @@ def _seatbelt_breach(spec: FanoutChildSpec) -> str | None:
 
 
 # Handle warnings (model-facing: folded into the delegate_parallel result). This module is their home.
-WARN_INHERIT_DOWNGRADED = (
-    "context 'inherit' is not available in fresh fan-out mode; those briefs run as fresh persona children"
-)
 WARN_NO_FORK_SOURCE = "the host transcript could not be forked; inherit briefs run as fresh persona children"
 WARN_WAITING_FOR_HOST_TURN = "waiting for the host turn to end before these delegates start"
 WARN_QUEUED = "queued until a fan-out slot is free"
@@ -186,7 +183,7 @@ class FanoutTimers:
     coordinator_stall_s: float = 300.0
     init_wait_s: float = 5.0  # in-handler fork: wait for B's system/init
     unbound_agent_s: float = 30.0  # fanout_bridge.UNBOUND_AGENT_TIMEOUT_S
-    child_deadline_s: float = 3600.0  # spawn._child_deadline
+    child_deadline_s: float = 3600.0
     tick_s: float = 1.0
     #: After every child is terminal: how long to wait for the coordinator's last ResultMessage (its
     #: cost) before disconnecting; past it the coordinator cost is rebuilt from B's JSONL.
@@ -204,8 +201,8 @@ class FanoutTimers:
 class FanoutChildSpec:
     """One B-routed brief, fully resolved by the handler (workstream D, ``spawn.py``) BEFORE B exists.
 
-    The child's ``sessions`` row already exists (pre-minted by D through the legacy child construction
-    seam, ``fanout_state='minted'``) and is registered on the bridge by :class:`FanoutSession`.
+    The child's ``sessions`` row already exists (pre-minted by ``spawn._mint_child``,
+    ``fanout_state='minted'``) and is registered on the bridge by :class:`FanoutSession`.
     """
 
     child_session_id: str
@@ -219,16 +216,18 @@ class FanoutChildSpec:
     brief_row_id: int | None = None
     turn_id: int = 1
     user_id_int: int = 1
-    deadline_monotonic: float | None = None  # this child's _child_deadline
+    deadline_monotonic: float | None = None
     #: (additive, wave-2 B) The child's scoped scigent ``ToolSpec`` objects; B's one ``scigent_tools``
     #: server is built from the union over its children (served through ``dispatch_resolver``).
     tool_specs: tuple[Any, ...] = ()
-    #: (additive, wave-2 B) Q-11 only: runs this pre-minted row on the legacy rail
-    #: (``spawn._run_one_brief(prebuilt_child=...)``) after :meth:`InHostDelegates.claim_legacy_fallback`.
-    legacy_fallback: Callable[[], Any] | None = None
+    #: Same-process children only: moves this pre-minted row to a new fan-out process after
+    #: :meth:`InHostDelegates.claim_fallback` won.
+    fallback: Callable[[], Any] | None = None
     #: (additive, X3) The session that delegated this child (None = the request's host). A nested
     #: child's parent is itself a delegated child; the supervisor's cascade stop walks these edges.
     parent_session_id: str | None = None
+    #: False for a foreground child: its caller reads the result inline, so no done-notice is published.
+    publish_finished: bool = True
 
 
 @dataclass
@@ -266,36 +265,9 @@ class FanoutHandle:
     warnings: tuple[str, ...] = ()  # e.g. inherit downgraded in fresh mode, "waiting for host turn"
 
 
-def fanout_enabled(config: ScigentConfig | None = None) -> bool:
-    """``SCIGENT_FANOUT_MODE != legacy``."""
-    if config is None:
-        from scigent.config import ScigentConfig
-
-        config = ScigentConfig.from_env()
-    return config.fanout_mode != "legacy"
-
-
-def in_host_single_enabled(config: ScigentConfig | None = None) -> bool:
-    """Q-11 gate: ``SCIGENT_FANOUT_SINGLE`` AND ``SCIGENT_PERSISTENT_SESSIONS`` (the child outlives
-    the host turn, so the host process must be persistent)."""
-    if config is None:
-        from scigent.config import ScigentConfig
-
-        config = ScigentConfig.from_env()
-    return bool(config.fanout_single and config.persistent_sessions)
-
-
-def select_fanout_mode(config_mode: str, contexts: Sequence[str]) -> tuple[FanoutMode, tuple[str, ...]]:
-    """Plan §3.2.0 mode table for the B part: ``auto`` → fork iff any brief is ``inherit``; ``fresh``
-    → fresh (inherit downgraded, warning returned); ``fork`` → fork. Pure."""
-    inherit = any(c == "inherit" for c in contexts)
-    if config_mode == "auto":
-        return ("fork" if inherit else "fresh"), ()
-    if config_mode == "fresh":
-        return "fresh", ((WARN_INHERIT_DOWNGRADED,) if inherit else ())
-    if config_mode == "fork":
-        return "fork", ()
-    raise ValueError(f"select_fanout_mode: {config_mode!r} does not route to process B")
+def select_fanout_mode(contexts: Sequence[str]) -> FanoutMode:
+    """Plan §3.2.0 mode for the B part: fork iff any brief is ``inherit``, else fresh."""
+    return "fork" if any(c == "inherit" for c in contexts) else "fresh"
 
 
 def child_specs_by_brief(specs: Sequence[FanoutChildSpec]) -> Mapping[str, FanoutChildSpec]:
@@ -517,6 +489,7 @@ class FanoutSession:
                     brief_row_id=spec.brief_row_id,
                     turn_id=spec.turn_id,
                     user_id_int=spec.user_id_int,
+                    publish=spec.publish_finished,
                 )
         self.gate: FanoutGate = gate_factory(self) if gate_factory else self._default_gate()
         self._options_hook = options_hook
@@ -890,14 +863,15 @@ class FanoutSession:
                 brief_row_id=spec.brief_row_id,
                 turn_id=spec.turn_id,
                 user_id_int=spec.user_id_int,
+                publish=spec.publish_finished,
             )
         return True
 
     def session_tools(self) -> list[str]:
-        """S1c: ``{Agent}`` only, never SendMessage/TaskStop (S5)."""
+        """S1c: ``{Agent}`` plus the ``SendMessage`` relay, never TaskStop (S5)."""
         from scigent.delegation import fanout_gate
 
-        return sorted(fanout_gate.COORDINATOR_ALLOWED_TOOLS)
+        return sorted(fanout_gate.COORDINATOR_ALLOWED_TOOLS | {fanout_gate.RELAY_TOOL})
 
     def _mcp_servers(self) -> dict[str, Any]:
         """B's one ``scigent_tools`` server: the union of the children's scoped ToolSpecs plus every
@@ -1003,7 +977,7 @@ class FanoutSession:
     async def _connect(self, options: Any) -> None:
         from claude_agent_sdk import ClaudeSDKClient
 
-        from scigent.model.providers import proc_tree
+        from scigent.model.providers import model_catalog, proc_tree
         from scigent.model.providers.worker_process import _client_pid
 
         client = ClaudeSDKClient(options)
@@ -1014,6 +988,7 @@ class FanoutSession:
                 await client.disconnect()
             raise
         self.client = client
+        await model_catalog.capture_from_client(client)
         self.pid = _client_pid(client)
         self.tree = proc_tree.track(self.pid) if self.pid is not None else None
         self._last_b_message = time.monotonic()
@@ -1363,6 +1338,17 @@ class FanoutSession:
             self._check_done()
         return True
 
+    async def relay(self, child_session_id: str, text: str) -> bool:
+        """Ask the coordinator to pass ``text`` to a running child with SendMessage; False when it is not running."""
+        from scigent.delegation.fanout_prompts import render_relay_request
+
+        spec = self._by_child.get(child_session_id)
+        child = self.bridge.child_by_brief(spec.brief_id) if spec is not None else None
+        if child is None or child.finalized or not child.agent_id or self.client is None or self._finishing:
+            return False
+        await self._query(render_relay_request(agent_id=child.agent_id, message=text))
+        return True
+
     async def kill(self, reason: str = "fanout_stopped") -> int:
         """Kill B's process tree and run :meth:`sweep`. Returns the number of children finalized."""
         await self._finish(reason, kill=True)
@@ -1498,14 +1484,14 @@ class InHostDelegates:
         capacity: CapacityManager | None = None,
     ) -> None:
         """``bridge_factory`` / ``gate_factory`` / ``store`` / ``capacity`` are additive (tests and
-        wiring). With an enabled ``capacity`` manager each minted child holds a ``single_delegate``
-        permit (``C_first``/``C_each`` · peak) until it is terminal or handed to the legacy rail."""
+        wiring). With a ``capacity`` manager each minted child holds a ``single_delegate`` permit (its
+        measured charge) until it is terminal or handed to a new process."""
         self.host_session_id = host_session_id
         self.live = live
         self.timers = timers
         self.fanout_id = f"host:{host_session_id}"
         self._store = store
-        self._capacity = capacity if getattr(capacity, "enabled", False) else None
+        self._capacity = capacity
         self._permits: dict[str, Any] = {}
         self._stopped_agents: set[str] = set()
         #: Bridge work (DB writes, transcript pricing) runs here, in arrival order, never on the
@@ -1562,12 +1548,11 @@ class InHostDelegates:
                 raise RuntimeError(f"in-host delegates of {self.host_session_id} were swept")
             if spec.brief_id in self._specs:
                 raise ValueError(f"brief {spec.brief_id!r} already minted on {self.fanout_id}")
-            first = not any(p is not None for p in self._permits.values())
         permit = None
         if self._capacity is not None:
-            # Raises CapacityTimeout past the admission wait: the caller runs the row on the legacy rail.
+            # Raises CapacityTimeout past the admission wait: the caller runs the row in a new process.
             permit = self._capacity.semaphore.acquire(
-                self._capacity.in_host_subagent_weight_mb(first=first), kind="single_delegate", label=spec.brief_id
+                self._capacity.in_host_subagent_weight_mb(), kind="single_delegate", label=spec.brief_id
             )
         with self._lock:
             if self._swept:
@@ -1586,6 +1571,7 @@ class InHostDelegates:
             brief_row_id=spec.brief_row_id,
             turn_id=spec.turn_id,
             user_id_int=spec.user_id_int,
+            publish=spec.publish_finished,
         )
         self._ensure_timers()
 
@@ -1602,7 +1588,7 @@ class InHostDelegates:
             if spec is None:
                 return False, f"unknown brief {brief_id!r}"
             if brief_id in self._fallback:
-                return False, f"brief {brief_id!r} already runs on the legacy rail"
+                return False, f"brief {brief_id!r} already runs in a new process"
             owner = self._claims.get(brief_id)
             if owner is not None:
                 return (True, "") if owner == tool_use_id else (False, f"brief {brief_id!r} was already dispatched")
@@ -1616,14 +1602,14 @@ class InHostDelegates:
 
     def release_dispatch(self, brief_id: str, tool_use_id: str) -> None:
         """BriefBook extension: undo a claim the bridge join refused (the brief stays unclaimed, so
-        the host model may retry or the legacy fallback takes it)."""
+        the host model may retry or the new-process fallback takes it)."""
         with self._lock:
             if self._claims.get(brief_id) == tool_use_id:
                 del self._claims[brief_id]
 
-    def claim_legacy_fallback(self, brief_id: str) -> bool:
+    def claim_fallback(self, brief_id: str) -> bool:
         """The host turn ended (or ``dispatch_s`` elapsed) without the host model calling ``Agent`` for
-        this brief: atomically take it back for the legacy rail. Exactly one of
+        this brief: atomically take it back for a new process. Exactly one of
         :meth:`claim_dispatch` / this method wins per brief."""
         with self._lock:
             if brief_id not in self._specs or brief_id in self._claims or brief_id in self._fallback:
@@ -1632,10 +1618,10 @@ class InHostDelegates:
             if child is None or child.finalized:
                 return False
             self._fallback.add(brief_id)
-            # The legacy rail owns this row's terminal now: the in-process flag keeps the bridge's
+            # The new process owns this row's terminal now: the in-process flag keeps this bridge's
             # sweep and joins away from it (no CAS is written here).
             child.finalized = True
-        self._release_permit(self._specs[brief_id].child_session_id)  # the legacy rail holds its own
+        self._release_permit(self._specs[brief_id].child_session_id)  # the new process holds its own
         with contextlib.suppress(Exception):
             self._gate.forget(self._specs[brief_id].child_session_id)
         return True
@@ -1652,34 +1638,34 @@ class InHostDelegates:
             return out
 
     def fallback_unclaimed(self) -> list[str]:
-        """End of the host turn / ``dispatch_s``: hand every unclaimed brief to the legacy rail."""
+        """End of the host turn / ``dispatch_s``: hand every unclaimed brief to a new process."""
         moved = []
         for brief_id in self.unclaimed_briefs():
-            if self.claim_legacy_fallback(brief_id) and self._run_legacy_fallback(brief_id):
+            if self.claim_fallback(brief_id) and self._run_fallback(brief_id):
                 moved.append(brief_id)
         return moved
 
-    def _run_legacy_fallback(self, brief_id: str) -> bool:
-        """Run a brief whose :meth:`claim_legacy_fallback` won on the legacy rail. A raise, or a
+    def _run_fallback(self, brief_id: str) -> bool:
+        """Run a brief whose :meth:`claim_fallback` won in a new process. A raise, or a
         refusal (``{"ok": False, ...}``, e.g. ``background_capacity_full``: nothing was started),
         takes the row back and finalizes it ``fanout_dispatch_failed`` through the bridge (one
         terminal, one wake), exactly once."""
         spec = self._specs[brief_id]
         failure: str | None = None
         try:
-            if spec.legacy_fallback is None:
-                raise RuntimeError("no legacy fallback wired for this brief")
-            result = spec.legacy_fallback()
+            if spec.fallback is None:
+                raise RuntimeError("no fallback wired for this brief")
+            result = spec.fallback()
             if not result or (isinstance(result, Mapping) and result.get("ok") is False):
                 failure = (
                     str((result or {}).get("error") or "no result") if isinstance(result, Mapping) else "no result"
                 )
         except Exception as exc:  # noqa: BLE001 — fall back to a terminal failure, exactly once
-            logger.exception("in-host %s: legacy fallback of %s failed", self.fanout_id, brief_id)
+            logger.exception("in-host %s: fallback of %s failed", self.fanout_id, brief_id)
             failure = repr(exc)[:200]
         if failure is None:
             return True
-        logger.warning("in-host %s: legacy fallback of %s refused (%s)", self.fanout_id, brief_id, failure)
+        logger.warning("in-host %s: fallback of %s refused (%s)", self.fanout_id, brief_id, failure)
         child = self.bridge.child_by_brief(brief_id)
         with self._lock:
             self._fallback.discard(brief_id)
@@ -1861,6 +1847,14 @@ class InHostDelegates:
             self.bridge.finalize_child(child_session_id, None, reason)
         return True
 
+    def relay_agent_id(self, child_session_id: str) -> str | None:
+        """The CLI agent id a relay to this running child addresses, or None when it is not running."""
+        spec = self._by_child.get(child_session_id)
+        child = self.bridge.child_by_brief(spec.brief_id) if spec is not None else None
+        if child is None or child.finalized or not child.agent_id:
+            return None
+        return child.agent_id
+
     def stop_all(self, reason: str = "fanout_stopped") -> int:
         return sum(1 for csid in self.live_child_ids() if self.stop_child(csid, reason))
 
@@ -1924,8 +1918,8 @@ class InHostDelegates:
             with self._lock:
                 stale = [b for b in stale if b not in self._claims]
             for b in stale:
-                if self.claim_legacy_fallback(b):
-                    self._run_legacy_fallback(b)
+                if self.claim_fallback(b):
+                    self._run_fallback(b)
         for child in self.bridge.idle_children(t.stall_s):
             if child.child_session_id not in self._stop_requested_at:
                 self.stop_child(child.child_session_id, "fanout_stalled")
@@ -2253,6 +2247,20 @@ class FanoutSupervisor:
             return in_host.stop_child(child_session_id, reason)
         return False
 
+    def relay(self, child_session_id: str, text: str, send_to_host: Callable[[str, str], bool]) -> bool:
+        """Pass ``text`` to a running child through B's coordinator or, in-host, through ``send_to_host(host, request)``."""
+        from scigent.delegation.fanout_prompts import render_relay_request
+
+        with self._lock:
+            session = self._by_child.get(child_session_id)
+            in_host = next((ih for ih in self._in_host.values() if ih.owns(child_session_id)), None)
+        if session is not None:
+            return bool(self.lt.call(session.relay(child_session_id, text), 60))
+        agent_id = in_host.relay_agent_id(child_session_id) if in_host is not None else None
+        if agent_id is None:
+            return False
+        return bool(send_to_host(in_host.host_session_id, render_relay_request(agent_id=agent_id, message=text)))
+
     def stop_fanout(self, fanout_id: str, reason: str = "fanout_stopped") -> int:
         unstarted = self._unstarted(fanout_id)
         if unstarted is not None:
@@ -2413,7 +2421,7 @@ def current_fanout_supervisor() -> FanoutSupervisor | None:
 
 
 def get_fanout_supervisor() -> FanoutSupervisor:
-    """The process-wide supervisor (created on first use; only ever called when a flag is on)."""
+    """The process-wide supervisor (created on first use)."""
     global _SUPERVISOR
     with _SUPERVISOR_LOCK:
         if _SUPERVISOR is None:
@@ -2423,24 +2431,19 @@ def get_fanout_supervisor() -> FanoutSupervisor:
 
             cfg = ScigentConfig.from_env()
             manager = get_manager()
-            # SCIGENT_CAPACITY_MANAGER off: no capacity manager is built (the supervisor then admits
-            # by ``max_fanout_processes`` alone), so that kill switch stays independent of fan-out.
-            capacity = get_capacity_manager(cfg) if cfg.capacity_manager else None
+            capacity = get_capacity_manager(cfg)
             sup = FanoutSupervisor(config=cfg, manager=manager, capacity=capacity)
-            if capacity is not None:
-                # Under a fan-out policy this kill is only the hard fallback (capacity parks first).
-                capacity.add_sustained_red_listener(lambda: sup.on_memory_pressure("red"))
-                add_source = getattr(capacity, "add_process_source", None)
-                if add_source is not None:  # RAM governor: measured B memory + its live children
-                    from scigent.runtime.ram_governor import KIND_FANOUT, ProcessRecord
+            # This kill is only the hard fallback (capacity parks first).
+            capacity.add_sustained_red_listener(lambda: sup.on_memory_pressure("red"))
+            from scigent.runtime.ram_governor import KIND_FANOUT, ProcessRecord
 
-                    add_source(
-                        lambda: [
-                            ProcessRecord(s.fanout_id, s.pid, KIND_FANOUT, len(s.live_child_ids()))
-                            for s in sup.sessions()
-                            if getattr(s, "pid", None) is not None
-                        ]
-                    )
+            capacity.add_process_source(
+                lambda: [
+                    ProcessRecord(s.fanout_id, s.pid, KIND_FANOUT, len(s.live_child_ids()))
+                    for s in sup.sessions()
+                    if getattr(s, "pid", None) is not None
+                ]
+            )
             add_release = getattr(manager, "add_release_listener", None)
             if add_release is not None:
                 add_release(lambda key, reason: on_host_released(key, reason=reason))
@@ -2463,21 +2466,47 @@ def reset_fanout_supervisor() -> None:
 
 
 def on_host_interrupt(host_session_id: str) -> int:
-    """``gateway.interrupt`` / host Stop (runner.py, workstream A): stop this host's fan-out and
-    in-host children. Returns children asked to stop. No-op (0) when no supervisor exists."""
+    """Stop the fan-out and in-host children of ``host_session_id``, or the session itself when it is
+    one, and return how many were asked to stop."""
     sup = _SUPERVISOR
     if sup is None:
         return 0
     try:
-        return sup.stop_host(host_session_id, "fanout_stopped")
+        stopped = sup.stop_host(host_session_id, "fanout_stopped")
+        if sup.owns_child(host_session_id) and sup.stop_child(host_session_id, "fanout_stopped"):
+            stopped += 1
+        return stopped
     except Exception:  # noqa: BLE001 — the host interrupt must still proceed
         logger.exception("fanout: on_host_interrupt(%s) failed", host_session_id)
         return 0
 
 
+def stop_child(child_session_id: str) -> bool:
+    """Stop one live child of either placement and its nested descendants; False when no process holds it."""
+    sup = _SUPERVISOR
+    if sup is None or not sup.owns_child(child_session_id):
+        return False
+    stopped = sup.stop_child(child_session_id, "fanout_stopped")
+    try:
+        from scigent.permissions.broker import broker
+
+        broker().release_session(child_session_id, event="stopped")
+    except Exception:  # noqa: BLE001
+        logger.warning("fanout: permission release failed for stopped child %s", child_session_id, exc_info=True)
+    return stopped
+
+
+def relay_to_child(child_session_id: str, text: str, send_to_host: Callable[[str, str], bool]) -> bool:
+    """Pass the user's ``text`` to a running child through the process that runs it; False when none does."""
+    sup = _SUPERVISOR
+    if sup is None or not sup.owns_child(child_session_id):
+        return False
+    return sup.relay(child_session_id, text, send_to_host)
+
+
 def run_turn_epilogue(host_session_id: str) -> None:
     """End of ``run_turn`` under ``lock_for(A)`` (runner.py epilogue, workstream A): run deferred fork
-    creation, then fall back any unclaimed Q-11 brief to the legacy rail. No-op when nothing pending."""
+    creation, then fall back any unclaimed Q-11 brief to a new process. No-op when nothing pending."""
     sup = _SUPERVISOR
     if sup is None:
         return None

@@ -166,12 +166,9 @@ class Session_(Base):
         ``completed/late_completed_after_timeout``; confirmed producer death without a carrier resolves
         it to ``timeout/child_timeout_no_carrier``.
     ``interrupted``
-        NON-terminal and RESUMABLE: the child's run raised mid-flight (SOFT-2139), or the gateway
-        startup reconcile found it orphaned by a dead owner (SOFT-3006). The gate
-        ``resume_delegation`` keys on — it refuses any other status, and deliberately leaves the
-        status in place for the whole resumed run, so a child running RIGHT NOW can read
-        ``interrupted``. Note the two writers disagree on ``ended_at``: ``_stamp_child_interrupted``
-        leaves it NULL, the reconcile stamps it (with ``exit_reason='gateway_process_lost'``).
+        The gateway startup reconcile found the child orphaned by a dead owner (SOFT-3006) and
+        stamped it with ``exit_reason='gateway_process_lost'``; older rows also carry it from a run
+        that raised mid-flight. Its partial transcript stays readable.
 
     ``paused_quota`` / ``paused_memory`` / ``paused_budget``
         NON-terminal PARK (throttling plan B.3; the one writer is ``scigent.runtime.park``): the usage
@@ -206,9 +203,7 @@ class Session_(Base):
     Known gap, stated so it is not mistaken for a rule: a lifecycle close DOWNGRADES an
     ``interrupted`` row to ``ended`` and restamps its ``ended_at``, leaving any
     ``gateway_process_lost`` ``exit_reason`` paired with a status that no longer matches it; a later
-    resume then clears that ``exit_reason`` outright. After the downgrade ``resume_delegation``
-    refuses the child whether or not it was reopened. Carrying an interrupted child's resumability
-    (and its forensics) across a close is outside SOFT-3289's scope.
+    resume then clears that ``exit_reason`` outright.
     """
 
     __tablename__ = "sessions"
@@ -288,16 +283,8 @@ class Session_(Base):
     worker_sdk_session_id: Mapped[str | None] = mapped_column(nullable=True)
     exit_reason: Mapped[str | None] = mapped_column(nullable=True)
     # SOFT-3152 (durable): when a stop was requested for this session, as a UTC timestamp string.
-    # The RAM stop registry (``scigent.delegation.stop_registry``) covers only a child with a LIVE
-    # thread — it registers on launch and unregisters in a ``finally`` when the run returns. A
-    # delegate parked on ``status='awaiting_background'`` has already returned, so it sits in neither
-    # ``_agents`` nor ``_LIVE``, and a stop aimed at it reached nothing at all: the gateway would
-    # later wake it on its work's completion and drive a FULL agent turn, spending real money on work
-    # the user already cancelled. A RAM-only registry structurally cannot cover a child with no live
-    # thread, so the flag has to outlive the process. NULL = no stop ever requested (the overwhelming
-    # majority of rows). Written by ``StateDB.mark_session_stop_requested`` (idempotent, first write
-    # wins) and CLEARED by ``resume_delegation``, which is a deliberate decision to run the child
-    # again and must not inherit a stale refusal.
+    # NULL = no stop ever requested (the overwhelming majority of rows). Written by
+    # ``StateDB.mark_session_stop_requested`` (idempotent, first write wins).
     stop_requested_at: Mapped[str | None] = mapped_column(nullable=True)
     iterations_used: Mapped[int | None] = mapped_column(nullable=True)
     # SOFT-3006: schema-local process generation stamped in create_session's single INSERT
@@ -315,14 +302,9 @@ class Session_(Base):
     # always populates it on new INSERTs and the follow-on migration backfills existing rows,
     # so it's effectively never None in practice.
     sort_ns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # SOFT-2378 + SOFT-2464 (durable): a delegate child's SPAWN-TIME runtime state, serialized as a
-    # JSON object {tool_grant:[names]|null, brief:str, bg_review_enabled:bool,
-    # worker_model_override:str|null, child_iteration_cap:int}. Written once at spawn (StateDB
-    # .set_delegate_runtime); read by ScigentGateway._make_agent to RESTORE a cold-rehydrated delegate
-    # instead of resetting it to host defaults. NULL = legacy/non-delegate row → cold rehydrate stays
-    # fail-closed (empty grant via _bounded_delegate_manifest, host field defaults). A stored
-    # tool_grant of [] ("resolved to empty") is DISTINCT from NULL ("absent") — the restore path must
-    # not conflate them (SOFT-2378).
+    # A delegate child's SPAWN-TIME runtime state as a JSON object (tool grant, brief, depth and the
+    # fan-out backend keys), written at spawn by ``StateDB.set_delegate_runtime``. NULL = a
+    # non-delegate row.
     delegate_runtime: Mapped[str | None] = mapped_column(nullable=True)
     # SOFT-3401: four nullable, user-selected root controls plus the immutable model/effort
     # copied into a delegated child in the same INSERT that creates it. NULL root values mean
@@ -949,8 +931,7 @@ class WorkerProcessRow(Base):
     """One persistent Claude Code CLI process scigent spawned (wave 2, plan §3.1 / WAVE2 §3.3).
 
     ``kind='host'`` is a persistent host ``LiveSession`` (``SCIGENT_PERSISTENT_SESSIONS``);
-    ``kind='fanout'`` is a fan-out process B (``SCIGENT_FANOUT_MODE``). Written only when one of those
-    flags is on. ``owner_generation`` names the scigent server process that spawned it, so a restarted
+    ``kind='fanout'`` is a fan-out process B. ``owner_generation`` names the scigent server process that spawned it, so a restarted
     server's boot reconcile (``live_worker_processes(exclude_generation=<mine>)``) finds every process
     a dead generation left behind and kills it after a ``create_time`` check (a recycled PID never
     matches the recorded ``create_time``). ``state`` is ``live`` until teardown / recycle / crash.

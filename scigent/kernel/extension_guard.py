@@ -34,13 +34,10 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from scigent.kernel.ansi_strip import strip_ansi
 from scigent.kernel.text_normalize import invisible_name, scan_invisible
-
-if TYPE_CHECKING:  # avoid an import cycle (scigent.tools -> ... ) at module import time
-    from scigent.tools.format import ToolManifest
 
 log = logging.getLogger(__name__)
 
@@ -886,8 +883,6 @@ def scan_extension(
             content = ""
         findings = scan_text(content, file=as_path.name)
         resolved_name = name or as_path.stem
-        if kind == "tool":  # manifests-only impl gate (d2.2)
-            findings.extend(_scan_tool_manifest(as_path))
     else:
         findings = scan_text(str(path_or_text))
         resolved_name = name
@@ -902,122 +897,13 @@ def scan_extension(
     )
 
 
-def verdict_policy(verdict: Verdict, source: Source, role: str) -> Literal["allow", "block"]:
-    """Single-tenant install decision (replaces the Hermes trust ladder).
-
-    Bundled extensions always load. For user- and agent-authored extensions a
-    ``critical`` verdict blocks; ``caution``/``safe`` allow. The developer role does
-    NOT relax ``critical`` — parity with ``command_policy``'s HARDLINE tier, where
-    exfil/irrecoverable damage is denied for every role.
-    """
+def verdict_policy(verdict: Verdict, source: Source) -> Literal["allow", "block"]:
+    """Allow bundled extensions, block a ``critical`` verdict on any other, and allow the rest."""
     if source == "bundled":
         return "allow"
     if verdict == "critical":
         return "block"
     return "allow"
-
-
-# ---------------------------------------------------------------------------
-# Manifests-only gate (d2.2, LOCKED decision #4)
-#
-# Tool authoring is manifests-only: an authored TOOL.yaml's ``impl:`` may only point
-# at a callable that an already-vetted BUNDLED tool also uses. The gate is exact
-# full-string membership in the bundled-impl set — bundled impls span
-# ``scigent.tools`` and ``scigent.crawl``, so a ``scigent.tools.*`` namespace prefix would be both too
-# loose and too strict. Validation is a PURE string check with no import side
-# effects, so the LOAD path (d2.4) refuses a hostile impl BEFORE the registry ever
-# resolves/imports it.
-# ---------------------------------------------------------------------------
-
-_ALLOWLIST_CACHE: frozenset[str] | None = None
-
-
-def allowlisted_impls() -> frozenset[str]:
-    """The ``module:callable`` impl strings declared by BUNDLED TOOL.yaml (cached).
-
-    Seeded verbatim from ``config.tools_bundled_dir``; the bundled set is fixed at
-    install, so the result is cached. Reset via :func:`_reset_guard_singletons_for_tests`.
-    """
-    global _ALLOWLIST_CACHE
-    if _ALLOWLIST_CACHE is not None:
-        return _ALLOWLIST_CACHE
-
-    import yaml  # local: keep yaml off the hot skill/agent scan path
-
-    from scigent.config import ScigentConfig
-
-    impls: set[str] = set()
-    bundled_dir = ScigentConfig.from_env().tools_bundled_dir
-    for path in sorted(bundled_dir.rglob("*.yaml")):
-        try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            continue
-        impl = raw.get("impl") if isinstance(raw, dict) else None
-        if isinstance(impl, str) and impl:
-            impls.add(impl)
-    _ALLOWLIST_CACHE = frozenset(impls)
-    return _ALLOWLIST_CACHE
-
-
-def validate_tool_manifest(manifest: ToolManifest) -> list[Finding]:
-    """Manifests-only gate: an authored tool's ``impl:`` must match a bundled callable.
-
-    Pure string check — NO import side effects. A malformed (no-colon) impl yields a
-    ``critical`` ``impl_malformed`` finding; an impl outside the bundled allowlist
-    yields a ``critical`` ``impl_not_allowlisted`` finding. Both are ``critical`` and
-    the developer role does NOT relax them (parity with ``verdict_policy`` /
-    ``command_policy`` HARDLINE).
-    """
-    impl = getattr(manifest, "impl", "") or ""
-    if ":" not in impl:
-        return [
-            Finding(
-                "impl_malformed",
-                "critical",
-                "manifest",
-                "TOOL.yaml",
-                0,
-                impl or "(empty)",
-                "tool impl is malformed (expected 'module.path:callable')",
-            )
-        ]
-    if impl not in allowlisted_impls():
-        return [
-            Finding(
-                "impl_not_allowlisted",
-                "critical",
-                "manifest",
-                "TOOL.yaml",
-                0,
-                impl,
-                "tool impl is not an allowlisted bundled callable (manifests-only)",
-            )
-        ]
-    return []
-
-
-def _scan_tool_manifest(path: Path) -> list[Finding]:
-    """Run the manifests-only impl gate on a TOOL.yaml; never imports the impl.
-
-    A manifest that fails to parse is the registry loader's concern (it reports that
-    separately), so the impl gate simply has nothing to check and returns ``[]``.
-    """
-    import yaml
-
-    from scigent.tools.format import ToolManifest
-
-    try:
-        manifest = ToolManifest.from_yaml_file(path)
-    except (OSError, ValueError, TypeError, yaml.YAMLError):
-        return []
-    return validate_tool_manifest(manifest)
-
-
-def _reset_guard_singletons_for_tests() -> None:
-    """Clear cached guard state (the bundled-impl allowlist) — tests only."""
-    global _ALLOWLIST_CACHE
-    _ALLOWLIST_CACHE = None
 
 
 def content_hash(path: str | Path) -> str:

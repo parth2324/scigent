@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -177,14 +176,16 @@ def delegate_task(
     background: bool | None = None,
     active_dir: str = "",
     contract: dict | None = None,
+    context: str = "fresh",
+    placement: str = "same_process",
 ) -> dict[str, Any]:
     """Spawn a child Mind, run the brief, return the result dict.
 
     Parameters
     ----------
     task_brief
-        The user-style instruction the child should follow. Be specific —
-        children have NO conversation history, only this brief.
+        The user-style instruction the child should follow. Be specific — a ``fresh`` child has NO
+        conversation history, only this brief.
     persona
         Name of a registered specialist persona (e.g. ``"librarian"``, ``"analyst"``).
         When set, the child is scoped to that persona's ``tool_scope`` (resolved from the
@@ -202,11 +203,11 @@ def delegate_task(
     background
         **Defaults to background at the host; opt out only when the next step needs the result inline
         (SOFT-2844 / SOFT-2871).** OMITTED → ``True`` at depth 0 (a host delegation returns a handle
-        ``{ok, background, background_task_id, status:"running"}`` IMMEDIATELY so the host stays free;
+        ``{ok, background, background_task_id, child_session_id, status}`` IMMEDIATELY so the host stays free;
         a brief done-notice folds into its next turn and ``get_delegation_result(child_session_id=…)``
         returns the full synthesis) and ``False`` at depth>0 (a child cannot background — a
-        backgrounded grandchild is an orphan). Pass ``background=False`` explicitly to run INLINE and
-        get the child's full result in this call's return value — do this only when the very next step
+        backgrounded grandchild is an orphan). Pass ``background=False`` explicitly to wait for the
+        child and get its result in this call's return value — do this only when the very next step
         hard-depends on it, since it blocks the host until the child finishes. Validation
         (persona / allowlist) runs synchronously either way, so a malformed delegation errors
         immediately. ``launch_campaign`` (``scigent/tools/campaign.py``) passes ``background=False``.
@@ -215,8 +216,12 @@ def delegate_task(
         by the parent's reach and refused synchronously otherwise (:meth:`ChildContract.for_child`).
     contract
         A :class:`ChildContract` argument (``{access: [{path, access}]}``) that narrows the reach the
-        child inherits. A code-dev persona child always runs on the fan-out substrate
-        (:func:`_delegate_code_dev_child`), never the legacy rail.
+        child inherits.
+    context
+        ``"fresh"`` (default) or ``"inherit"`` (a fork of this conversation), per decision 2.
+    placement
+        ``"same_process"`` (default, a subagent of the caller's live process) or ``"new_process"``;
+        ``spawn.route_brief`` decides the fallbacks.
     Notes
     -----
     SOFT-2291: this docstring is call-mechanics only. WHEN to prefer a specialist over an ad-hoc
@@ -233,6 +238,8 @@ def delegate_task(
         background=background,
         active_dir=active_dir,
         contract=contract,
+        context=context,
+        placement=placement,
     )
 
 
@@ -292,56 +299,8 @@ def get_delegation_result(child_session_id: str) -> dict[str, Any]:
 
 @wrap_tool()
 def stop_delegation(child_session_id: str) -> dict[str, Any]:
-    """Stop a delegated child AND hand its work back (SOFT-3071 #3, extended by SOFT-3118).
-
-    Before this existed there was no way to stop a child at all: the only cancel signal was the host
-    TURN's Event, and ``run_conversation`` mints a fresh one per turn, so a background child (the
-    ``delegate_task`` default at depth 0) held a stale reference no later stop could reach. A stop
-    request therefore did nothing until the child's 3600s wall-clock seatbelt fired.
-
-    SOFT-3118: setting that Event was ALL this did, which stranded the child's work twice over — its
-    partial findings were never reported, and any background run it had submitted kept executing with
-    nobody left to read it. A stop now performs five things, in this order:
-
-    1. **Abort its in-flight model IO** (:func:`_abort_child_inflight_io`) — the one part of "stop
-       now" that is actually enforceable rather than cooperative.
-    2. **Record the stop durably** in ``sessions.stop_requested_at`` before signalling. This is the
-       only effect that survives the child's thread and reaches a child parked on background work.
-    3. **Deliver the cooperative Event and latch ``_interrupt_requested``.** Both happen through
-       ``stop_registry.request_stop``: the Event stops the next loop while the latch abandons the
-       rest of an in-flight tool batch, and the child's registered stop resources are cancelled. CPython
-       cannot kill in-process compute, so this remains cooperative at the current call boundary.
-    4. **Schedule ONE bounded wind-down turn** (:func:`_run_winddown_turn`), with only non-heavy tools —
-       ``compute_class == "local"``, read from the manifests — so the
-       child hands back what it has. The filter is load-bearing, not cosmetic: a child that submits a
-       NEW job during its own teardown is strictly worse than a hard stop. One-shot, on its own
-       thread, and skipped entirely for a PARKED child, which has no turn to wind down.
-    5. **Return the honest envelope** containing partial text, stop state,
-       and any degradation information. A missing effect is reported rather than hidden.
-
-    This is deliberately ONE verb, not a second "stop harder". Two stop verbs with different
-    semantics would fork the honest-reporting contract below and make the model choose.
-
-    **What it reports.** The stop is still partly cooperative, so honesty is still the point, and the
-    state machine now has a middle value:
-
-    * ``state="stopping"``     — signalled, the child's own run has not returned yet.
-    * ``state="winding_down"`` — its run is over and the hand-back turn is executing. **Work is still
-      in flight.** Not stopped.
-    * ``state="stopped"``      — nothing of this child is running any more.
-    * ``state="unreachable"``  — no live child here and a non-terminal row: nothing was signalled.
-
-    A caller must not collapse the first two into the third. Reporting "stopped" for a child still
-    working is exactly the dishonesty this tool exists to eliminate.
-    """
+    """Stop a delegated child through the process that runs it and return its partial work and honest stop state."""
     return spawn.stop_delegation(child_session_id)
-
-
-@wrap_tool()
-@_redact_public_delegation_costs
-def resume_delegation(child_session_id: str) -> dict[str, Any]:
-    """Public tool wrapper for the claimed resume implementation."""
-    return spawn.resume_delegation(child_session_id)
 
 
 @wrap_tool()
@@ -350,71 +309,55 @@ def resume_delegation(child_session_id: str) -> dict[str, Any]:
 def delegate_parallel(briefs: list, max_iterations: int = 64) -> dict[str, Any]:
     """Fan out N child Minds concurrently (one per brief) and return HANDLES immediately (SOFT-2871).
 
-    Each brief is a dict ``{task, persona?, tool_allowlist?, active_dir?, contract?, max_iterations?}``
-    mirroring delegate_task.
-    Host-only (refused at depth>0).
+    Each brief is a dict ``{task, persona?, tool_allowlist?, active_dir?, contract?, context?, placement?,
+    max_iterations?}`` mirroring delegate_task. Each brief is routed by ``spawn.route_brief``: a
+    ``same_process`` brief becomes a subagent of the host's own live process, the ``new_process`` briefs
+    share one fan-out process. There is no join: each child delivers itself later through
+    ``ChildFinishedEvent``. Scope resolution runs synchronously per brief, so a malformed brief comes back
+    in ``refusals`` at once. ``max_delegation_tree_s`` is the one wall-clock ceiling shared by the
+    call's children. A delegated child's call waits for its children and returns their results.
 
-    **There is no join.** This used to run the children on a ThreadPoolExecutor and block the host tool
-    call until they all finished or timed out — which silently LOST work: the kernel's
-    ``_dispatch_tools_concurrent`` abandons any tool at ``tool_dispatch_timeout_s`` (300 s by default),
-    returning an is_error string and calling ``shutdown(wait=False, cancel_futures=True)``. The fan-out
-    kept executing on an orphaned thread and returned into a future nobody held, and because no
-    ``ChildFinishedEvent`` was ever published for a fan-out child, the results existed ONLY as that
-    discarded return value. The children's session rows were durable the whole time; the parent just
-    lost every handle to them.
-
-    So each brief is now launched on the SAME per-session background rail ``delegate_task`` uses
-    (``_launch_background_child``), and each child delivers itself later via ``CHILD_FINISHED`` ->
-    the gateway/daemon wake rail. Consequences worth knowing:
-
-    * Every child gets its OWN ``uuid4`` task id. The gateway batches pending children per parent and
-      dedups them by field equality, so a shared batch id would fold two identically-failing siblings
-      into one notice. Distinct ids also let the drain fold a whole wave into ONE wake turn without
-      losing any of them.
-    * Capacity is the ONE per-session background pool (``max_background_delegates``, default 4).
-      Over capacity a launch QUEUES (bounded by ``_BG_MAX_QUEUED_PER_SESSION``) rather than being
-      refused, so a fan-out wider than the cap still launches every brief. ``max_inflight_delegates``
-      no longer governs this path.
-    * ``max_delegation_tree_s`` (h6/SOFT-2103) survives as the ONE cooperative deadline SHARED by the
-      batch's children — the half of ``tree_deadline`` that bounded the join is gone with the join.
-    * Scope resolution (persona / ``tool_allowlist``) runs SYNCHRONOUSLY per brief, exactly as
-      ``delegate_task`` does, so a malformed brief comes back in ``refusals`` at once instead of as a
-      deferred failure notice.
-    * ``max_iterations`` (top-level AND per-brief, default 64) is still clamped to
-      [8, ``ScigentConfig.max_delegate_iterations``] — shipped ceiling 120 (SOFT-2792) — at the SAME
-      ``_run_one_brief`` site delegate_task uses, so both entry points resolve one ceiling.
-      ``exit_reason`` is forwarded opaquely from each child (the kernel/h5 owns it).
-
-    Returns ``{ok, background, n_launched, tasks:[{brief_index, background_task_id, status}],
-    n_refused, refusals:[...]}``. Full per-child output is reachable via ``get_delegation_result``.
+    Returns ``{ok, background, n_launched, tasks:[{brief_index, background_task_id, child_session_id,
+    status, dispatch_directive?}], n_refused, refusals:[...], warnings?}``.
     """
     return spawn.delegate_batch(briefs, max_iterations)
 
 
 # h4: @wrap_tool derives {"type": "array"} from the bare `list` annotation but CANNOT infer the per-item
-# shape — advertise the brief item schema ({task, persona?, tool_allowlist?, active_dir?, contract?}) so the
-# worker passes well-formed objects (a generic `list[dict]` annotation would instead fall through to the string
-# default).
-def delegate_parallel_briefs_schema(fanout_mode: str) -> dict[str, Any]:
-    """The advertised ``briefs`` schema. Wave 2 (WAVE2_INTERFACES.md §5.D): the optional per-brief
-    ``context`` property exists ONLY when ``fanout_mode`` is ``auto`` or ``fork`` — the modes in which
-    an ``inherit`` brief can actually receive the host's history (``tests/spawn_fanout/test_flags_off.py``)."""
+# shape, so the brief item schema is advertised explicitly.
+def _placement_properties() -> dict[str, Any]:
+    """The ``context`` and ``placement`` properties shared by ``delegate_task`` and every ``delegate_parallel`` brief."""
+    return {
+        "context": {
+            "type": "string",
+            "enum": ["fresh", "inherit"],
+            "description": (
+                '"inherit" gives the child a copy of this conversation\'s history; '
+                '"fresh" (default) starts it with only its brief.'
+            ),
+        },
+        "placement": {
+            "type": "string",
+            "enum": ["same_process", "new_process"],
+            "description": (
+                '"same_process" (default) runs the child as a subagent inside your own process; '
+                '"new_process" runs it in a separate process. An inherit brief, a foreground call, or a '
+                "brief your process cannot host runs in a new process, and the result carries a warning."
+            ),
+        },
+    }
+
+
+def delegate_parallel_briefs_schema() -> dict[str, Any]:
+    """The advertised ``briefs`` schema."""
     properties: dict[str, Any] = {
         "task": {"type": "string", "description": "The sub-task instruction (required)."},
         "persona": {"type": "string", "description": "Optional registered specialist persona name."},
         "tool_allowlist": {"type": "string", "description": "Optional comma-separated tool names (ad-hoc child)."},
         "active_dir": {"type": "string", "description": "Optional child active directory (as in delegate_task)."},
         "contract": child_contract_schema(),
+        **_placement_properties(),
     }
-    if fanout_mode in {"auto", "fork"}:
-        properties["context"] = {
-            "type": "string",
-            "enum": ["fresh", "inherit"],
-            "description": (
-                'Optional. "inherit" gives this child a copy of this conversation\'s history; '
-                '"fresh" (default) starts it with only its brief.'
-            ),
-        }
     return {
         "type": "array",
         "description": "List of sub-task briefs to run concurrently.",
@@ -422,12 +365,8 @@ def delegate_parallel_briefs_schema(fanout_mode: str) -> dict[str, Any]:
     }
 
 
-# The kill switch is read from the environment at import, exactly as ScigentConfig._choice_env parses
-# it (the tool registry snapshots ``input_schema`` when it builds the ToolSpec, so a mode change
-# needs a restart like every other wave-2 kill switch).
-delegate_parallel.input_schema["properties"]["briefs"] = delegate_parallel_briefs_schema(  # type: ignore[attr-defined]
-    os.environ.get("SCIGENT_FANOUT_MODE", "legacy").strip().lower() or "legacy"
-)
+delegate_parallel.input_schema["properties"]["briefs"] = delegate_parallel_briefs_schema()  # type: ignore[attr-defined]
 
 
 delegate_task.input_schema["properties"]["contract"] = child_contract_schema()  # type: ignore[attr-defined]
+delegate_task.input_schema["properties"].update(_placement_properties())  # type: ignore[attr-defined]

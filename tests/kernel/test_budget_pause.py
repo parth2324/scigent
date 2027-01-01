@@ -1,6 +1,6 @@
 """DECISIONS 2026-12-24 "No wrap-up; project memory in the prompt": iteration-budget exhaustion PAUSES
 the session like a park (checkpoint + ``paused_budget`` + the turn's last update), with no extra model
-call, and stays resumable by the user (next message) or, for a delegated child, by its parent.
+call, and stays resumable by the user (next message); a paused delegated child keeps its park.
 
 Agents are attribute shells (``__new__``) driving the real ``_kernel``; the store is the sqlite StateDB
 harness. No model call (the worker call is a counting double).
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import inspect
 import re
-import types
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -78,7 +77,6 @@ def _kernel_agent(db: Any, responses: list[Any], *, sid: str = "S1") -> Any:
     agent.state_db = db
     agent.active_agent_id = "host"
     agent.parent_session_id = None
-    agent._session_is_delegate = False
     agent._worker_contract = WorkerContract(owns_tool_loop=True)
     agent._interrupt_requested = False
     agent._turn_id = 0
@@ -97,7 +95,6 @@ def _kernel_agent(db: Any, responses: list[Any], *, sid: str = "S1") -> Any:
         return responses.pop(0)
 
     agent._call_llm = call_llm
-    agent._delegation_stop = lambda: None
     agent._drain_pending_queue = lambda: None
     agent._safe_prefix_barrier = lambda: []
     agent._open_steer_window = lambda enabled=True: None
@@ -256,74 +253,15 @@ def test_runner_unparks_on_a_typed_user_message() -> None:
     assert "park.unpark(self._state_db, ctx.session_id)" in source
 
 
-# -- delegated child: paused, reported to the parent, resumable by it --------------------------------
+# -- delegated child: the terminal stamp keeps its park ---------------------------------------------
 
 
-class _FakeChild:
-    def __init__(self, sid: str) -> None:
-        self.session_id = sid
-        self.config = types.SimpleNamespace(mute_delegated_children=True)
-        self.prompts: list[str] = []
-
-    def run_conversation(self, text: str, **_kw: Any) -> Any:
-        self.prompts.append(text)
-        return types.SimpleNamespace(
-            session_id=self.session_id,
-            text="done",
-            tool_calls=0,
-            iterations_used=1,
-            cost_usd=0.0,
-            exit_reason="completed",
-        )
-
-
-def _resume_env(monkeypatch: pytest.MonkeyPatch, child: _FakeChild) -> None:
-    gateway = types.SimpleNamespace(get_or_create_agent=lambda ctx: child)
-    monkeypatch.setattr(spawn, "resolve_parent_context", lambda: {"parent_session_id": "host", "gateway": gateway})
-    monkeypatch.setattr(spawn, "_autonomy_refusal", lambda ctx: None)
-    monkeypatch.setattr(spawn, "_bind_child_stream_callbacks", lambda c: None)
-    monkeypatch.setattr(spawn, "rearm_delegation_seatbelts", lambda c, **kw: None)
-    monkeypatch.setattr(spawn, "_stamp_and_retain_after_run", lambda c, r, g: None)
-    monkeypatch.setattr(spawn, "_child_home", lambda *a, **kw: None)
-
-
-def test_budget_paused_child_keeps_its_park_and_the_parent_resumes_it(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_budget_paused_child_keeps_its_park(db: Any) -> None:
     _add(db, "host")
     _add(db, "child", parent="host")
     assert park.pause_for_budget(db, "child", in_progress="step 4 of 9").outcome == "parked"
-    # The run's own outcome stamp loses to the park, so the child stays resumable.
     spawn._stamp_child_outcome("child", status="completed", exit_reason="budget_exhausted")
     assert _status(db, "child") == park.PAUSED_BUDGET
-    meta = spawn._paused_result_metadata("child")
-    assert meta["paused"] is True and meta["status"] == park.PAUSED_BUDGET and "resume_delegation" in meta["hint"]
-
-    child = _FakeChild("child")
-    _resume_env(monkeypatch, child)
-    out = spawn.resume_delegation("child")
-
-    assert out["ok"] is True and out["resumed"] is True and out["text"] == "done"
-    assert "paused" not in out  # the resumed run finished: no longer parked
-    assert _status(db, "child") == "active"
-    (prompt,) = child.prompts
-    assert prompt.startswith(spawn._RESUME_NUDGE)
-    assert "Parked as paused_budget" in prompt and "In progress: step 4 of 9" in prompt
-
-
-def test_completion_review_never_redrives_a_paused_child(db: Any) -> None:
-    _add(db, "host")
-    _add(db, "child", parent="host", status=park.PAUSED_BUDGET)
-    child = SimpleNamespace(run_conversation=lambda *a, **k: pytest.fail("re-driven a paused child"))
-    result = SimpleNamespace(session_id="child", text="partial", exit_reason="budget_exhausted", iterations_used=4)
-    out, outcome = spawn._run_completion_review(
-        reviewer_enabled=True,
-        child=child,
-        child_agent_id="any",
-        result=result,
-        task_brief="t",
-        parent_session_id="host",
-        gateway=None,
-    )
-    assert out is result and outcome.status == "skipped"
 
 
 # -- no wrap-up code remains ---------------------------------------------------------------------------

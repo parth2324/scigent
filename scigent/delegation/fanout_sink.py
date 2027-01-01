@@ -18,6 +18,8 @@ queued → dispatched)           row's panel PATCH (``child_sessions.delegate_ch
 ``stream_text`` /              the child page stream only (text never rides the multiplexed WS)
 ``stream_thinking``
 ``child_released`` (terminal)  the child page stream is released + a frame with the terminal PATCH
+``message_relayed``            a frame ``{relayed: true}``: the child's transcript gained a relayed
+                               user row (a viewer re-reads the page)
 =============================  ===============================================================
 
 The hub is the ONE multiplexed channel (I4): nothing here opens a stream per child for the panel.
@@ -171,6 +173,9 @@ class SessionUpdatesFanoutSink(FanoutSink):
         if status != "starting":
             return  # per-tool done/error do not settle a row (activity.child_session_delta contract)
         self._frame(child.child_session_id, {"busy": True, "tool": child.persona or "delegated_worker"})
+
+    def message_relayed(self, child: ChildRecord) -> None:
+        self._frame(child.child_session_id, {"relayed": True})
 
     def stream_text(self, child: ChildRecord, text: str) -> None:
         callbacks = self._stream(child)

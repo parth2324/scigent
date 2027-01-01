@@ -184,7 +184,6 @@ def create_skill(
     scope: str = "project",
     status: str = "active",
     source: str | None = None,
-    role: str = "user",
     config: ScigentConfig | None = None,
     user_id: str = "local",
     project_id: str = "default",
@@ -214,7 +213,7 @@ def create_skill(
 
     content = _compose(name, description, slash, status, body)
     result = extension_guard.scan_extension(content, "skill", source=source, name=name)  # WHAT guard
-    if extension_guard.verdict_policy(result.verdict, result.source, role) == "block":
+    if extension_guard.verdict_policy(result.verdict, result.source) == "block":
         extension_guard.quarantine(result, config=config)
         return {
             "ok": False,
@@ -233,7 +232,6 @@ def promote_skill(
     *,
     scope: str = "project",
     source: str | None = None,
-    role: str = "user",
     config: ScigentConfig | None = None,
     user_id: str = "local",
     project_id: str = "default",
@@ -263,7 +261,7 @@ def promote_skill(
         return {"ok": False, "error": f"{name!r} is not a draft (status={fm.get('status')!r})"}
 
     result = extension_guard.scan_extension(target, "skill", source=source, name=name)  # re-scan on promote
-    if extension_guard.verdict_policy(result.verdict, result.source, role) == "block":
+    if extension_guard.verdict_policy(result.verdict, result.source) == "block":
         extension_guard.quarantine(result, config=config)
         return {
             "ok": False,
@@ -283,7 +281,6 @@ def patch_skill(
     new_body: str,
     *,
     scope: str = "project",
-    role: str = "user",
     config: ScigentConfig | None = None,
     user_id: str = "local",
     project_id: str = "default",
@@ -342,7 +339,7 @@ def patch_skill(
     content = f"---\n{fm_text}\n---\n{new_body.rstrip()}\n"
     status = "draft" if fm.get("status") == "draft" else "active"
     result = extension_guard.scan_extension(content, "skill", source=None, name=name)  # WHAT guard
-    if extension_guard.verdict_policy(result.verdict, result.source, role) == "block":
+    if extension_guard.verdict_policy(result.verdict, result.source) == "block":
         extension_guard.quarantine(result, config=config)
         return {
             "ok": False,

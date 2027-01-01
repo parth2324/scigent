@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -138,29 +139,17 @@ def resolve_claude_cli_path() -> str | None:
     return value or None
 
 
+CLAUDE_CLI_AUTH_MODES = ("subscription", "api_key")
+
+
+def _default_claude_cli_auth(source_env: Mapping[str, str] | None = None) -> str:
+    """Return how the Claude CLI worker is billed: ``subscription`` (default) or ``api_key``."""
+    return _choice_env("SCIGENT_CLAUDE_CLI_AUTH", "subscription", source_env)
+
+
 def _default_worker_provider() -> str:
     """Return the provider name serving the worker role."""
     return os.environ.get("SCIGENT_WORKER_PROVIDER", "").strip().lower() or _DEFAULT_WORKER_PROVIDER
-
-
-ROLE_PROVIDERS_ENV = "SCIGENT_ROLE_PROVIDERS"
-
-
-def _default_role_providers() -> dict[str, str]:
-    """Return the opt-in per-role provider overrides from the environment."""
-    return parse_role_providers(os.environ.get(ROLE_PROVIDERS_ENV, ""))
-
-
-def parse_role_providers(raw: str) -> dict[str, str]:
-    """Parse a comma-separated role=provider list, keeping malformed entries for validation."""
-    raw = (raw or "").strip()
-    selections: dict[str, str] = {}
-    for item in raw.split(","):
-        if not item.strip():
-            continue
-        role, sep, provider = item.partition("=")
-        selections[role.strip().lower() if sep else item.strip()] = provider.strip().lower()
-    return selections
 
 
 def _default_reviewer_enabled() -> bool:
@@ -168,8 +157,6 @@ def _default_reviewer_enabled() -> bool:
     return _bool_env("SCIGENT_REVIEWER_ENABLED", False)
 
 
-_FANOUT_MODES = ("legacy", "auto", "fresh", "fork")
-_CAPACITY_PROFILES = ("auto", "desktop", "server")
 #: Hard ceiling on children in one fan-out process, whatever the operator sets.
 MAX_CHILDREN_PER_FANOUT_CEILING = 12
 
@@ -181,9 +168,10 @@ def _default_claude_worker_config_dir() -> Path:
     return resolve_worker_config_dir()
 
 
-def _choice_env(name: str, default: str) -> str:
-    """Read a lowercased string choice knob."""
-    return os.environ.get(name, default).strip().lower() or default
+def _choice_env(name: str, default: str, source_env: Mapping[str, str] | None = None) -> str:
+    """Read a lowercased string choice knob from ``source_env`` (default ``os.environ``)."""
+    src = os.environ if source_env is None else source_env
+    return (src.get(name) or "").strip().lower() or default
 
 
 _WORKSPACE_RAM_POLICY = {"high": "HIGH_FANOUT", "custom": "CUSTOM_FANOUT", "none": "NO_FANOUT"}
@@ -197,21 +185,21 @@ class ScigentConfig(BaseModel):
     scigent_home: Path = Field(default_factory=_default_scigent_home)
     # Only the router may branch on the provider name.
     worker_provider: str = Field(default_factory=_default_worker_provider)
-    role_providers: dict[str, str] = Field(default_factory=_default_role_providers)
-    worker_model: str = "claude-opus-5"  # worker tier (Opus)
-    reviewer_model: str = "claude-opus-5"  # review-gate dialogs
+    # Claude Code CLI aliases: the CLI resolves each to its newest model (see ``model_catalog``).
+    worker_model: str = "opus"  # worker tier (Opus)
+    reviewer_model: str = "opus"  # review-gate dialogs
     reviewer_enabled: bool = Field(default_factory=_default_reviewer_enabled)
-    classifier_model: str = "claude-opus-5"
-    extractor_model: str = "claude-sonnet-5"  # primary, high effort; retry → fallback_model
-    synth_model: str = "claude-opus-5"  # report synthesis / novelty triangulation
-    curator_model: str = "claude-opus-5"
+    classifier_model: str = "opus"
+    extractor_model: str = "sonnet"  # primary, high effort; retry → fallback_model
+    synth_model: str = "opus"  # report synthesis / novelty triangulation
+    curator_model: str = "opus"
     contract_model: str = "haiku"
     skill_synth_interval: int = 10
     curator_interval_days: int = 7
-    fallback_model: str = "claude-opus-5"
+    fallback_model: str = "opus"
     enable_1m_context: bool = True
     context_budget_tokens: int = Field(
-        default_factory=lambda: _int_env("SCIGENT_CONTEXT_BUDGET_TOKENS", DEFAULT_CONTEXT_BUDGET_TOKENS, minimum=1)
+        default_factory=lambda: _int_env("SCIGENT_CONTEXT_BUDGET_TOKENS", DEFAULT_CONTEXT_BUDGET_TOKENS, minimum=MIN_CONTEXT_BUDGET_TOKENS)
     )
     max_iterations: int = 90
     max_tokens_per_call: int = 8192
@@ -222,18 +210,14 @@ class ScigentConfig(BaseModel):
     max_artifact_dir_mb: int = 2048
     # Must be >= 1: the provider coerces a falsy value to its own default.
     worker_max_turns: int = 120
-    claude_cli_path: str | None = Field(default_factory=resolve_claude_cli_path)
     # A ceiling callers can only lower; 0 would pin every child to the floor.
     max_delegate_iterations: int = 120
     max_revise_rounds: int = 3
     max_delegation_depth: int = 3
-    # Retired and unused; kept so existing configs carrying it still load.
-    max_inflight_delegates: int = 7
     # Not "0 disables": an unbounded child has no reaper.
     delegate_child_timeout_s: int = 3600
     max_delegation_tree_s: int = 10800
     max_background_delegates: int = 4
-    max_total_background_delegates: int = 12
     # Not "0 disables": an unbounded dispatch holds the session lock indefinitely.
     tool_dispatch_timeout_s: int = 300
     mute_delegated_children: bool = False
@@ -248,7 +232,6 @@ class ScigentConfig(BaseModel):
     tavily_key_env: str = "TAVILY_API_KEY"
     paperclip_key_env: str = "PAPERCLIP_API_KEY"
     paperclip_timeout_s: int = Field(default_factory=lambda: _int_env("SCIGENT_PAPERCLIP_TIMEOUT_S", 180))
-    scigent_role_env: str = "SCIGENT_ROLE"
     telemetry_enabled: bool = Field(default_factory=_default_telemetry_enabled)
     core_log_enabled: bool = Field(default_factory=_default_core_log_enabled)
     telemetry_log_path: Path = Field(default_factory=_default_telemetry_log_path)
@@ -283,19 +266,14 @@ class ScigentConfig(BaseModel):
         }
     )
 
-    persistent_sessions: bool = Field(default_factory=lambda: _bool_env("SCIGENT_PERSISTENT_SESSIONS", False))
-    capacity_manager: bool = Field(default_factory=lambda: _bool_env("SCIGENT_CAPACITY_MANAGER", False))
-    capacity_profile: str = Field(default_factory=lambda: _choice_env("SCIGENT_CAPACITY_PROFILE", "auto"))
-    fanout_policy: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_POLICY", ""))
+    persistent_sessions: bool = Field(default_factory=lambda: _bool_env("SCIGENT_PERSISTENT_SESSIONS", True))
+    fanout_policy: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_POLICY", "custom"))
     fanout_reserve_gb: float = Field(default_factory=lambda: _float_env("SCIGENT_FANOUT_RESERVE_GB", 2.0))
-    fanout_mode: str = Field(default_factory=lambda: _choice_env("SCIGENT_FANOUT_MODE", "legacy"))
-    fanout_review: bool = Field(default_factory=lambda: _bool_env("SCIGENT_FANOUT_REVIEW", False))
-    fanout_single: bool = Field(default_factory=lambda: _bool_env("SCIGENT_FANOUT_SINGLE", False))
     session_fork: bool = Field(default_factory=lambda: _bool_env("SCIGENT_SESSION_FORK", False))
     session_resume_after_restart: bool = Field(
         default_factory=lambda: _bool_env("SCIGENT_SESSION_RESUME_AFTER_RESTART", False)
     )
-    # None means derive from the system profile.
+    # None means derive from the RAM policy.
     max_live_sessions: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_MAX_LIVE_SESSIONS"))
     max_fanout_processes: int | None = Field(
         default_factory=lambda: _optional_int_env("SCIGENT_MAX_FANOUT_PROCESSES")
@@ -305,10 +283,6 @@ class ScigentConfig(BaseModel):
     )
     cli_memory_budget_mb: int | None = Field(
         default_factory=lambda: _optional_int_env("SCIGENT_CLI_MEMORY_BUDGET_MB")
-    )
-    memory_reserve_mb: int | None = Field(default_factory=lambda: _optional_int_env("SCIGENT_MEMORY_RESERVE_MB"))
-    capacity_appetite_pct: int | None = Field(
-        default_factory=lambda: _optional_int_env("SCIGENT_CAPACITY_APPETITE_PCT")
     )
     session_idle_ttl_s: int | None = Field(
         default_factory=lambda: _optional_int_env("SCIGENT_SESSION_IDLE_TTL_S")
@@ -327,6 +301,7 @@ class ScigentConfig(BaseModel):
     )
     fanout_queue_global: int = Field(default_factory=lambda: _int_env("SCIGENT_FANOUT_QUEUE_GLOBAL", 16))
     claude_worker_config_dir: Path = Field(default_factory=_default_claude_worker_config_dir)
+    claude_cli_auth: str = Field(default_factory=_default_claude_cli_auth)
 
     # None keeps the default owned by the consumer.
     workspace_tick_s: float | None = Field(
@@ -392,19 +367,13 @@ class ScigentConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_role_providers(self) -> ScigentConfig:
-        """Reject malformed role overrides and any override of the worker role."""
-        for role, provider in self.role_providers.items():
-            if role == "worker":
-                raise ValueError(
-                    "role_providers may not select the 'worker' role (env SCIGENT_ROLE_PROVIDERS); the worker "
-                    "is worker_provider, and API providers serve text roles only."
-                )
-            if _PROVIDER_NAME_RE.fullmatch(role) is None or _PROVIDER_NAME_RE.fullmatch(provider) is None:
-                raise ValueError(
-                    f"role_providers entry {role!r}={provider!r} is malformed (env SCIGENT_ROLE_PROVIDERS); "
-                    f"use comma-separated role=provider pairs such as 'reviewer=openai'."
-                )
+    def _validate_claude_cli_auth(self) -> ScigentConfig:
+        """Reject an unknown Claude CLI auth mode."""
+        if self.claude_cli_auth not in CLAUDE_CLI_AUTH_MODES:
+            raise ValueError(
+                f"claude_cli_auth={self.claude_cli_auth!r} is not supported (env SCIGENT_CLAUDE_CLI_AUTH); "
+                f"use one of {CLAUDE_CLI_AUTH_MODES}."
+            )
         return self
 
     @model_validator(mode="after")
@@ -448,11 +417,6 @@ class ScigentConfig(BaseModel):
                 f"max_delegation_depth={self.max_delegation_depth!r} must be >= 1 (delegate_task needs "
                 f"at least one level of nesting); a depth of 0 disables delegation and negatives are invalid."
             )
-        if self.max_inflight_delegates < 1:
-            raise ValueError(
-                f"max_inflight_delegates={self.max_inflight_delegates!r} must be >= 1 (the process-wide "
-                f"cap on concurrent fan-out children); 0 would refuse every delegate_parallel child."
-            )
         if self.delegate_child_timeout_s < 1:
             raise ValueError(
                 f"delegate_child_timeout_s={self.delegate_child_timeout_s!r} must be >= 1 (the per-child "
@@ -477,12 +441,6 @@ class ScigentConfig(BaseModel):
             raise ValueError(
                 f"max_background_delegates={self.max_background_delegates!r} must be >= 1 (the PER-SESSION "
                 f"cap on concurrent background delegations); 0 would refuse every background delegate_task."
-            )
-        if self.max_total_background_delegates < self.max_background_delegates:
-            raise ValueError(
-                f"max_total_background_delegates={self.max_total_background_delegates!r} must be >= "
-                f"max_background_delegates={self.max_background_delegates!r}: a process-wide ceiling below the "
-                f"per-session cap would make a single session unable to fill its own pool (SOFT-2871)."
             )
         if not 0.0 <= self.impossible_limit_ratio <= 1.0:
             raise ValueError(
@@ -522,32 +480,9 @@ class ScigentConfig(BaseModel):
             )
         return self
 
-    @model_validator(mode="before")
-    @classmethod
-    def _fanout_policy_turns_capacity_on(cls, data: object) -> object:
-        """A fan-out policy turns the capacity manager on, unless the kill switch is set explicitly."""
-        if not isinstance(data, dict) or "capacity_manager" in data:
-            return data
-        if os.environ.get("SCIGENT_CAPACITY_MANAGER", "").strip():
-            return data
-        policy = data["fanout_policy"] if "fanout_policy" in data else os.environ.get("SCIGENT_FANOUT_POLICY", "")
-        if str(policy or "").strip():
-            return {**data, "capacity_manager": True}
-        return data
-
     @model_validator(mode="after")
     def _validate_runtime_capacity_knobs(self) -> ScigentConfig:
         """Reject, never clamp, invalid session, capacity and fan-out knobs."""
-        if self.fanout_mode not in _FANOUT_MODES:
-            raise ValueError(
-                f"fanout_mode={self.fanout_mode!r} is not supported; use one of {_FANOUT_MODES} "
-                f"(env SCIGENT_FANOUT_MODE). 'legacy' = kernel child per brief (default)."
-            )
-        if self.capacity_profile not in _CAPACITY_PROFILES:
-            raise ValueError(
-                f"capacity_profile={self.capacity_profile!r} is not supported; use one of "
-                f"{_CAPACITY_PROFILES} (env SCIGENT_CAPACITY_PROFILE)."
-            )
         from scigent.runtime.ram_governor import parse_fanout_policy
 
         parse_fanout_policy(self.fanout_policy)  # raises on an unknown policy
@@ -561,7 +496,6 @@ class ScigentConfig(BaseModel):
             "max_fanout_processes": self.max_fanout_processes,
             "max_children_per_fanout": self.max_children_per_fanout,
             "cli_memory_budget_mb": self.cli_memory_budget_mb,
-            "capacity_appetite_pct": self.capacity_appetite_pct,
             "session_idle_ttl_s": self.session_idle_ttl_s,
             "session_recycle_turns": self.session_recycle_turns,
             "session_recycle_mb": self.session_recycle_mb,
@@ -576,40 +510,13 @@ class ScigentConfig(BaseModel):
         for name, value in at_least_one.items():
             if value is not None and value < 1:
                 raise ValueError(f"{name}={value!r} must be >= 1 (0/negative is not an opt-out); unset it to derive.")
-        if self.memory_reserve_mb is not None and self.memory_reserve_mb < 0:
-            raise ValueError(f"memory_reserve_mb={self.memory_reserve_mb!r} must be >= 0")
         if self.max_children_per_fanout is not None and self.max_children_per_fanout > MAX_CHILDREN_PER_FANOUT_CEILING:
             raise ValueError(
                 f"max_children_per_fanout={self.max_children_per_fanout!r} must be <= "
                 f"{MAX_CHILDREN_PER_FANOUT_CEILING} (env SCIGENT_MAX_CHILDREN_PER_FANOUT)."
             )
-        if self.capacity_appetite_pct is not None and self.capacity_appetite_pct > 100:
-            raise ValueError(
-                f"capacity_appetite_pct={self.capacity_appetite_pct!r} must be in [1, 100] (percent of total RAM)."
-            )
         if self.fanout_queue_per_session > self.fanout_queue_global:
             raise ValueError("fanout_queue_per_session must not exceed fanout_queue_global")
-        return self
-
-    @model_validator(mode="after")
-    def _reject_sqlite_dialect(self) -> ScigentConfig:
-        """Reject any attempt to configure a non-Postgres backend."""
-        dialect = os.environ.get("SCIGENT_DB_DIALECT", "").strip().lower()
-        if dialect and dialect != "postgresql":
-            raise ValueError(
-                f"SCIGENT_DB_DIALECT={dialect!r} is not supported — SCIGENT is Postgres-only. "
-                f"Unset SCIGENT_DB_DIALECT (or set it to 'postgresql') and point SCIGENT_DB_HOST "
-                f"at a Postgres instance (the launcher's local cluster, or dev/prod RDS)."
-            )
-        url = os.environ.get("SCIGENT_DATABASE_URL", "").strip()
-        if url:
-            scheme = url.split("://", 1)[0].split("+", 1)[0].lower()
-            if scheme and scheme not in ("postgresql", "postgres"):
-                raise ValueError(
-                    f"SCIGENT_DATABASE_URL scheme {scheme!r} is not supported — SCIGENT is Postgres-only. "
-                    f"Use a postgresql+psycopg://... URL, or unset SCIGENT_DATABASE_URL and use the "
-                    f"SCIGENT_DB_HOST/PORT/NAME/USER component knobs."
-                )
         return self
 
     @classmethod
@@ -618,34 +525,16 @@ class ScigentConfig(BaseModel):
         return cls(**_PROCESS_OVERRIDES)
 
     @property
-    def workspace_ram_policy(self) -> str | None:
-        """Return the workspace daemon RAM policy derived from fanout_policy, or None."""
+    def workspace_ram_policy(self) -> str:
+        """Return the workspace daemon RAM policy derived from fanout_policy."""
         from scigent.runtime.ram_governor import parse_fanout_policy
 
-        policy = parse_fanout_policy(self.fanout_policy)
-        return None if policy is None else _WORKSPACE_RAM_POLICY[policy]
+        return _WORKSPACE_RAM_POLICY[parse_fanout_policy(self.fanout_policy)]
 
-    @property
-    def context_window_tokens(self) -> int:
-        """Return the default worker model's context window in tokens."""
-        return 1_000_000 if self.enable_1m_context else 200_000
-
-    def context_budget_for_window(self, window_tokens: int) -> int:
-        """Return the context budget capped by the given window, uncapped when the window is unknown."""
+    def context_budget(self, window_tokens: int) -> int:
+        """Return the context budget capped by a model's window, uncapped when the window is unknown."""
         window = int(window_tokens or 0)
         return self.context_budget_tokens if window <= 0 else min(self.context_budget_tokens, window)
-
-    def effective_context_budget(self, model: str | None = None) -> int:
-        """Return the context budget capped by the model's real window."""
-        window = self.context_window_tokens
-        if model:
-            try:
-                from scigent.model.runtime_controls import context_window_tokens_for_model
-
-                window = int(context_window_tokens_for_model(model, self) or 0) or window
-            except Exception:  # noqa: BLE001 - an unreadable provider window falls back to the config default
-                window = self.context_window_tokens
-        return self.context_budget_for_window(window)
 
     @property
     def worker_backend(self) -> str:
@@ -698,6 +587,12 @@ class ScigentConfig(BaseModel):
         """Return the SQLAlchemy Postgres URL without an embedded password."""
         explicit = os.environ.get("SCIGENT_DATABASE_URL", "").strip()
         if explicit:
+            scheme = explicit.split("://", 1)[0].split("+", 1)[0].lower()
+            if scheme not in ("postgresql", "postgres"):
+                raise ValueError(
+                    f"SCIGENT_DATABASE_URL scheme {scheme!r} is not supported; SCIGENT is Postgres-only. "
+                    "Use a postgresql+psycopg://... URL, or unset it and use SCIGENT_DB_HOST/PORT/NAME/USER."
+                )
             return explicit
         from sqlalchemy.engine import URL
 
@@ -742,11 +637,6 @@ class ScigentConfig(BaseModel):
         return self.scigent_home / "logs"
 
     @property
-    def role_marker_path(self) -> Path:
-        """Return the persistent install-role marker path."""
-        return self.scigent_home / "role"
-
-    @property
     def quarantine_dir(self) -> Path:
         """Return the directory where quarantined extensions are parked."""
         return self.scigent_home / "quarantine"
@@ -762,16 +652,6 @@ class ScigentConfig(BaseModel):
 
     def skills_project_dir(self, user_id: str, project_id: str) -> Path:
         return self.project_dir(user_id, project_id) / "skills"
-
-    # Manifest roots: no session ever writes a tool or a persona here.
-    def tools_user_dir(self, user_id: str) -> Path:
-        return self.user_dir(user_id) / "tools"
-
-    def tools_project_dir(self, user_id: str, project_id: str) -> Path:
-        return self.project_dir(user_id, project_id) / "tools"
-
-    def agents_project_dir(self, user_id: str, project_id: str) -> Path:
-        return self.project_dir(user_id, project_id) / "agents"
 
     @property
     def reference_cards_dir(self) -> Path:

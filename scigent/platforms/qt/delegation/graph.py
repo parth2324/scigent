@@ -16,7 +16,7 @@
   criteria (``ChildSummary.contract_met`` / ``contract_total``; a pill sums its members) the status line
   is a progress line (user, 2026-12-24): the first met/total solid, the rest faint, with a soft pulse
   travelling left to right over the rest while the node runs (per-node phase from its id). On top: the flash ring OUTSIDE the border, the accent border when selected, badges (Needs you,
-  Stopping… / Resuming…, ``(+n)`` when collapsed) and the elapsed time. Text is elided once per data
+  Stopping…, ``(+n)`` when collapsed) and the elapsed time. Text is elided once per data
   change, never in ``paint()``.
 * :class:`SubagentsGraphView` is the shared ``GraphView`` with :data:`SUBAGENT_PARAMS` (LEFT_RIGHT,
   parents level with their first child, so live growth never moves what is already drawn sideways)
@@ -363,8 +363,6 @@ class ChildCardItem(_ModelNodeItem):
         self.elapsed = idx.siblingAtColumn(COL_ELAPSED).data() or ""
         if self.pending == "stopping":
             self._badge = "Stopping…"
-        elif self.pending == "resuming":
-            self._badge = "Resuming…"
         elif self.permission:  # waiting on a permission request (permissions.badges)
             self._badge = self.permission
         elif summary.status == "idle":

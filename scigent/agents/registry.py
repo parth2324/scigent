@@ -50,7 +50,7 @@ class AgentManifest(BaseModel):
     tool_reachable: list[str]
     skill_scope: list[str] = Field(default_factory=lambda: ["*"])
     skill_embed: list[str] = Field(default_factory=list)
-    review_gates: list[Literal["pre_exec", "post_exec"]] = Field(default_factory=list)
+    review_gates: list[Literal["pre_exec"]] = Field(default_factory=list)
 
 
 class _SkillEmbedValidationError(ValueError):
@@ -175,45 +175,26 @@ class AgentsRegistry:
         self.quarantined: list[ScanResult] = []
         self._reload()
 
-    def _roots(self) -> list[tuple[str, Path, str]]:
-        """Return each root's label, directory and persona-name prefix."""
-        return [
-            ("bundled", self.config.agents_bundled_dir, ""),
-            ("project", self.config.agents_project_dir(self.user_id, self.project_id), f"{self.user_id}.{self.project_id}."),
-        ]
-
     def _locate(self, name: str) -> tuple[Path, str]:
         """Return the root directory and base name a persona name points at."""
-        (_, bundled_dir, _), (_, project_dir, prefix) = self._roots()
-        if name.startswith(prefix):
-            return project_dir, name[len(prefix):]
-        return bundled_dir, name
+        return self.config.agents_bundled_dir, name
 
     def _reload(self) -> None:
-        """Rebuild the index from every root, refusing or quarantining bad manifests."""
+        """Rebuild the index from the seeded bundled personas."""
 
         with self._lock:
             _seed_bundled(self.config)
             self._manifests.clear()
             self.quarantined = []
             skill_index: SkillsIndex | None = None
-            for label, root_dir, prefix in self._roots():
-                if not root_dir.exists():
-                    continue
+            root_dir = self.config.agents_bundled_dir
+            if root_dir.exists():
                 for path in sorted(root_dir.glob("*.yaml")):
                     if "." in path.stem:
                         logger.error("agents_registry: skipping %s - a manifest's file name must not contain a dot", path)
                         continue
-                    name = f"{prefix}{path.stem}"
-                    if label == "bundled":
-                        manifest = _load_manifest(path, name)
-                        _require_bundled_capability_profile(manifest)
-                    else:
-                        try:
-                            manifest = _load_manifest(path, name)
-                        except Exception:  # noqa: BLE001 — one bad manifest must not break the registry
-                            logger.warning("agents_registry: skipping unparseable manifest %s", path, exc_info=True)
-                            continue
+                    manifest = _load_manifest(path, path.stem)
+                    _require_bundled_capability_profile(manifest)
                     if manifest.skill_embed:
                         if skill_index is None:
                             from scigent.skills.index import SkillsIndex
@@ -241,30 +222,7 @@ class AgentsRegistry:
                                 exc_info=True,
                             )
                             continue
-                    if label != "bundled":
-                        from scigent.kernel.extension_guard import quarantine
-
-                        blocked = self._scan_agent(path, path.stem, manifest)
-                        if blocked is not None:
-                            quarantine(blocked, config=self.config)
-                            self.quarantined.append(blocked)
-                            logger.warning("agents_registry: quarantined agent %r from %r root (%s)", manifest.name, label, path)
-                            continue
                     self._manifests[manifest.name] = manifest
-
-    def _scan_agent(self, path: Path, base: str, manifest: AgentManifest) -> ScanResult | None:
-        """Scan a manifest and its system prompt; return the blocking result, if any."""
-        from scigent.kernel.extension_guard import scan_extension
-
-        persona_result = scan_extension(path, "agent", name=manifest.name)
-        if persona_result.blocked:
-            return persona_result
-        sys_prompt = path.parent / "prompts" / f"{base}.system_prompt.md"
-        if sys_prompt.exists():
-            sys_prompt_result = scan_extension(sys_prompt, "agent", name=manifest.name)
-            if sys_prompt_result.blocked:
-                return sys_prompt_result
-        return None
 
     def list_quarantined(self) -> list[ScanResult]:
         """Return the quarantined manifests."""

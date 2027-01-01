@@ -79,7 +79,7 @@ reason=message)` for send / slash command, else `CoreError(message)`.
 | Notifications | — | the host's `IdleNotify` (child finished, review escalation) | `session.notification` → `notification` |
 | Children panel / fan-out tree | `list_children` | `gateway.session_activity(sid)` (drop the `kind='self'` row; map with `delegation.child_sessions.to_child_session_summary`; tree from parent ids, `fanout_id`/`fanout_state` from `delegate_runtime`) | `session.child_session.updated` → `childUpserted` / `childFinished` (terminal); `ACTIVITY` beats → `childProgress` |
 | Child transcript | `load_child_transcript` | same as `load_transcript` on the child session id | child stream frames are published on the CHILD's session id → same transcript signals keyed by child id |
-| Stop / resume child | `stop_child`, `resume_child` | stop: `gateway.interrupt(child_id)` after a delegate-lineage ownership check (stops the child's own subtree); resume: **gap** — see §6 | `childFinished(stopped)` / `childUpserted(running)` |
+| Stop / relay to child | `stop_child`, `relay_to_child` | after a delegate-lineage ownership check: stop = `delegation.fanout.stop_child` (the subagent stop of the process that runs it, descendants first); relay = `delegation.fanout.relay_to_child` (same-process child: a message to the parent asking it to `SendMessage`; new-process child: the fan-out coordinator is asked). There is no resume. | `childFinished(stopped)`; a relayed message re-reads the child page (`transcriptReset`) |
 | Files tree / viewer | `list_files`, `read_file`, `file_path` | `artifacts_dir(ensure_session_home(sid, config))` + `state.workspace_fs.dir_entries` / `file_content` / `resolve_within` | `workspaceChanged(files)` after turns / artifact updates |
 | Artifacts / figures | `list_artifacts` | `state_db.get_ledger_view(sid)`: non-superseded `artifact` nodes (any source) whose detail line 1 resolves inside the workspace (`state/LEDGER_ONLY.md` 4.7) | `workspaceChanged(artifacts)` on turn end |
 | Ledger | `get_ledger`, `get_ledger_node`, `add_ledger_node`, `set_ledger_node_status`, `fork_from_ledger_node` | `state_db.get_ledger_view(sid)` / `add_ledger_node` / `update_ledger_node`; fork = `gateway.branch_at_ledger_node(sid, node_id)` (see `state/SESSION_LEDGER.md`, `state/LEDGER_ONLY.md`). `Ledger.top_level()` / `members(group_id)` / `folded_count` derive the folded view | `workspaceChanged(ledger)`; fork → `activeSessionChanged` |
@@ -115,7 +115,7 @@ get_throttle_mode(session_id) -> ThrottleMode                # DEFAULT_THROTTLE_
 set_throttle_mode(session_id, mode: ThrottleMode | int) -> ThrottleMode  # CoreError outside 0..3
 list_children(session_id) -> list[ChildSummary]   # whole subtree, parents before children
 stop_child(child_id) -> bool
-resume_child(child_id) -> bool
+relay_to_child(child_id, text) -> bool  # False when the child is not running
 load_child_transcript(child_id, *, before=None, limit=50) -> TranscriptPage
 list_files(session_id, path="") -> list[FileEntry]  # dirs first
 search_files(session_id, query, *, limit=50) -> list[FileEntry]
@@ -246,12 +246,6 @@ GUI thread only. Widgets call the core only through
   into turns; no host call, so an unknown session id reads `DEFAULT_THROTTLE_MODE`. Throttling wave T1
   stores it on the session row and injects it via `UserPromptSubmit`, keeping these signatures.
 
-* **Human resume of one child has no core seam.** Stop is implemented: RealCore checks the child descends
-  from a session the user owns (delegate lineage) and calls `gateway.interrupt(child_id)` (SOFT-3152 stop
-  door: durable stop marker, cooperative stop, descendants wound down). Resume is still missing:
-  `spawn.resume_delegation` is a model tool that requires the kernel's parent ContextVar
-  (`_resolve_parent_context`) and refuses without it, so `RealCore.resume_child` returns False. Needs a
-  user-facing `resume_child(child_session_id, *, gateway)` in `scigent/delegation` — cross-owner.
 * **Splash latency (fixed at integrate).** `scigent/model/__init__.py` now loads `ModelRouter` /
   `ModelResponse` lazily (PEP 562), so `import scigent` no longer drags in the router and provider SDKs
   (~9 s → ~0.5 s on this host).

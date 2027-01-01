@@ -359,30 +359,11 @@ class FakeGateway:
         self.submitted.append((sid, text, mode))
 
 
-def test_gateway_actions_steer_running_hosts_and_live_children() -> None:
-    import threading
-
-    from scigent.delegation import stop_registry
-
-    class Agent:
-        def __init__(self) -> None:
-            self.steers: list[str] = []
-
-        def steer(self, text: str) -> None:
-            self.steers.append(text)
-
-    stop_registry.reset_for_tests()
-    child = Agent()
-    stop_registry.register("child-1", threading.Event())
-    stop_registry.bind_agent("child-1", child)
-    try:
-        gw = FakeGateway(running={"root-1"}, served=["root-1", "idle-1"])
-        actions = usage_governor.GatewayUsageActions(gw, state_db=None)
-        assert actions.wind_down("wind down") == 2
-        assert gw.submitted == [("root-1", "wind down", "steer")]
-        assert child.steers == ["wind down"]
-    finally:
-        stop_registry.reset_for_tests()
+def test_gateway_actions_steer_running_hosts() -> None:
+    gw = FakeGateway(running={"root-1"}, served=["root-1", "idle-1"])
+    actions = usage_governor.GatewayUsageActions(gw, state_db=None)
+    assert actions.wind_down("wind down") == 1
+    assert gw.submitted == [("root-1", "wind down", "steer")]
 
 
 def test_fanout_admission_queues_while_the_governor_refuses(monkeypatch: pytest.MonkeyPatch) -> None:

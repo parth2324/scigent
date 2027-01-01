@@ -1,7 +1,7 @@
 """Abortable in-flight LLM streams (SOFT-3118) — the mid-generation half of a stop.
 
-Stopping a run is cooperative: the cancel Event is read at the kernel loop head
-(``ScigentAgent._delegation_stop``), so a stop is honoured only *between* turns. A worker turn is
+Stopping a run is cooperative: the interrupt flag is read at the kernel loop head, so a stop is
+honoured only *between* turns. A worker turn is
 mostly one 60-90 second LLM generation, and for that whole window the stop is invisible: the child
 keeps thinking, keeps billing, and keeps the user waiting on a request they already withdrew. That
 generation is the single biggest chunk of uninterruptible wall clock in the system.
@@ -174,7 +174,7 @@ def unregister_stream(session_id: str, token: object) -> None:
             _STREAMS.pop(session_id, None)
 
 
-def abort_inflight(session_id: str, *, arm: bool = True) -> bool:
+def abort_inflight(session_id: str) -> bool:
     """Close every in-flight stream for the session. Returns whether anything was closed.
 
     Two effects, in this order, and the order is the contract:
@@ -190,10 +190,6 @@ def abort_inflight(session_id: str, *, arm: bool = True) -> bool:
     Returns ``True`` when at least one live registration was present. ``False`` means there was
     nothing in flight — in which case the abort is ARMED for a short window so the model call this
     stop was aimed at still dies if it is only just starting (see :func:`register_stream`).
-
-    ``arm=False`` closes only LIVE registrations and never arms. For a caller that already has its
-    own between-calls check and must not leave a stale arm for the session's NEXT, legitimate turn:
-    the deadline watchdog, which polls instead (``delegation.spawn._DeadlineWatchdog``).
     """
     if not session_id:
         return False
@@ -201,8 +197,7 @@ def abort_inflight(session_id: str, *, arm: bool = True) -> bool:
     with _LOCK:
         regs = _STREAMS.get(session_id)
         if not regs:
-            if arm:
-                _ARMED[session_id] = _now()
+            _ARMED[session_id] = _now()
             return False
         for reg in regs:
             reg.aborted = True  # verdict BEFORE the close — see the docstring

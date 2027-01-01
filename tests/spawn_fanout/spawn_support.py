@@ -3,11 +3,8 @@
 ``FakeDB`` implements the ``StateDB`` methods the spawn path, the fan-out bridge and the sink call, with
 the SAME guard semantics as ``scigent/state/db.py`` where it matters (``finalize_deferred_delegate_outcome``
 is a CAS on ``status = expected_status AND spawn_kind = 'delegate'``; ``merge_delegate_runtime`` merges
-top-level keys). ``Harness`` patches the seams that need a real database or a real kernel:
-
-* ``_construct_child_agent`` → a ``FakeChild`` whose ``sessions`` row is inserted into ``FakeDB``
-  (exactly what the real constructor's INSERT does);
-* the legacy rail ``_launch_background_child`` → recorded, not run (legacy children are not under test).
+top-level keys). ``Harness`` patches the seams that need a real database: ``ChildSpec.mint`` returns a
+``FakeChild`` whose ``sessions`` row is inserted into ``FakeDB``, and the host has no live process.
 
 Everything else — routing, mint, runtime JSON, brief row, the supervisor call, the envelope — is the
 real code.
@@ -130,15 +127,18 @@ class FakeDB:
     def load_transcript(self, session_id: str) -> list[dict[str, Any]]:
         return list(self.messages.get(session_id, []))
 
+    def session_cost_usd(self, session_id: str) -> float:
+        return 0.0
+
 
 class FakeChild:
-    """Stands in for a constructed (never run) ``ScigentAgent``."""
+    """Stands in for a minted ``ChildSpec``."""
 
-    def __init__(self, db: FakeDB, parent_session_id: str, persona: str, system_prompt_extras: str) -> None:
+    def __init__(self, db: FakeDB, parent_session_id: str, persona: str, brief_prefix: str) -> None:
         self.session_id = f"child-{next(_ids)}"
-        self.session_home = None
-        self._system_prompt_extras = system_prompt_extras
-        self.profile = types.SimpleNamespace(user_id_int=7)
+        self.brief_prefix = brief_prefix
+        self.user_id_int = 7
+        self.worker_model_override = None
         db.insert_child(self.session_id, parent_session_id, persona)
 
 
@@ -147,17 +147,17 @@ def tool(name: str) -> Any:
 
 
 class Harness:
-    """Patch spawn's DB / construction / legacy-launch seams onto a ``FakeDB``."""
+    """Patch spawn's DB and child-mint seams onto a ``FakeDB``."""
 
     def __init__(self, monkeypatch: Any, *, host: str = "host") -> None:
         from scigent.delegation import spawn
+        from scigent.delegation.child_spec import ChildSpec
         from scigent.tools import delegation as delegation_tools
 
         self.spawn = spawn
         self.tools = delegation_tools
         self.db = FakeDB()
         self.host = host
-        self.legacy_launches: list[dict[str, Any]] = []
         self.constructed: list[FakeChild] = []
         self.scopes: dict[str, dict[str, Any]] = {}
         db = self.db
@@ -170,12 +170,14 @@ class Harness:
             lambda: {"parent_session_id": host, "parent_tools": [], "parent_declared_tool_scope": None},
         )
 
-        def construct(**kw: Any) -> FakeChild:
-            child = FakeChild(db, kw["parent_session_id"], kw["child_agent_id"], kw["child_brief"])
+        def mint(**kw: Any) -> FakeChild:
+            child = FakeChild(db, kw["parent_session_id"], kw["agent_id"], kw["brief_prefix"])
             self.constructed.append(child)
             return child
 
-        monkeypatch.setattr(spawn, "_construct_child_agent", construct)
+        monkeypatch.setattr(ChildSpec, "mint", staticmethod(mint))
+        monkeypatch.setattr(spawn, "_specialist_runtime_snapshot", lambda **kw: None)
+        monkeypatch.setattr(spawn, "_live_host_session", lambda sid: None)
 
         def resolve_scope(*, persona: str, tool_allowlist: str, **_: Any) -> dict[str, Any]:
             if persona == "bogus":
@@ -190,12 +192,6 @@ class Harness:
             }
 
         monkeypatch.setattr(spawn, "_resolve_child_scope", resolve_scope)
-
-        def legacy(**kw: Any) -> dict[str, Any]:
-            self.legacy_launches.append(kw)
-            return {"ok": True, "background": True, "background_task_id": kw["task_id"], "status": "running"}
-
-        monkeypatch.setattr(spawn, "_launch_background_child", legacy)
 
     def delegate_parallel(self, briefs: list[Any], **kw: Any) -> dict[str, Any]:
         result = self.tools.delegate_parallel(briefs=briefs, **kw)

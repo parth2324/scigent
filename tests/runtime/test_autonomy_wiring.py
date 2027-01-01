@@ -136,11 +136,10 @@ def _spawn_calls() -> dict[str, Any]:
     return {
         "delegate_task": lambda: delegation_tools.delegate_task(task_brief="do it", background=False),
         "delegate_parallel": lambda: delegation_tools.delegate_parallel(briefs=[{"task": "a"}]),
-        "resume_delegation": lambda: delegation_tools.resume_delegation(child_session_id="some-child"),
     }
 
 
-@pytest.mark.parametrize("entry", ["delegate_task", "delegate_parallel", "resume_delegation"])
+@pytest.mark.parametrize("entry", ["delegate_task", "delegate_parallel"])
 def test_every_spawn_entry_point_refuses_at_inherited_mode_0(
     entry: str, mode_store: autonomy.ModeStore, lineage: dict[str, str], parent_ctx: None
 ) -> None:
@@ -166,10 +165,12 @@ def test_spawn_refusal_helper_allows_other_modes(mode_store: autonomy.ModeStore,
 def test_spawn_entry_points_check_the_mode_right_after_the_parent_context() -> None:
     from scigent.delegation import spawn
 
-    for fn in (spawn.delegate, spawn.delegate_batch, spawn.resume_delegation):
+    src = inspect.getsource(spawn._spawn_preflight)
+    assert src.count("_autonomy_refusal(parent_ctx)") == 1
+    assert src.index("resolve_parent_context()") < src.index("_autonomy_refusal(parent_ctx)")
+    for fn in (spawn.delegate, spawn.delegate_batch):
         src = inspect.getsource(inspect.unwrap(fn))
-        assert src.count("_autonomy_refusal(parent_ctx)") == 1, fn.__name__
-        assert src.index("resolve_parent_context()") < src.index("_autonomy_refusal(parent_ctx)")
+        assert "_spawn_preflight(" in src and "_autonomy_refusal(" not in src, fn.__name__
 
 
 # -- fan-out / in-host Agent dispatch: the child brief carries the inherited unit --------------------------

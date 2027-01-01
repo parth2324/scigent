@@ -113,8 +113,7 @@ _STOP_HANDOFF_WAIT_SECONDS = 300.0
 # ``parent_session_id`` as pure LINEAGE, so they are first-class sessions, not sub-agents).
 #
 # An ALLOWLIST, not a ``!= 'delegate'`` denylist: a denylist on one literal silently admits the NEXT
-# machine kind (``review/completion_cycle.py`` already mints real, user-owned
-# ``spawn_kind='reviewer'`` rows). A new machine kind is refused by default.
+# machine kind (older rows carry ``spawn_kind='reviewer'``). A new machine kind is refused by default.
 _HUMAN_DRIVABLE_SPAWN_KINDS: frozenset[str | None] = frozenset({None, "fork", "detach"})
 
 # The one refusal a machine-driven session gives a human, shared by every write into one.

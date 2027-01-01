@@ -8,9 +8,7 @@ read from its :class:`~scigent.model.providers.base.ProviderCapabilities`.
 Roles:
 
 - ``worker``: interactive turn execution (the host orchestrator and every delegated specialist).
-- ``reviewer``: review-gate dialogs. One role serves EVERY reviewer hook (entry gate, completion
-  cycle, exit/report), so this knob moves them together. The completion cycle always uses the
-  ``reviewer`` persona's completion rubric.
+- ``reviewer``: the entry-gate review dialog.
 - ``belief``: MCTS belief evaluation (shares the worker model tier).
 - ``synth``: report generation and novelty triangulation.
 - ``classifier``: cheap intent classification.
@@ -21,12 +19,8 @@ Roles:
 
 Every role runs on the configured (subscription) provider by default; each keeps its own model knob
 (``config.<role>_model``), used when the provider can serve it, else the provider's default model.
-No API key is required anywhere.
-
-Opt-in metered API providers: a TEXT role (any role but ``worker``) moves to another registered
-provider only when the user names it in ``config.role_providers`` AND that provider reports itself
-ready (``check_auth()``: its key / endpoint is present); otherwise the role stays on the worker
-provider. A provider whose capabilities declare ``text_roles_only`` is refused for ``worker``.
+No API key is required anywhere. A provider whose capabilities declare ``text_roles_only`` is
+refused for ``worker``.
 """
 
 from __future__ import annotations
@@ -286,13 +280,9 @@ class ModelRouter:
             raise provider_registry.ProviderRoleError(refusal)
         self._providers: dict[str, ProviderClient] = {self._worker_provider_name: worker_provider}
         provider_registry.set_active_worker_provider(self._worker_provider_name)
-        # Role → provider name: the worker provider, except for an opted-in text role whose
-        # provider is ready (``_opt_in_role_providers``).
-        role_providers = {role: self._worker_provider_name for role in _ROLE_MODEL_FIELDS}
-        role_providers.update(self._opt_in_role_providers())
-        # Role → (provider_name, model).
+        # Role → (provider_name, model): every role runs on the worker provider.
         self._role_table: dict[str, tuple[str, str]] = {
-            role: (role_providers[role], self._role_model(role_providers[role], field))
+            role: (self._worker_provider_name, self._role_model(self._worker_provider_name, field))
             for role, field in _ROLE_MODEL_FIELDS.items()
         }
         # obs5 (SOFT-1836): build the identity denylist ONCE here — the process's OWN live
@@ -401,41 +391,6 @@ class ModelRouter:
         # lock guards the one-time init those concurrent threads can race.
         self._embed_client: Any = None
         self._embed_lock = threading.Lock()
-
-    def _opt_in_role_providers(self) -> dict[str, str]:
-        """``{role: provider_name}`` for each ``config.role_providers`` entry that is active.
-
-        An unknown role or provider name, or a provider refused for the role, fails loudly (it is a
-        configuration error). A provider whose ``check_auth()`` reports a problem (no key exported)
-        is INACTIVE: the role stays on the worker provider and the reason is logged.
-        """
-        selected: dict[str, str] = {}
-        for role, name in (getattr(self.config, "role_providers", None) or {}).items():
-            if role not in _ROLE_MODEL_FIELDS or role == "worker":
-                raise provider_registry.ProviderRoleError(
-                    f"role_providers names role {role!r}; selectable roles: "
-                    f"{sorted(r for r in _ROLE_MODEL_FIELDS if r != 'worker')}"
-                )
-            if name == self._worker_provider_name:
-                continue
-            provider = self._providers.get(name) or provider_registry.create_provider(name, self.config)
-            refusal = provider_registry.role_refusal(role, provider)
-            if refusal is not None:
-                raise provider_registry.ProviderRoleError(refusal)
-            check_auth = getattr(provider, "check_auth", None)
-            problem = check_auth() if callable(check_auth) else None
-            if problem:
-                logger.warning(
-                    "router: role %r opted into provider %r, which is inactive (%s); using %r",
-                    role,
-                    name,
-                    problem,
-                    self._worker_provider_name,
-                )
-                continue
-            self._providers[name] = provider
-            selected[role] = name
-        return selected
 
     def _role_model(self, provider_name: str, field: str) -> str:
         """The wire model for a role: its configured knob when the provider serves it, else the default."""
@@ -1078,9 +1033,6 @@ class ModelRouter:
                 and provider.live_session_eligible()
             ):
                 extra["session_key"] = session_id
-            # Plan 2.3: the one-shot capacity permit reads THIS config. Off (the default): unchanged.
-            if getattr(self.config, "capacity_manager", False):
-                extra["capacity_manager"] = True
 
         # The has_sinks guard is load-bearing: it skips building the span (and
         # minting a call_id) when no sink is registered, keeping the

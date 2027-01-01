@@ -6,8 +6,6 @@ Agents are attribute shells (``__new__``); no DB, router or model call.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from scigent.config import ScigentConfig
 from scigent.kernel import compression
 from scigent.kernel.agent import ScigentAgent, WorkerContract
@@ -38,9 +36,3 @@ def test_budget_above_the_window_is_capped() -> None:
     assert agent._turn_context_window_tokens == 200_000
     assert agent._active_context_budget_tokens == 200_000
     assert agent._compression_threshold_tokens == compression.compression_threshold_tokens(200_000, 32_000)
-
-
-def test_a_config_shell_without_the_budget_uses_the_window() -> None:
-    agent = _shell(SimpleNamespace(context_window_tokens=200_000, impossible_limit_ratio=0.3))
-    agent._snapshot_worker_runtime(activate=True)
-    assert agent._active_context_budget_tokens == 200_000

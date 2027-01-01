@@ -356,8 +356,8 @@ _COSINE_CEIL = 0.85  # ~excellent-match cosine → calibrates to 1.0
 _RECALL_KEEP_SPAWN_KINDS: frozenset[str | None] = frozenset({None, "fork", "detach"})
 # The mirror image of the above, for a PROJECT MOVE: which children a session carries with it when it
 # is filed into another project (``_delegate_tree_ids``). Exactly the MACHINE kinds — ``delegate``
-# (SubagentsPanel workers) and ``reviewer`` (the completion-review wave ``review/completion_cycle.py``
-# mints per cycle). Both are minted BY the parent, under the parent's id, with the parent's
+# (SubagentsPanel workers) and ``reviewer`` (completion-review waves on older rows). Both are
+# minted BY the parent, under the parent's id, with the parent's
 # ``project_id`` COPIED verbatim at mint: their partition was never a choice anyone made about them,
 # so a session and its machine children are ONE partition and move as one. ``fork``/``detach`` are
 # absent on purpose — those name sessions the USER owns independently (see `_delegate_tree_ids`).
@@ -2483,8 +2483,7 @@ class StateDB:
     ) -> int:
         """Record one persistent CLI process this server spawned (``state='live'``); returns its row id.
 
-        Called by ``LiveSession.spawn`` (host) and ``FanoutSession.start`` (B) only when
-        ``SCIGENT_PERSISTENT_SESSIONS`` / ``SCIGENT_FANOUT_MODE`` is on."""
+        Called by ``LiveSession.spawn`` (host) and ``FanoutSession.start`` (B)."""
         if kind not in self._WORKER_PROCESS_KINDS:
             raise ValueError(f"unknown worker process kind {kind!r}")
         with self._session() as session:
@@ -2885,8 +2884,8 @@ class StateDB:
         change as the route, the gateway docstrings and the tests that quote it. Read both names as
         "the machine tree"; this docstring is the authority on what is in it.
 
-        **Why ``reviewer`` is in the set.** ``review/completion_cycle.py``'s ``_ensure_wave`` mints
-        ONE ``spawn_kind='reviewer'`` row per completion cycle, ``parent_session_id`` = the session
+        **Why ``reviewer`` is in the set.** The retired completion cycle minted
+        ONE ``spawn_kind='reviewer'`` row per cycle, ``parent_session_id`` = the session
         that delegated the work, ``project_id`` = ``int(parent["project_id"])``. Under the old
         ``= 'delegate'`` predicate that row was in neither the locked nor the moved set, so every
         cycle a session ran BEFORE it was filed stayed in the source project permanently while every
@@ -2937,9 +2936,7 @@ class StateDB:
         Exists so a caller can act on the whole tree BEFORE the write. The web PATCH route acquires
         every member's turn lock (non-blocking) first: those locks cover turn-driven work, while its
         in-flight registry check inside the locks covers background ``run_conversation`` calls that
-        hold no turn lock. Together they refuse a busy tree with NOTHING written. After such a run
-        leaves the registry, ``retain_completed_delegate`` takes the same turn lock and drops the
-        warm object if its partition no longer matches the row, covering the completion tail.
+        hold no turn lock. Together they refuse a busy tree with NOTHING written.
         Ordering it the other way round left a real gap: a mid-turn child could spawn a grandchild
         whose ``_child_profile`` read the already-moved parent row, so the newborn was filed into the
         new project and then survived compensation, which knows only the rows the move itself touched.
@@ -3445,10 +3442,8 @@ class StateDB:
         * ``completed``/``error``/``timeout``/``stopped`` are a delegate's OWN terminal outcome,
           already delivered to its parent. Reopening one on a rehydrate (a warm re-serve for a
           background-work wake, say) would erase a real result.
-        * ``awaiting_background`` and ``interrupted`` are non-terminal by construction and are each
-          the gate for their own resume protocol — ``_maybe_deliver_pending_delegate`` keys on the
-          former, and ``resume_delegation`` REFUSES anything but the latter, so flipping either to
-          ``active`` would make the child unresumable by the very path meant to resume it.
+        * ``awaiting_background`` and ``interrupted`` are non-terminal by construction; flipping
+          either to ``active`` would misreport a child no process is serving.
         * ``active`` is already live, so the conditional UPDATE also makes a resume of a
           never-closed session a zero-row no-op rather than a needless write.
 
@@ -3463,8 +3458,7 @@ class StateDB:
         delegate row to ``active`` without re-stamping the owner would hand that sweep a row naming a
         process that is definitively dead while a LIVE process serves it — so a third gateway's
         startup would probe the dead key, win it, and stamp a running child ``interrupted`` +
-        ``gateway_process_lost``, which then satisfies ``resume_delegation``'s gate and admits a
-        SECOND concurrent run against the same transcript. Re-stamping keeps the invariant the fence
+        ``gateway_process_lost``. Re-stamping keeps the invariant the fence
         is built on: the generation on an ``active`` row names whoever is actually serving it. A
         process with no owner lease (a bare ``StateDB``) writes NULL here for the same reason
         ``create_session`` does — an owner that cannot be proven dead is never swept.
@@ -3587,17 +3581,8 @@ class StateDB:
     def mark_session_stop_requested(self, session_id: str) -> None:
         """Durably record that a stop was requested for ``session_id`` (SOFT-3152). Idempotent.
 
-        The durable leg of a delegated-child stop. The RAM registry
-        (:mod:`scigent.delegation.stop_registry`) indexes a child by its cancel Event and drops it in a
-        ``finally`` when its run returns — so it covers exactly the window in which a child has a live
-        thread, and a delegate PARKED on ``status='awaiting_background'`` has already left it. A stop
-        aimed at a parked child therefore reached nothing at all, and the gateway would later wake it
-        on its work's completion and drive a full, billable agent turn for work already cancelled.
-
         ``COALESCE`` makes the FIRST stop win: re-stopping an already-stopped session must not push
-        the timestamp forward, so the marker answers "when did the user first ask for this to stop"
-        rather than "when did someone last ask". Never clears — only :func:`resume_delegation` does
-        that, because deliberately running the child again is the one act that supersedes a stop.
+        the timestamp forward, so the marker answers "when did the user first ask for this to stop".
         """
         with self._session() as session:
             session.execute(
@@ -3605,18 +3590,6 @@ class StateDB:
                     "UPDATE sessions SET stop_requested_at = "
                     "COALESCE(stop_requested_at, CAST(CURRENT_TIMESTAMP AS VARCHAR)) WHERE id = :id"
                 ),
-                {"id": session_id},
-            )
-
-    def clear_session_stop_requested(self, session_id: str) -> None:
-        """Drop a session's durable stop marker (SOFT-3152) — the resume path's counterpart.
-
-        ``resume_delegation`` is an explicit decision to run this child again; inheriting the previous
-        run's refusal would make the resumed child un-wakeable for reasons the user already overrode.
-        Mirrors the deliberate replacement of a stale cancel Event on the same path."""
-        with self._session() as session:
-            session.execute(
-                text("UPDATE sessions SET stop_requested_at = NULL WHERE id = :id"),
                 {"id": session_id},
             )
 
@@ -8057,7 +8030,7 @@ class StateDB:
     #: Membership is enforced on BOTH sides here as well: only member parents are read (``session_id
     #: IN :ids``), and the Python side keeps a capture only when the named child is a member whose
     #: ``parent_session_id`` is that parent. ``ORDER BY id`` so the FIRST capture naming a child wins
-    #: — a child re-engaged later (completion review, ``resume_delegation``) is spawned once.
+    #: — a child named by several captures is spawned once.
     _SHARE_DELEGATION_CAPTURES_SQL = (
         "SELECT session_id AS parent_session_id, turn_id, meta FROM reasoning_traces "
         "WHERE session_id IN :ids AND capture_type = 'delegation' AND meta IS NOT NULL ORDER BY id"

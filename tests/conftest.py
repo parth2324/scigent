@@ -70,6 +70,30 @@ def _no_real_model_calls(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     monkeypatch.setenv("ANTHROPIC_BASE_URL", _DEAD_BASE_URL)
 
 
+@pytest.fixture(autouse=True)
+def _roomy_capacity_probe(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Pin the capacity probe to a roomy machine so no test depends on the test box's free RAM."""
+    from scigent.runtime import capacity
+
+    def probe(disk_paths: Any = ()) -> capacity.SystemSample:
+        return capacity.SystemSample(total_mb=16384.0, avail_mb=8192.0, cores_logical=8, platform="test")
+
+    monkeypatch.setattr(capacity, "probe_system", probe)
+    capacity.reset_capacity_manager()
+    yield
+    capacity.reset_capacity_manager()
+
+
+@pytest.fixture(autouse=True)
+def _empty_model_catalog() -> Iterator[None]:
+    """Start and end every test with no provider-reported model list."""
+    from scigent.model.providers import model_catalog
+
+    model_catalog.reset()
+    yield
+    model_catalog.reset()
+
+
 @pytest.fixture
 def claude_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A fresh CLAUDE_CONFIG_DIR, also exported to ``os.environ`` (in-process SDK session helpers

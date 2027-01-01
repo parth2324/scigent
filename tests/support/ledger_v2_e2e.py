@@ -195,7 +195,6 @@ class Harness:
             agent = ScigentAgent.__new__(ScigentAgent)
             agent.session_id = session_id
             agent.parent_session_id = None
-            agent._session_is_delegate = False  # noqa: SLF001
             agent._turn_unattended = False  # noqa: SLF001
             agent.state_db = self.db
             agent.router = self.router

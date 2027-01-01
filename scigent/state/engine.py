@@ -96,17 +96,14 @@ def _set_postgres_search_path(dbapi_conn: Any, connection_record: Any, *_args: A
 
 
 def _pool_size(config: ScigentConfig) -> int:
-    """5 (today's sizing) unless the capacity manager is on and derived a pool size (plan 2.7)."""
-    if not getattr(config, "capacity_manager", False):
-        return 5
+    """The pool size the capacity manager derived (plan 2.7), or 5 when it is unavailable."""
     try:
         from scigent.runtime.capacity import get_capacity_manager
 
-        derived = get_capacity_manager(config).caps.db_pool_size
+        return get_capacity_manager(config).caps.db_pool_size
     except Exception:  # noqa: BLE001 - sizing is advisory; never block engine construction
         logger.warning("capacity manager pool sizing unavailable; using pool_size=5", exc_info=True)
         return 5
-    return derived if derived is not None else 5
 
 
 def make_engine(config: ScigentConfig) -> Engine:

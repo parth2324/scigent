@@ -51,11 +51,53 @@ async def test_coordinator_non_agent_calls_are_denied(tool: str) -> None:
 
 
 @pytest.mark.parametrize("policy", ["coordinator", "host"])
-@pytest.mark.parametrize("tool", sorted(fg.MAIN_THREAD_DENIED_TOOLS))
-async def test_send_message_and_task_stop_denied_on_every_main_thread(policy: str, tool: str) -> None:
+async def test_task_stop_denied_on_every_main_thread(policy: str) -> None:
     rig = make_rig(policy=policy)
-    out = await rig.gate.pre_tool_use(pre(tool, {"to": "x"}, tid="T1"), "T1", None)
+    assert fg.MAIN_THREAD_DENIED_TOOLS == frozenset({"TaskStop"})
+    out = await rig.gate.pre_tool_use(pre("TaskStop", {"task_id": "x"}, tid="T1"), "T1", None)
     assert decision(out) == "deny" and reason(out) == DENY_MAIN_THREAD_CONTROL
+
+
+@pytest.mark.parametrize("policy", ["coordinator", "host"])
+async def test_send_message_reaches_a_running_own_child_and_lands_in_its_transcript(policy: str) -> None:
+    rig = make_rig(policy=policy)
+    await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
+    out = await rig.gate.pre_tool_use(
+        pre("SendMessage", {"to": "A0", "summary": "golgi", "message": "Also look up golgi."}, tid="T1"), "T1", None
+    )
+    assert decision(out) == "allow"
+    assert isinstance(await rig.gate.can_use_tool("SendMessage", {}, Ctx("T1", None)), PermissionResultAllow)
+    assert rig.store.messages[child_sid("b0")][-1] == {"role": "user", "turn_id": 1, "content": "Also look up golgi."}
+
+
+@pytest.mark.parametrize("policy", ["coordinator", "host"])
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"to": "A1", "message": "not started"},
+        {"to": "stranger", "message": "not a child"},
+        {"to": "*", "message": "broadcast"},
+        {"to": "A0", "message": "   "},
+        {"to": "A0", "message": {"type": "shutdown_request"}},
+        {"message": "no target"},
+    ],
+)
+async def test_send_message_to_anything_but_a_running_own_child_is_denied(policy: str, tool_input: dict) -> None:
+    rig = make_rig(policy=policy)
+    await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
+    before = list(rig.store.messages.get(child_sid("b0"), []))
+    out = await rig.gate.pre_tool_use(pre("SendMessage", tool_input, tid="T1"), "T1", None)
+    assert decision(out) == "deny" and reason(out) == fg.DENY_RELAY_TARGET
+    assert isinstance(await rig.gate.can_use_tool("SendMessage", {}, Ctx("T1", None)), PermissionResultDeny)
+    assert rig.store.messages.get(child_sid("b0"), []) == before
+
+
+async def test_send_message_to_a_finished_child_is_denied() -> None:
+    rig = make_rig()
+    await dispatch_and_start(rig, "b0", call_id="P0", agent_id="A0")
+    rig.bridge.finalize_child(child_sid("b0"), None, "fanout_stopped")
+    out = await rig.gate.pre_tool_use(pre("SendMessage", {"to": "A0", "message": "hi"}, tid="T1"), "T1", None)
+    assert decision(out) == "deny" and reason(out) == fg.DENY_RELAY_TARGET
 
 
 async def test_host_policy_leaves_main_thread_tools_to_the_turn_binding() -> None:

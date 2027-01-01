@@ -1,38 +1,25 @@
-"""Wave-2 flag matrix (WAVE2_INTERFACES.md §5.D acceptance A18): every combination of
-
-    SCIGENT_PERSISTENT_SESSIONS {0,1} x SCIGENT_FANOUT_MODE {legacy,fresh,fork,auto}
-    x SCIGENT_CAPACITY_MANAGER {0,1}
-
+"""Wave-2 flag matrix (WAVE2_INTERFACES.md §5.D acceptance A18): ``SCIGENT_PERSISTENT_SESSIONS`` {0,1}
 runs the SAME scenario against the real Claude Code 2.1.337 CLI and the mock Messages API (never a
 real model):
 
 1. host turn 1 ("hello") through the production ``ModelRouter.send`` -> ``ClaudeCodeProvider``
    (the router alone decides one-shot vs the persistent live path);
 2. host turn 2 resumes it, and the host model calls ``delegate_parallel`` with 3 briefs through the
-   host's in-process MCP server -> the REAL spawn tool entry -> routing -> (fan-out modes) the
-   production ``get_fanout_supervisor()`` -> process B -> 3 subagents, or (legacy) the legacy rail.
+   host's in-process MCP server -> the REAL spawn tool entry -> routing -> the production
+   ``get_fanout_supervisor()`` -> process B -> 3 subagents.
 
 Asserts per cell: both host turns complete, the host is live iff persistent sessions are on, every
 child is finalized exactly once through the terminal CAS, fan-out children reach the host's wake rail
-(``CHILD_FINISHED``) exactly once each, the all-flags-off cell creates no manager / supervisor /
-capacity manager (wave-1 behaviour), and no CLI process outlives the cell.
+(``CHILD_FINISHED``) exactly once each, and no CLI process outlives the cell.
 
 Doubled seams (no Postgres, no kernel): the spawn harness from ``tests/spawn_fanout`` (admission,
-child-row construction, definition compilation) and, in legacy mode, the body of the legacy background
-rail. The legacy child's run still goes through the REAL wave-2 envelope
-(``spawn._scoped_legacy_child``, the wrapper ``_run_one_brief`` carries): inside it each cell asserts
-``LIVE_SESSION_ELIGIBLE`` is False when persistent sessions are on, that exactly one ``legacy_child``
-permit is held when the capacity manager is on (and a one-shot send would take no second one), and
-nothing at all otherwise. Per-axis absence: capacity off ⇒ no capacity manager; persistent off and
-legacy mode ⇒ no worker-process manager.
+child-row construction, definition compilation).
 """
 
 from __future__ import annotations
 
-import itertools
 import json
 import re
-import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -53,7 +40,7 @@ HOSTMARK = "HOSTMARK flag-matrix host system prompt."
 CHILD_RE = re.compile(r"CHILD=(b\d+)")
 ROW_RE = re.compile(r'subagent_type="([^"]+)", description="([^"]*)", prompt="BRIEF:([^"]+)"')
 
-CELLS = list(itertools.product(("0", "1"), ("legacy", "fresh", "fork", "auto"), ("0", "1")))
+CELLS = ("0", "1")
 
 
 def _claude_children() -> list[psutil.Process]:
@@ -90,7 +77,7 @@ def _script(api: MockMessagesAPI) -> None:
         if req.has_tool_result:
             return text("HOST DONE")
         if "DELEGATE" in req.last_text:
-            briefs = [{"task": f"CHILD=b{k} report the sentinel"} for k in range(N)]
+            briefs = [{"task": f"CHILD=b{k} report the sentinel", "placement": "new_process"} for k in range(N)]
             return tool_use(("mcp__scigent_tools__delegate_parallel", {"briefs": briefs}))
         return text("HELLO")
 
@@ -136,11 +123,9 @@ def matrix_env(mock_api: MockMessagesAPI, claude_cli: str, tmp_path: Path, monke
     _reset_singletons()
 
 
-@pytest.mark.parametrize(("persistent", "mode", "capacity_on"), CELLS, ids=[f"p{p}-{m}-c{c}" for p, m, c in CELLS])
+@pytest.mark.parametrize("persistent", CELLS, ids=[f"p{p}" for p in CELLS])
 def test_flag_matrix_cell(
     persistent: str,
-    mode: str,
-    capacity_on: str,
     matrix_env: Path,
     mock_api: MockMessagesAPI,
     tmp_path: Path,
@@ -152,20 +137,16 @@ def test_flag_matrix_cell(
     from scigent.delegation.child_events import CHILD_FINISHED
     from scigent.model.providers import worker_process as wp
     from scigent.model.router import ModelRouter
-    from scigent.runtime import capacity
 
     monkeypatch.setenv("SCIGENT_PERSISTENT_SESSIONS", persistent)
-    monkeypatch.setenv("SCIGENT_FANOUT_MODE", mode)
-    monkeypatch.setenv("SCIGENT_CAPACITY_MANAGER", capacity_on)
     # Pin the capacity caps so a cell never depends on the test box's free RAM (the derived budget
-    # is min(appetite, avail - reserve): on a loaded box it is 0 and every permit would queue until
-    # the admission deadline). Sized for one host + one B + 3 children; ignored when the manager is off.
+    # is avail - reserve: on a loaded box every permit would queue until the admission deadline).
+    # Sized for one host + one B + 3 children.
+    monkeypatch.setenv("SCIGENT_FANOUT_POLICY", "high")
     monkeypatch.setenv("SCIGENT_CLI_MEMORY_BUDGET_MB", "8000")
-    monkeypatch.setenv("SCIGENT_MEMORY_RESERVE_MB", "64")
     monkeypatch.setenv("SCIGENT_CAPACITY_ADMISSION_WAIT_S", "30")
-    for name in ("SCIGENT_FANOUT_SINGLE", "SCIGENT_SESSION_FORK", "SCIGENT_SESSION_RESUME_AFTER_RESTART"):
+    for name in ("SCIGENT_SESSION_FORK", "SCIGENT_SESSION_RESUME_AFTER_RESTART"):
         monkeypatch.delenv(name, raising=False)
-    fanout_mode = mode != "legacy"
 
     # -- the spawn tool entry, no Postgres --------------------------------------------------------
     h = Harness(monkeypatch, host=HOST)
@@ -174,51 +155,6 @@ def test_flag_matrix_cell(
     host_cwd = tmp_path / "sessions" / "host_home" / "scratchpad"
     host_cwd.mkdir(parents=True)
     monkeypatch.setenv("SCIGENT_HOME", str(tmp_path))
-
-    legacy_finals: list[str] = []
-    legacy_envelopes: list[dict[str, Any]] = []
-    permits: list[tuple[str, Any]] = []
-    real_acquire = capacity.WeightedProcessSemaphore.acquire
-
-    def recording_acquire(self: Any, weight_mb: float, *, kind: str = "host", **kw: Any) -> Any:
-        permit = real_acquire(self, weight_mb, kind=kind, **kw)
-        permits.append((kind, permit))
-        return permit
-
-    monkeypatch.setattr(capacity.WeightedProcessSemaphore, "acquire", recording_acquire)
-    cell_config = ScigentConfig.from_env()
-
-    def legacy_rail(**kw: Any) -> dict[str, Any]:
-        """The legacy rail: one child row, run on its own thread through the REAL wave-2 envelope
-        (``_scoped_legacy_child``), finalized once through the same CAS."""
-        h.legacy_launches.append(kw)
-        child_id = f"legacy-{kw['task_id']}"
-        h.db.insert_child(child_id, HOST, kw["persona"] or "delegated_worker")
-
-        def body(**_: Any) -> dict[str, Any]:
-            from scigent.model.providers import claude_code as cc
-
-            sem = capacity._MANAGER.semaphore if capacity._MANAGER is not None else None
-            legacy_envelopes.append(
-                {
-                    "live_eligible": wp.LIVE_SESSION_ELIGIBLE.get(),
-                    "holds_permit": wp.HOLDS_CHILD_PERMIT.get(),
-                    "in_use_mb": sem.in_use_mb if sem is not None else 0.0,
-                    # A one-shot send inside the child must ride the child's permit, never a second E.
-                    "second_permit": cc._acquire_oneshot_permit(capacity_on == "1"),
-                }
-            )
-            h.db.finalize_deferred_delegate_outcome(
-                child_id, expected_status="active", status="completed", exit_reason="completed", iterations_used=1
-            )
-            legacy_finals.append(child_id)
-            return {"ok": True}
-
-        wrapped = h.spawn._scoped_legacy_child(body)
-        threading.Thread(target=lambda: wrapped(config=cell_config), daemon=True).start()
-        return {"ok": True, "background": True, "background_task_id": kw["task_id"], "status": "running"}
-
-    monkeypatch.setattr(h.spawn, "_launch_background_child", legacy_rail)
 
     tool_results: list[dict[str, Any]] = []
 
@@ -281,42 +217,16 @@ def test_flag_matrix_cell(
 
         assert len(tool_results) == 1, tool_results
         out = tool_results[0]
-        assert out["ok"] and out["n_launched"] == N, out
-
-        if fanout_mode:
-            assert [t["status"] for t in out["tasks"]] == ["launching"] * N
-            child_ids = [t["child_session_id"] for t in out["tasks"]]
-            sup = fanout.current_fanout_supervisor()
-            assert sup is not None
-            deadline = time.monotonic() + 150
-            while time.monotonic() < deadline and (sup.sessions() or len(finished) < N):
-                time.sleep(0.2)
-            assert not sup.sessions(), "fan-out did not close"
-            CHILD_FINISHED.join(timeout=5)
-            assert not h.legacy_launches
-        else:
-            assert [t["status"] for t in out["tasks"]] == ["running"] * N
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline and len(legacy_finals) < N:
-                time.sleep(0.05)
-            child_ids = sorted(legacy_finals)
-            assert len(h.legacy_launches) == N and len(child_ids) == N
-            assert fanout.current_fanout_supervisor() is None  # legacy never builds process B
-            # The real legacy-child envelope: the live path is off inside the child iff persistent
-            # sessions are on; one legacy_child permit per child iff the capacity manager is on.
-            assert len(legacy_envelopes) == N
-            for env in legacy_envelopes:
-                assert env["live_eligible"] is (persistent != "1"), env
-                assert env["holds_permit"] is (capacity_on == "1"), env
-                assert env["second_permit"] is None, env
-                if capacity_on == "1":
-                    assert env["in_use_mb"] > 0, env
-            child_permits = [p for k, p in permits if k == "legacy_child"]
-            assert len(child_permits) == (N if capacity_on == "1" else 0), permits
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and not all(p.released for p in child_permits):
-                time.sleep(0.05)
-            assert all(p.released for p in child_permits)  # held for the run, released after it
+        assert out["ok"] and out["n_launched"] == N and "warnings" not in out, out
+        assert [t["status"] for t in out["tasks"]] == ["launching"] * N
+        child_ids = [t["child_session_id"] for t in out["tasks"]]
+        sup = fanout.current_fanout_supervisor()
+        assert sup is not None
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline and (sup.sessions() or len(finished) < N):
+            time.sleep(0.2)
+        assert not sup.sessions(), "fan-out did not close"
+        CHILD_FINISHED.join(timeout=5)
     finally:
         CHILD_FINISHED.unsubscribe(finished.append)
 
@@ -327,27 +237,15 @@ def test_flag_matrix_cell(
     assert winners == {sid: 1 for sid in child_ids}, h.db.cas_calls
     for sid in child_ids:
         assert h.db.rows[sid]["status"] == "completed", h.db.rows[sid]
-    if fanout_mode:
-        by_child = {e.child_session_id: e for e in finished}
-        assert sorted(by_child) == sorted(child_ids) and len(finished) == N
-        for t in out["tasks"]:
-            event = by_child[t["child_session_id"]]
-            assert event.ok and event.parent_session_id == HOST
-            assert event.background_task_id == t["background_task_id"]
-            assert "DATA-SENTINEL" in event.result_text
-            history = [s for s in h.db.runtime_history[t["child_session_id"]] if s]
-            assert history[0] == "minted" and "started" in history, history
-
-    # -- wave-1 behaviour with every flag off: nothing new was created ----------------------------
-    if (persistent, mode, capacity_on) == ("0", "legacy", "0"):
-        assert wp.current_manager() is None
-        assert fanout.current_fanout_supervisor() is None
-        assert capacity._MANAGER is None
-    # -- per-axis absence: each kill switch off builds nothing of its own --------------------------
-    if capacity_on == "0":
-        assert capacity._MANAGER is None
-    if persistent == "0" and mode == "legacy":
-        assert wp.current_manager() is None
+    by_child = {e.child_session_id: e for e in finished}
+    assert sorted(by_child) == sorted(child_ids) and len(finished) == N
+    for t in out["tasks"]:
+        event = by_child[t["child_session_id"]]
+        assert event.ok and event.parent_session_id == HOST
+        assert event.background_task_id == t["background_task_id"]
+        assert "DATA-SENTINEL" in event.result_text
+        history = [s for s in h.db.runtime_history[t["child_session_id"]] if s]
+        assert history[0] == "minted" and "started" in history, history
 
     # -- no leaked processes ----------------------------------------------------------------------
     _reset_singletons()

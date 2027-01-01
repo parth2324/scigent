@@ -286,7 +286,7 @@ async def test_fanout_end_to_end(
         assert h.sup._session_kwargs and h.requests[0].host_tool_use_id
     else:
         assert "delegation coordinator" in coord[0].system_text
-        assert "Agent" in coord[0].tool_names and "SendMessage" not in coord[0].tool_names
+        assert "Agent" in coord[0].tool_names and "TaskStop" not in coord[0].tool_names
 
 
 async def test_follow_up_waves_respect_the_slot_cap(

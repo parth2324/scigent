@@ -3,8 +3,8 @@
 Opened through the UI intent ``hub.openChildRequested(child_id)`` (emitted by the subagents graph / list,
 or by the chat view when a delegation card is clicked) as a TAB of the chat pane (``shell/center_tabs``,
 item kind ``subagent`` registered by ``delegation.panels``). Each tab shows a header (title, persona,
-live status, stop / resume) above a READ-ONLY transcript of the child session, and follows the child's
-hub events itself.
+live status, stop) above a READ-ONLY transcript of the child session and a relay box (the user's message
+goes to the child through its parent, ``core.relay_to_child``), and follows the child's hub events itself.
 
 The transcript widget is the chat workstream's when it exposes a fixed-session view (see
 :data:`CHAT_TRANSCRIPT_CANDIDATES` and :func:`make_transcript_view`); otherwise
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -496,7 +497,7 @@ class FallbackTranscriptView(QWidget):
 
 # ------------------------------------------------------------------------------------- header + tab
 class ChildTranscriptTab(QWidget):
-    """Header (title, persona, live status, stop / resume) + transcript for one child.
+    """Header (title, persona, live status, stop) + transcript + relay box for one child.
 
     Without a ``summary`` it looks the child up in ``session_id``'s tree (default: the active session);
     ``itemMissing`` fires when that lookup cannot find it, ``titleChanged`` when the title changes.
@@ -538,13 +539,18 @@ class ChildTranscriptTab(QWidget):
         self.stop_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         set_variant(self.stop_btn, "danger")  # stops this agent and its subtree
         self.stop_btn.clicked.connect(self.stop)
-        self.resume_btn = QToolButton(self)
-        self.resume_btn.setText("Resume")
-        self.resume_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        set_variant(self.resume_btn, "flat")
-        self.resume_btn.clicked.connect(self.resume)
         set_glyph(self.stop_btn, "stop", role="danger", size=SHAPE.glyph - SHAPE.space_xs)
-        set_glyph(self.resume_btn, "play", size=SHAPE.glyph - SHAPE.space_xs)
+        self.relay_input = QLineEdit(self)
+        self.relay_input.setObjectName("childRelayInput")
+        self.relay_input.setPlaceholderText("Message this subagent (passed on by its parent)")
+        self.relay_input.returnPressed.connect(self.relay)
+        self.relay_btn = QPushButton("Send", self)
+        self.relay_btn.setObjectName("childRelaySend")
+        self.relay_btn.clicked.connect(self.relay)
+        self.relay_note = QLabel(self)
+        self.relay_note.setEnabled(False)
+        self.relay_note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._relaying = False
 
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
@@ -552,7 +558,6 @@ class ChildTranscriptTab(QWidget):
         top.addWidget(self.icon)
         top.addWidget(self.title, 1)
         top.addWidget(self.stop_btn)
-        top.addWidget(self.resume_btn)
         header = QVBoxLayout()
         header.setContentsMargins(6, 4, 6, 2)
         header.setSpacing(0)
@@ -570,6 +575,13 @@ class ChildTranscriptTab(QWidget):
         layout.addLayout(header)
         layout.addWidget(line)
         layout.addWidget(self.view, 1)
+        relay = QHBoxLayout()
+        relay.setContentsMargins(6, 2, 6, 4)
+        relay.setSpacing(6)
+        relay.addWidget(self.relay_input, 1)
+        relay.addWidget(self.relay_btn)
+        layout.addLayout(relay)
+        layout.addWidget(self.relay_note)
         self._render_header()
         hub.childUpserted.connect(self._on_child)
         hub.childFinished.connect(self._on_child)
@@ -580,7 +592,7 @@ class ChildTranscriptTab(QWidget):
     def update_summary(self, summary: ChildSummary) -> None:
         if summary.id != self.child_id:
             return
-        if self._pending == "stopping" and summary.terminal or self._pending == "resuming" and not summary.terminal:
+        if self._pending == "stopping" and summary.terminal:
             self._pending = None
         old_title = self.tab_title()
         self.summary = summary
@@ -625,8 +637,6 @@ class ChildTranscriptTab(QWidget):
     def status_label(self) -> str:
         if self._pending == "stopping":
             return "Stopping…"
-        if self._pending == "resuming":
-            return "Resuming…"
         return STATUS_LABELS.get(self.summary.status, self.summary.status) if self.summary else ""
 
     def _render_header(self) -> None:
@@ -637,7 +647,7 @@ class ChildTranscriptTab(QWidget):
             self.detail.setText(self.child_id)
             self.icon.clear()
             self.stop_btn.setEnabled(False)
-            self.resume_btn.setEnabled(False)
+            self._render_relay()
             return
         self.icon.setPixmap(status_icon(s.status, ring=s.status == "launching" or bool(self._pending)).pixmap(12, 12))
         bits = [self.status_label()]
@@ -648,19 +658,46 @@ class ChildTranscriptTab(QWidget):
             bits.append(format_cost(s.cost_usd))
         self.detail.setText(" · ".join(bits))
         self.stop_btn.setEnabled(s.can_stop and not s.terminal and self._pending is None)
-        self.resume_btn.setEnabled(s.can_resume and s.terminal and self._pending is None)
         self.stop_btn.setVisible(not s.terminal)
-        self.resume_btn.setVisible(s.terminal)
+        self._render_relay()
+
+    def _render_relay(self) -> None:
+        live = self.summary is not None and not self.summary.terminal and self._pending is None
+        self.relay_input.setEnabled(live and not self._relaying)
+        self.relay_btn.setEnabled(live and not self._relaying)
 
     def stop(self) -> None:
         self._pending = "stopping"
         self._render_header()
         run_async(self._core.stop_child, self.child_id, on_result=self._after, on_error=self._failed, context=self)
 
-    def resume(self) -> None:
-        self._pending = "resuming"
-        self._render_header()
-        run_async(self._core.resume_child, self.child_id, on_result=self._after, on_error=self._failed, context=self)
+    def relay(self) -> None:
+        """Send the relay box's text to the child through its parent."""
+        text = self.relay_input.text().strip()
+        if not text or not self.relay_btn.isEnabled():
+            return
+        self._relaying = True
+        self._render_relay()
+        run_async(
+            self._core.relay_to_child,
+            self.child_id,
+            text,
+            on_result=self._relayed,
+            on_error=self._relay_failed,
+            context=self,
+        )
+
+    def _relayed(self, ok: bool) -> None:
+        self._relaying = False
+        if ok:
+            self.relay_input.clear()
+        self.relay_note.setText("Message passed on." if ok else "Not sent: this subagent is not running.")
+        self._render_relay()
+
+    def _relay_failed(self, exc: BaseException) -> None:
+        self._relaying = False
+        self.relay_note.setText(f"Not sent: {exc}")
+        self._render_relay()
 
     def _after(self, ok: bool) -> None:
         if not ok:

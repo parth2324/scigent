@@ -256,7 +256,7 @@ def test_fanout_tree_progress_and_finish(fake_core, recorder, qtbot) -> None:
     statuses = sorted(ch.status for ch in children)
     assert statuses.count("failed") == 1 and statuses.count("completed") == len(children) - 1
     failed = next(ch for ch in children if ch.status == "failed")
-    assert failed.error and failed.can_resume and not failed.can_stop
+    assert failed.error and not failed.can_stop
     # contract progress n/m: a running child shows mid-progress; a finished one met everything
     upserts = [a[1] for a in recorder.named("childUpserted")]
     assert any(u.status == "running" and 0 < u.contract_met < u.contract_total for u in upserts)
@@ -277,25 +277,28 @@ def test_fanout_tree_progress_and_finish(fake_core, recorder, qtbot) -> None:
     assert not fake_core.send_message(top[0].id, "hi").accepted  # machine-driven
 
 
-def test_stop_and_resume_child(fake_core_factory, recorder, qtbot) -> None:
+def test_stop_and_relay_child(fake_core_factory, recorder, qtbot) -> None:
     core = fake_core_factory(delay_scale=0.5)
     sid = "sess_blank"
     core.send_message(sid, "fan out")
     qtbot.waitUntil(lambda: any(a[1].status == "running" for a in recorder.named("childUpserted")), timeout=WAIT_MS)
     target = next(ch for ch in core.list_children(sid) if ch.status == "running")
+    assert core.relay_to_child(target.id, "  ") is False
+    assert core.relay_to_child(target.id, "Also look up golgi.")
+    relayed = core.load_child_transcript(target.id).items
+    assert isinstance(relayed[-1], c.UserText) and relayed[-1].text == "Also look up golgi."
     assert core.stop_child(target.id)
     qtbot.waitUntil(
         lambda: any(a[1].id == target.id and a[1].status == "stopped" for a in recorder.named("childFinished")),
         timeout=WAIT_MS,
     )
     stopped = next(ch for ch in core.list_children(sid) if ch.id == target.id)
-    assert stopped.can_resume and not stopped.can_stop
+    assert not stopped.can_stop and not hasattr(core, "resume_child")
     assert core.stop_child(target.id) is False
-    assert core.resume_child(target.id)
-    qtbot.waitUntil(lambda: _final_state(recorder, sid) == "idle", timeout=15000)
-    qtbot.waitUntil(
-        lambda: next(ch for ch in core.list_children(sid) if ch.id == target.id).status == "completed", timeout=WAIT_MS
-    )
+    assert core.relay_to_child(target.id, "too late") is False
+    with pytest.raises(c.SessionNotFound):
+        core.relay_to_child("nope", "hi")
+    core.interrupt(sid)
 
 
 def test_seeded_fanout_has_mixed_terminal_states(fake_core) -> None:
@@ -366,7 +369,7 @@ def test_core_status_lifecycle(hub, recorder, qtbot) -> None:
 
 def test_fake_core_reports_usage_and_capacity(fake_core) -> None:
     snap = fake_core.usage_snapshot([s.id for s in fake_core.list_sessions()])
-    assert snap is not None and snap.capacity is not None and snap.capacity.enabled
+    assert snap is not None and snap.capacity is not None and snap.capacity.pressure == "green"
     assert any(u.total_tokens for u in snap.sessions)
 
 

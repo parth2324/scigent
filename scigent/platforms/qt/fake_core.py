@@ -596,18 +596,17 @@ class FakeCore:
                     sub_ev.set()
         return True
 
-    def resume_child(self, child_id: str) -> bool:
-        self._log("resume_child", child_id)
+    def relay_to_child(self, child_id: str, text: str) -> bool:
+        self._log("relay_to_child", child_id, text)
         with self._lock:
             child = self._children.get(child_id)
             if child is None:
                 raise SessionNotFound(child_id)
-            if not child.can_resume:
-                return False
-            child = self._upsert_child(
-                child, status="running", can_resume=False, can_stop=True, error=None, finished_at=None
-            )
-            self._spawn_child_thread(child, steps=3, fail_at=None, resumed=True)
+        body = (text or "").strip()
+        if not body or child.terminal:
+            return False
+        item = UserText(id=self._new_id("msg"), session_id=child_id, created_at=self._tick(), text=body)
+        self._append(child_id, item)
         return True
 
     def load_child_transcript(self, child_id: str, *, before: str | None = None, limit: int = 50) -> TranscriptPage:
@@ -1000,7 +999,6 @@ class FakeCore:
             live_turns = sum(1 for sid in self._sessions if self._is_busy(sid))
         held = min(live_turns + live_children, 6)
         capacity = CapacitySnapshot(
-            enabled=True,
             pressure="green",
             in_use_mb=held * 450.0,
             capacity_mb=6 * 450.0,
@@ -1854,7 +1852,7 @@ class FakeCore:
         return child
 
     def _spawn_child_thread(
-        self, child: ChildSummary, *, steps: int, fail_at: int | None, nest: bool = False, resumed: bool = False
+        self, child: ChildSummary, *, steps: int, fail_at: int | None, nest: bool = False
     ) -> None:
         stop = self._child_stop[child.id]
         if stop.is_set():
@@ -1908,7 +1906,7 @@ class FakeCore:
                             tokens=current.tokens,
                         ),
                     )
-                    if nest and step == 1 and not resumed:
+                    if nest and step == 1:
                         for j in range(2):
                             gc = self._new_child(
                                 cid,
@@ -1964,7 +1962,6 @@ class FakeCore:
                         status="stopped",
                         current_tool=None,
                         can_stop=False,
-                        can_resume=True,
                         finished_at=self._tick(),
                     )
             except RuntimeError as exc:
@@ -1985,7 +1982,6 @@ class FakeCore:
                     current_tool=None,
                     error=str(exc),
                     can_stop=False,
-                    can_resume=True,
                     finished_at=self._tick(),
                 )
             finally:
@@ -2124,7 +2120,6 @@ class FakeCore:
                 tokens=14_200,
                 finished_at=t + 8_000,
                 can_stop=False,
-                can_resume=status in ("failed", "stopped"),
                 error="Assay table missing column 'flux'" if status == "failed" else None,
                 last_message_preview="Effect size 0.6 (95% CI ±0.1)" if status == "completed" else None,
             )

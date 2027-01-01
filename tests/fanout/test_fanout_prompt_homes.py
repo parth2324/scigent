@@ -20,12 +20,19 @@ from scigent.delegation.fanout_bridge import BRIEF_TAG_RE
 from scigent.sessions.fork import STUB_MARKER
 
 ROOT = Path(fp.__file__).resolve().parents[2]
-ASSETS = (fp.COORDINATOR_PROMPT_FILE, fp.DELEGATION_STUB_FILE, fp.DISPATCH_PROMPT_FILE, fp.HOST_SINGLE_DISPATCH_FILE)
+ASSETS = (
+    fp.COORDINATOR_PROMPT_FILE,
+    fp.DELEGATION_STUB_FILE,
+    fp.DISPATCH_PROMPT_FILE,
+    fp.HOST_SINGLE_DISPATCH_FILE,
+    fp.RELAY_PROMPT_FILE,
+)
 SECTIONS = {
     fp.COORDINATOR_PROMPT_FILE: {"fresh_preamble", "fork_preamble", "instructions", "row", "start"},
     fp.DELEGATION_STUB_FILE: {"stub"},
     fp.DISPATCH_PROMPT_FILE: {"dispatch", "reask"},
     fp.HOST_SINGLE_DISPATCH_FILE: {"directive"},
+    fp.RELAY_PROMPT_FILE: {"relay"},
 }
 ROWS = [fp.CoordinatorBriefRow("b0", "scigent-a-b0", "first"), fp.CoordinatorBriefRow("b1", "scigent-b-b1", 'say "hi"')]
 
@@ -100,8 +107,10 @@ def test_renderers_fill_every_placeholder_and_are_stable() -> None:
         fp.render_reask_query(ROWS[:1]),
         fp.render_host_single_directive(brief_id="b7", subagent_type="scigent-x"),
         fp.render_delegation_stub(host_session_id="h", fanout_id="f", brief_ids=["b0"]),
+        fp.render_relay_request(agent_id="a9", message="keep {{this}} as typed"),
     ]
-    assert all("{{" not in o and "}}" not in o for o in outs)
+    assert all("{{" not in o and "}}" not in o for o in outs[:-1])
+    assert 'to="a9"' in outs[7] and outs[7].endswith("keep {{this}} as typed")
     assert outs[0] == fp.render_coordinator_system_prompt(ROWS, mode="fresh")
     assert outs[0] != outs[1] and outs[0].split("\n\n", 1)[1] == outs[1].split("\n\n", 1)[1]
     assert "Issue exactly 2 Agent" in outs[0] and "description=\"say 'hi'\"" in outs[0]

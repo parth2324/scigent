@@ -3,7 +3,7 @@ SKILL.md files; parse frontmatter only.
 
 Three roots are unioned into one logical registry (ADR 2026-06-06 skill write
 model): the read-only package ``_bundled/`` plus the home-anchored config roots
-``~/.scigent/{users,projects}/<id>/skills/``. Entries are keyed by ``(root, name)``;
+``~/.scigent/users/<user>/skills/`` and ``~/.scigent/users/<user>/projects/<project>/skills/``. Entries are keyed by ``(root, name)``;
 name/slash collisions resolve by precedence ``project > user > bundled``. Skills
 carrying ``status: draft`` frontmatter are excluded — they become live only via
 ``skill_promote`` (f2). The L1 spec's 3-layer cache (LRU → disk snapshot → FS scan)

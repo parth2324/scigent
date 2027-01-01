@@ -13,9 +13,10 @@ Provider contract:
   ``_invoke_tool``.** That's intentional — Claude Code's own dispatcher
   handles them. The ``ProviderResponse.tool_calls`` returned from this provider
   is empty for worker turns.
-- **Cost is subscription-based.** The worker env always shadows
-  ``ANTHROPIC_API_KEY`` (subscription only), and every response carries
-  ``billing="subscription"`` so the cost ledger does not attribute USD to it.
+- **Cost follows ``SCIGENT_CLAUDE_CLI_AUTH``.** Under ``subscription`` (the default) the worker env
+  shadows ``ANTHROPIC_API_KEY`` and every response carries ``billing="subscription"``, so the cost
+  ledger attributes no USD to it. Under ``api_key`` the key is forwarded and responses carry
+  ``billing="api"``, so the CLI's reported cost is ledgered.
 - **Async↔sync bridging**: ``send()`` is a thin caller. It builds the base
   ``ClaudeAgentOptions`` and hands them to a ``WorkerSession``, which owns the
   single async message-handling loop (driving the SDK's ``ClaudeSDKClient``,
@@ -39,6 +40,7 @@ import functools
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -57,6 +59,7 @@ from scigent.model.cost import (
     model_usage_to_provider_usage,
     usage_to_usd,
 )
+from scigent.model.providers import model_catalog
 from scigent.model.providers.base import (
     _EXPAND_TOOL_NAME,
     ProviderCapabilities,
@@ -139,9 +142,9 @@ def _build_worker_options(
     - ``permission_mode="default"`` (NOT ``acceptEdits``): the SDK then consults
       ``can_use_tool`` for non-allowlisted tools instead of auto-accepting edits.
     - ``env`` is built via ``build_claude_worker_env`` (``build_worker_env`` + the hermetic CLI
-      layer) — it forwards the OAuth token and **shadows ``ANTHROPIC_API_KEY`` (and every other
-      ambient secret, and every inherited ``CLAUDE_*`` var) to ``''``** so the worker bills the
-      Claude Code OAuth subscription, with the session's artifacts folder merged in. Shadowing (not
+      layer) — it forwards the one credential the auth mode chooses and **shadows every other
+      ambient secret, and every inherited ``CLAUDE_*`` var, to ``''``**, with the session's
+      artifacts folder merged in. Shadowing (not
       omission) is required because the SDK merges this env OVER ``os.environ``
       (``subprocess_cli``), so an omitted key would still leak in. It also carries the
       ``CLAUDE_CONFIG_DIR`` policy (fixed dir only under token / API-key auth; plan 0.5).
@@ -610,13 +613,15 @@ def _usage_from_result(msg: Any) -> ProviderUsage:
     return _empty_usage()
 
 
-def _worker_env_has_api_key(options: Any) -> bool:
-    """True if the worker subprocess env carries a non-empty ``ANTHROPIC_API_KEY``.
+def _worker_billing() -> str:
+    """``api`` when the worker bills an API key, else ``subscription``."""
+    from scigent.config import _default_claude_cli_auth
 
-    ``build_worker_env`` always shadows the key to ``''`` (subscription only), so this is a guard:
-    :func:`_strip_worker_api_key` blanks the key if anything ever put one back, so the CLI can
-    never bill a metered API key.
-    """
+    return "api" if _default_claude_cli_auth() == "api_key" else "subscription"
+
+
+def _worker_env_has_api_key(options: Any) -> bool:
+    """True if the worker subprocess env carries a non-empty ``ANTHROPIC_API_KEY``."""
     env = getattr(options, "env", None)
     try:
         return bool(env.get("ANTHROPIC_API_KEY"))
@@ -625,17 +630,19 @@ def _worker_env_has_api_key(options: Any) -> bool:
 
 
 def _strip_worker_api_key(options: Any) -> Any:
-    """Blank a metered ``ANTHROPIC_API_KEY`` in the worker env (subscription only), logging once."""
-    if _worker_env_has_api_key(options):
+    """Blank a metered ``ANTHROPIC_API_KEY`` in the worker env unless API-key auth is chosen."""
+    from scigent.config import _default_claude_cli_auth
+
+    if _default_claude_cli_auth() != "api_key" and _worker_env_has_api_key(options):
         logger.warning("claude_code: worker env carried ANTHROPIC_API_KEY; blanked (subscription only)")
         options.env["ANTHROPIC_API_KEY"] = ""
     return options
 
 
-# The models this provider offers in the picker, strongest first. Any ``claude*`` id (or a CLI
-# alias) is also servable; this list is the user-facing vocabulary and the stored-pin set.
-_CLAUDE_CODE_MODELS: tuple[str, ...] = ("claude-opus-5", "claude-sonnet-5")
-_CLAUDE_CODE_MODEL_ALIASES = frozenset({"opus", "sonnet", "haiku", "default"})
+# The picker vocabulary before any CLI has reported its own list (``model_catalog``), strongest first.
+# Any ``claude*`` id or CLI alias is also servable.
+_CLAUDE_CODE_MODELS: tuple[str, ...] = ("opus", "sonnet")
+_CLAUDE_CODE_ALIAS_SHAPE = re.compile(r"[a-z]+")
 # The CLI's ``--effort`` vocabulary (claude_agent_sdk ``EffortLevel``), lowest first.
 _CLAUDE_CODE_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 _CLAUDE_CODE_MAX_OUTPUT_TOKENS = 64_000
@@ -697,18 +704,32 @@ class ClaudeCodeProvider(ProviderClient):
 
     # ---- provider contract: vocabulary ----
     def list_models(self) -> tuple[str, ...]:
-        return _CLAUDE_CODE_MODELS
+        return model_catalog.cli_model_values() or _CLAUDE_CODE_MODELS
+
+    def default_model(self) -> str:
+        models = self.list_models()
+        return _CLAUDE_CODE_MODELS[0] if _CLAUDE_CODE_MODELS[0] in models else models[0]
 
     def accepts_model(self, model: str) -> bool:
         bare = wire_bare_model(model).lower()
-        return bool(bare) and (bare.startswith("claude") or bare in _CLAUDE_CODE_MODEL_ALIASES)
+        return bool(bare) and (
+            bare.startswith("claude")
+            or _CLAUDE_CODE_ALIAS_SHAPE.fullmatch(bare) is not None
+            or model_catalog.cli_model_entry(bare) is not None
+        )
 
     def wire_model(self, model: str) -> str:
         bare = wire_bare_model(model)
         return f"{bare}[1m]" if self._enable_1m_context and _supports_extended_context(bare) else bare
 
-    def list_efforts(self) -> tuple[str, ...]:
-        return _CLAUDE_CODE_EFFORTS
+    def list_efforts(self, model: str | None = None) -> tuple[str, ...]:
+        entry = model_catalog.cli_model_entry(model) if model else None
+        if entry and entry.get("supportsEffort") is False:
+            return ()
+        levels = entry.get("supportedEffortLevels") if entry else None
+        if not isinstance(levels, list):
+            return _CLAUDE_CODE_EFFORTS
+        return tuple(e for e in _CLAUDE_CODE_EFFORTS if e in levels)
 
     def max_output_tokens(self, model: str) -> int | None:
         return _CLAUDE_CODE_MAX_OUTPUT_TOKENS
@@ -727,9 +748,7 @@ class ClaudeCodeProvider(ProviderClient):
         register_forked_sdk_session(fork_session_id, parent_session_id)
 
     def live_session_eligible(self) -> bool:
-        from scigent.model.providers.worker_process import LIVE_SESSION_ELIGIBLE
-
-        return bool(LIVE_SESSION_ELIGIBLE.get())
+        return True
 
     def live_session_manager(self) -> Any | None:
         from scigent.model.providers import worker_process
@@ -891,9 +910,8 @@ class ClaudeCodeProvider(ProviderClient):
             tool_cache_bypass=(extra or {}).get("tool_cache_bypass"),
             prompt_digest=prompt_digest,
         )
-        # Plan 2.3: a one-shot CLI process holds the ephemeral weight ``E`` for its lifetime when the
-        # capacity manager is on (None otherwise, and inside a legacy child that holds its own).
-        permit = _acquire_oneshot_permit((extra or {}).get("capacity_manager"))
+        # Plan 2.3: a one-shot CLI process holds the ephemeral weight ``E`` for its lifetime.
+        permit = _acquire_oneshot_permit()
         # MD-1: make this turn reachable by a stop / stop_delegation / a child deadline. The closer
         # runs on the stopping thread and schedules ``client.interrupt()`` on the turn's own loop;
         # before the client exists it is a no-op, and ``_run_async`` checks the aborted flag right
@@ -1222,7 +1240,7 @@ class WorkerResult:
     session_id: str | None = None
     thinking: str | None = None
     cost_usd: float = 0.0
-    billing: str = "subscription"
+    billing: str = field(default_factory=lambda: _worker_billing())
     # Plan 0.1: the CLI's session-cumulative figures are reduced to this turn's share in
     # ``cost_usd`` / ``model_usage``; the cumulative cost is kept for visibility.
     cumulative_cost_usd: float = 0.0
@@ -1287,7 +1305,7 @@ class _StreamState:
     cumulative_cost: float = 0.0
     cumulative_model_usage: dict[str, Any] | None = None
     terminal_reason: str | None = None
-    billing: str = "subscription"  # the worker env never carries a metered key (subscription only)
+    billing: str = field(default_factory=lambda: _worker_billing())
     tool_names: dict[str, str] = field(default_factory=dict)  # tool_use_id -> display name
     # LT2-1 (SOFT-1916): per tool_use_id, (ordinal, monotonic-start, wall-start) so the paired
     # ToolResultBlock can emit a structured tool_exec record.
@@ -1562,6 +1580,7 @@ class WorkerSession:
         self._stream_state = st
         async with ClaudeSDKClient(options=opts) as client:
             self._terminal_capture_client = client
+            await model_catalog.capture_from_client(client)
             if self._turn_hard_aborted():
                 # MD-1: a stop landed before (or while) the CLI connected; send nothing.
                 from scigent.model import inflight
@@ -2442,8 +2461,7 @@ _HOST_AGENTS_FACTORY: Callable[[str], Mapping[str, Any]] | None = None
 
 def register_host_agents_factory(factory: Callable[[str], Mapping[str, Any]] | None) -> None:
     """Install the Q-11 per-persona definition source (``agent_defs.host_agent_definitions`` bound
-    to the gateway's config/user/project/access). Consulted only when
-    ``fanout.in_host_single_enabled()``; ``None`` (the default) registers no agents."""
+    to the gateway's config/user/project/access). ``None`` (the default) registers no agents."""
     global _HOST_AGENTS_FACTORY
     _HOST_AGENTS_FACTORY = factory
 
@@ -2476,7 +2494,7 @@ def _default_host_agents(host_session_id: str, parent_tools: Sequence[Any]) -> t
         host_session_id=host_session_id,
         user_id_int=user_id_int,
         project_id=None,
-        access=resolve_access_context(config),
+        access=resolve_access_context(),
         state_db=state_db,
         parent_tools=list(parent_tools),
     )
@@ -2525,18 +2543,14 @@ def _apply_in_host_options(
     refresh: bool = True,
 ) -> tuple[frozenset[str] | None, list[str], tuple[Any, ...]]:
     """Q-11 host options (WAVE2 §5.A last row): ``agents`` = one definition per persona, ``tools`` gains
-    ``Agent`` (out of ``disallowed_tools``) and the env carries the S3b subagent cap. Returns
+    ``Agent`` and the ``SendMessage`` relay (out of ``disallowed_tools``) and the env carries the S3b
+    subagent cap. Returns
     ``(host_builtins, digests, child_specs)``: the host's own CLI tools for the PreToolUse main-thread
     check (empty: the host has none; ``None`` when nothing was widened), the agents' structural digests
-    for the fingerprint, and the in-host children's ToolSpecs the host's server must also serve. Flags
-    off: ``(None, [], ())``."""
-    from scigent.delegation import fanout
-
-    if not fanout.in_host_single_enabled():
-        return None, [], ()
+    for the fingerprint, and the in-host children's ToolSpecs the host's server must also serve."""
     try:
         specs, child_specs = _in_host_definitions(host_session_id, parent_tools, refresh=refresh)
-    except Exception:  # noqa: BLE001 - Q-11 must never break a host turn; the legacy rail remains
+    except Exception:  # noqa: BLE001 - Q-11 must never break a host turn; briefs fall back to new_process
         logger.warning("claude_code: host agent definitions failed; in-host delegates off", exc_info=True)
         return None, [], ()
     if not specs:
@@ -2544,8 +2558,8 @@ def _apply_in_host_options(
     from scigent.config import ScigentConfig
 
     options.agents = {name: spec.to_sdk() for name, spec in specs.items()}
-    options.tools = sorted(set(options.tools or ()) | {"Agent"})
-    options.disallowed_tools = sorted(t for t in (options.disallowed_tools or ()) if t != "Agent")
+    options.tools = sorted(set(options.tools or ()) | {"Agent", "SendMessage"})
+    options.disallowed_tools = sorted(t for t in (options.disallowed_tools or ()) if t not in ("Agent", "SendMessage"))
     options.env = {
         **(options.env or {}),
         "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": str(ScigentConfig.from_env().max_background_delegates),
@@ -2776,21 +2790,9 @@ def _record_host_cli_wake(session_key: str, live: Any, model: str, message: Any)
         logger.warning("claude_code: host_cli_wake cost for %s failed", session_key, exc_info=True)
 
 
-def _acquire_oneshot_permit(enabled: bool | None = None) -> Any:
-    """Plan 2.3: the ephemeral weight ``E`` for a one-shot CLI process when the capacity manager is
-    on. ``None`` when it is off, and inside a legacy delegated child (its run holds the child's
-    ``legacy_child`` permit: ``worker_process.HOLDS_CHILD_PERMIT``). Under red pressure this waits in
-    the semaphore queue; it is never rerouted.
-
-    ``enabled``: the router's ``config.capacity_manager`` (``extra["capacity_manager"]``), the same
-    source the legacy-child wrapper reads; ``None`` (a direct provider caller) reads the env."""
-    from scigent.config import _bool_env
-    from scigent.model.providers.worker_process import HOLDS_CHILD_PERMIT
-
-    if enabled is None:
-        enabled = _bool_env("SCIGENT_CAPACITY_MANAGER", False)
-    if not enabled or HOLDS_CHILD_PERMIT.get():
-        return None
+def _acquire_oneshot_permit() -> Any:
+    """Plan 2.3: the ephemeral weight ``E`` for a one-shot CLI process. Under red pressure this waits in
+    the semaphore queue; it is never rerouted."""
     from scigent.runtime.capacity import get_capacity_manager
 
     cap = get_capacity_manager()

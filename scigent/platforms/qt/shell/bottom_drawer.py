@@ -56,7 +56,7 @@ DEFAULT_MODEL_KEY = "defaults/hostModel"
 DEFAULT_EFFORT_KEY = "defaults/hostEffort"
 _CORE_DEFAULT = "Core default"
 #: Run policy (read by the core at start-up, see :func:`policy_config_overrides`).
-FANOUT_POLICY_KEY = "policy/fanoutPolicy"  # "" (core default) | "high" | "custom" | "none"
+FANOUT_POLICY_KEY = "policy/fanoutPolicy"  # "high" | "custom" (the core default) | "none"
 FANOUT_RESERVE_GB_KEY = "policy/fanoutReserveGb"  # float, used by "custom"
 MAX_DELEGATION_DEPTH_KEY = "policy/maxDelegationDepth"  # int >= 1; 0 / unset = core default
 #: Upper bound offered by the depth field (the config itself only requires >= 1).
@@ -142,12 +142,10 @@ def _model_window(model: str | None) -> int:
     try:
         from scigent.config import ScigentConfig
 
-        config = ScigentConfig.from_env()
-        if model:
-            from scigent.model.runtime_controls import context_window_tokens_for_model
+        from scigent.model.runtime_controls import context_window_tokens_for_model
 
-            return int(context_window_tokens_for_model(model, config) or 0)
-        return int(config.context_window_tokens or 0)
+        config = ScigentConfig.from_env()
+        return int(context_window_tokens_for_model(model or config.worker_model, config) or 0)
     except Exception:  # noqa: BLE001 - the cap hint is decoration; never break the settings tab
         return 0
 
@@ -164,13 +162,12 @@ def _core_default_budget() -> int:
 
 
 def _effective_budget(chosen: int, window: int, model: str | None) -> int:
-    """``chosen`` as the core will enforce it (``ScigentConfig.effective_context_budget``); capped by
-    ``window`` if the config cannot be read."""
+    """``chosen`` as the core will enforce it (``ScigentConfig.context_budget``); capped by ``window`` if the config cannot be read."""
     try:
         from scigent.config import ScigentConfig
 
         config = ScigentConfig.from_env().model_copy(update={"context_budget_tokens": chosen})
-        return int(config.effective_context_budget(model))
+        return int(config.context_budget(_model_window(model)))
     except Exception:  # noqa: BLE001 - the cap hint is decoration
         return min(chosen, window)
 
@@ -342,8 +339,6 @@ def capacity_text(capacity: CapacitySnapshot | None, snapshot: UsageSnapshot | N
         return UsagePane.FALLBACK_NOTE
     if capacity is None:
         return "Capacity state is not available."
-    if not capacity.enabled:
-        return "Capacity manager off (static limits); no rate-limit back-off tracking."
     parts = [f"Processes: {capacity.held} live"]
     if capacity.queued:
         parts.append(f"{capacity.queued} queued")
@@ -445,13 +440,12 @@ class SettingsPane(QWidget):
     # ------------------------------------------------------------------------------------ run policy
     def _build_policy_controls(self, settings: QSettings) -> None:
         from scigent.config import ScigentConfig
-        from scigent.runtime.ram_governor import DEFAULT_RESERVE_GB, HIGH_FANOUT_RESERVE_MB
+        from scigent.runtime.ram_governor import DEFAULT_POLICY, DEFAULT_RESERVE_GB, HIGH_FANOUT_RESERVE_MB
 
         self.policy_combo = QComboBox(self)
         self.policy_combo.setObjectName("SettingsFanoutPolicy")
         self.policy_combo.setAccessibleName("RAM policy")
         for label, value, tip in (
-            (_CORE_DEFAULT, "", "No fan-out policy: the core's capacity profile decides"),
             ("High", "high", f"Run children in parallel, keeping {HIGH_FANOUT_RESERVE_MB:.0f} MB of RAM free"),
             ("Custom", "custom", "Run children in parallel, keeping the chosen amount of RAM free"),
             ("No fan-out", "none", "Run every delegation tree one child at a time, depth-first"),
@@ -459,7 +453,7 @@ class SettingsPane(QWidget):
             self.policy_combo.addItem(label, value)
             self.policy_combo.setItemData(self.policy_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         stored = str(settings.value(FANOUT_POLICY_KEY, "") or "").strip().lower()
-        self.policy_combo.setCurrentIndex(max(0, self.policy_combo.findData(stored)))
+        self.policy_combo.setCurrentIndex(self.policy_combo.findData(stored if stored in _FANOUT_POLICIES else DEFAULT_POLICY))
         self.policy_combo.activated.connect(self._on_policy)
 
         self.reserve_spin = QDoubleSpinBox(self)

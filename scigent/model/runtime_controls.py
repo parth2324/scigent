@@ -157,17 +157,18 @@ def _nullable(value: object, parser, *, field: str):
 
 
 def _stored_model_or_none(value: object, *, field: str) -> StoredRuntimeModel | None:
-    """Decode a persisted model override; one the worker provider no longer offers reads as unset.
+    """Decode a persisted model override; one the worker provider can no longer serve reads as unset.
 
-    A malformed value (not a string) still fails closed. A well-formed id outside the provider's
-    vocabulary (a row written for a provider that has since been removed) falls back to the
-    default rather than wedging the session; it is logged so the drift is visible.
+    A malformed value (not a string) still fails closed. A well-formed id the provider cannot serve
+    (a row written for a provider that has since been removed) falls back to the default rather than
+    wedging the session; it is logged so the drift is visible. An id the provider still serves but no
+    longer lists (a pin from before its picker vocabulary changed) is kept.
     """
     if value is None:
         return None
     if not isinstance(value, str):
         raise RuntimeControlError(f"{field} must be a model id; got {value!r}")
-    if value not in worker_models():
+    if not _provider().accepts_model(value):
         logger.warning(
             "runtime controls: stored %s %r is not offered by the worker provider; using the default", field, value
         )

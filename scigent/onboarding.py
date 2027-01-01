@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from rich.console import Console
 from rich.table import Table
 
-from scigent.config import ROLE_PROVIDERS_ENV, ScigentConfig, parse_role_providers
+from scigent.config import ScigentConfig
 from scigent.worktree import DEFAULT_HOME_DIRNAME
 
 console = Console()
@@ -111,11 +111,9 @@ ENV_FILE_DENIED_SUFFIXES = ("_BASE_URL",)  # ANTHROPIC_BASE_URL, OPENAI_BASE_URL
 # workdir) may route the database; ``scigent worktree init`` writes these into the worktree's
 # private home for exactly that reason.
 #
-# ``SCIGENT_ROLE_PROVIDERS`` is here too: it is what makes a metered model-API key live (owner decision
-# 2026-12-24, opt-in API keys), so a planted CWD file must not switch a role onto a metered provider.
-# The key of an opted-in provider is likewise taken only from ``<SCIGENT_HOME>/.env`` or the shell —
-# see :func:`_drop_walked_up_opted_model_keys` (a key for a provider NOT opted in is inert either way).
-WALKUP_ENV_DENYLIST = frozenset({"SCIGENT_DB_HOST", "SCIGENT_DB_PORT", "SCIGENT_DB_USER", ROLE_PROVIDERS_ENV})
+# The Claude CLI auth mode comes only from ``<SCIGENT_HOME>/.env`` or the shell, so a planted CWD file
+# cannot switch the worker onto per-token billing.
+WALKUP_ENV_DENYLIST = frozenset({"SCIGENT_DB_HOST", "SCIGENT_DB_PORT", "SCIGENT_DB_USER", "SCIGENT_CLAUDE_CLI_AUTH"})
 # Keys a walked-up ``.env`` may set ONLY to a path inside the default home or the per-worktree
 # homes root. ``SCIGENT_HOME`` chooses which ``.env`` is trusted to route the DB, so an arbitrary
 # value would launder a planted file into the trusted slot.
@@ -319,14 +317,6 @@ def worker_provider_problem(cfg: ScigentConfig) -> tuple[str, str | None]:
     except Exception as exc:  # noqa: BLE001 — a broken hook is a problem, never a crash
         return name, f"auth check failed: {type(exc).__name__}: {exc}"
     return name, (str(problem) if problem else None)
-
-
-def _effective_role_providers(cfg: ScigentConfig, env_file_values: dict[str, str]) -> dict[str, str]:
-    """``role_providers`` as the next run will see it: the config's (shell / already-loaded env), else the
-    home env file's ``SCIGENT_ROLE_PROVIDERS`` (blank-aware, like :func:`apply_env_file_to_environ`)."""
-    if cfg.role_providers:
-        return dict(cfg.role_providers)
-    return parse_role_providers(env_file_values.get(ROLE_PROVIDERS_ENV, ""))
 
 
 # ---------- doctor ----------
@@ -584,23 +574,11 @@ def _check_worker_provider(cfg: ScigentConfig) -> CheckResult:
     return CheckResult(name="worker_provider", ok=True, detail=f"{name}: ready")
 
 
-def _check_role(cfg: ScigentConfig) -> CheckResult:
-    """Surface the resolved privilege role + its source (d6 / SOFT-1412).
-
-    Informational (always ``ok=True``): the smoke surface so an operator can confirm
-    they're not silently in ``user`` mode (or vice-versa) on every install.
-    """
-    from scigent.profile.role import resolve_role_with_source
-
-    role, source = resolve_role_with_source(cfg)
-    return CheckResult(name="role", ok=True, detail=f"{role} (source: {source})")
-
-
 def _check_system_profile(cfg: ScigentConfig) -> CheckResult:
-    """System profile and the caps the capacity manager derives from it (advisory).
+    """System probe and the caps the capacity manager derives under the RAM policy (advisory).
 
     Probes fresh rather than reading the memoized manager, so doctor never starts its loop.
-    ``ok=False`` only when the probe itself fails, or the manager is on and memory is at red pressure.
+    ``ok=False`` only when the probe itself fails or memory is at red pressure.
     """
     name = "system_profile"
     try:
@@ -612,17 +590,14 @@ def _check_system_profile(cfg: ScigentConfig) -> CheckResult:
         return CheckResult(name=name, ok=False, detail=f"probe failed: {type(exc).__name__}: {exc}")
     assert sample is not None
     pressure = classify_pressure(sample.avail_mb, caps.reserve_mb)
-    mode = "capacity manager on" if mgr.enabled else "capacity manager off (static caps)"
     detail = (
         f"{sample.platform}, {sample.cores_logical} cores, {sample.total_mb / 1024:.1f} GB RAM "
-        f"({sample.avail_mb / 1024:.1f} GB avail, probe {sample.source}); profile {mgr.profile}; {mode}; "
-        f"live {caps.max_live_sessions}, fan-outs {caps.max_fanout_processes} x {caps.max_children_per_fanout} children"
+        f"({sample.avail_mb / 1024:.1f} GB avail, probe {sample.source}); RAM policy {mgr.policy}; "
+        f"live {caps.max_live_sessions}, fan-outs {caps.max_fanout_processes} x {caps.max_children_per_fanout} children; "
+        f"CLI budget {caps.cli_budget_mb:.0f} MB, reserve {caps.reserve_mb:.0f} MB, pressure {pressure}; "
+        f"persistent_sessions={int(cfg.persistent_sessions)}"
     )
-    if mgr.enabled:
-        detail += f"; CLI budget {caps.cli_budget_mb:.0f} MB, reserve {caps.reserve_mb:.0f} MB, pressure {pressure}"
-    detail += f"; persistent_sessions={int(cfg.persistent_sessions)}, fanout_mode={cfg.fanout_mode}"
-    # Red only flips the row when the manager is on: that is when red pressure queues every spawn.
-    return CheckResult(name=name, ok=not (mgr.enabled and pressure == "red"), detail=detail)
+    return CheckResult(name=name, ok=pressure != "red", detail=detail)
 
 
 def _check_auth_mode() -> CheckResult:
@@ -636,6 +611,10 @@ def _check_auth_mode() -> CheckResult:
         return CheckResult(name=name, ok=True, detail=f"unavailable ({type(exc).__name__}: {exc})")
     if mode == "login":
         return CheckResult(name=name, ok=True, detail="claude login credentials (default CLI config dir)")
+    if mode == "api_key" and not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        return CheckResult(
+            name=name, ok=False, detail="api_key: SCIGENT_CLAUDE_CLI_AUTH=api_key but ANTHROPIC_API_KEY is not set"
+        )
     config_dir = resolve_worker_config_dir()
     # Writable = the dir (or its nearest existing ancestor, since the worker creates it lazily) accepts writes.
     probe = config_dir
@@ -814,48 +793,22 @@ def _check_openai_key_env(cfg: ScigentConfig) -> CheckResult:
 
 
 def _check_model_api_keys(cfg: ScigentConfig) -> CheckResult | None:
-    """Advisory: metered model-API keys. ``None`` when there is nothing to report.
-
-    A key whose provider is opted in (``role_providers``) is reported as in use for its role(s) —
-    presence and length only, never the value. Any other model key present in the environment or the
-    home env file is reported as unused (retired: subscription only)."""
-    from scigent.credentials.org_config import opted_in_model_api_keys, retired_model_api_keys
+    """Advisory: name any metered model-API keys that are set, which SCIGENT never uses."""
+    from scigent.credentials.org_config import RETIRED_MODEL_API_KEYS
 
     try:
         file_values = load_env_file(cfg)
     except Exception:  # noqa: BLE001 — a diagnostic must never break doctor
         file_values = {}
-    role_providers = _effective_role_providers(cfg, file_values)
-    parts: list[str] = []
-    ok = True
-    for key, roles in sorted(opted_in_model_api_keys(role_providers).items()):
-        value = os.environ.get(key, "").strip()
-        if value:
-            parts.append(f"{key} in use for role(s) {', '.join(roles)} (set, {len(value)} chars)")
-        else:
-            ok = False
-            parts.append(f"{key} not set — role(s) {', '.join(roles)} stay on the worker provider")
-    try:
-        from scigent.worktree import nearest_env_file, read_env_file
-
-        nearest = nearest_env_file()
-        walked_up = (
-            read_env_file(nearest) if nearest is not None and nearest.resolve() != env_file_path(cfg).resolve() else {}
-        )
-    except Exception:  # noqa: BLE001 — a diagnostic must never break doctor
-        nearest, walked_up = None, {}
-    opted = opted_in_model_api_keys(role_providers)
-    ignored = sorted(k for k in walked_up if k.strip().upper() in opted)
-    if ignored:
-        parts.append(f"IGNORED from walked-up {nearest} (home .env or shell only): {', '.join(ignored)}")
+    in_use = {"ANTHROPIC_API_KEY"} if cfg.claude_cli_auth == "api_key" else set()
     unused = sorted(
-        k for k in retired_model_api_keys(role_providers) if os.environ.get(k, "").strip() or file_values.get(k)
+        k for k in RETIRED_MODEL_API_KEYS - in_use if os.environ.get(k, "").strip() or file_values.get(k)
     )
-    if unused:
-        parts.append(f"not used by SCIGENT (subscription only; opt in via {ROLE_PROVIDERS_ENV}): {', '.join(unused)}")
-    if not parts:
+    if not unused:
         return None
-    return CheckResult(name="model_api_keys", ok=ok, detail="; ".join(parts))
+    return CheckResult(
+        name="model_api_keys", ok=True, detail=f"not used by SCIGENT (subscription only): {', '.join(unused)}"
+    )
 
 
 def run_doctor(*, ping_providers: bool = False) -> int:
@@ -880,7 +833,6 @@ def run_doctor(*, ping_providers: bool = False) -> int:
     model_keys = _check_model_api_keys(cfg)  # advisory, NOT in `required`; only when there is one to report
     if model_keys is not None:
         checks.append(model_keys)
-    checks.append(_check_role(cfg))
     checks.append(_check_system_profile(cfg))  # advisory, NOT in `required`
     checks.append(_check_auth_mode())  # advisory, NOT in `required`
     checks.append(_check_state_db())
@@ -952,11 +904,9 @@ def maybe_autoload_env() -> None:
     try:
         # Under the desktop launcher the environment is owned (child_env + chdir to SCIGENT_HOME):
         # never let a ``.env`` in the CWD or any parent of it fill gaps there.
-        walked: set[str] = set()
         if not os.environ.get(LAUNCHER_OWNED_ENV, "").strip():
-            walked = _autoload_nearest_env()
+            _autoload_nearest_env()
         apply_env_file_to_environ()
-        _drop_walked_up_opted_model_keys(walked)
     except Exception:  # noqa: BLE001 — never fail startup over env-file parsing
         pass
 
@@ -966,43 +916,8 @@ def maybe_autoload_env() -> None:
     hydrate_environ()
 
 
-def _drop_walked_up_opted_model_keys(walked: set[str]) -> None:
-    """A model-API key for an opted-in provider (``role_providers``) is live — it bills — so it may come
-    only from ``<SCIGENT_HOME>/.env`` or the shell, never a walked-up CWD ``.env``.
-
-    ``walked`` is the keys the walk-up actually set. Each such opted-in key is removed again and refilled
-    from the home env file when that file has it. The opt-in itself cannot come from the walk-up
-    (``SCIGENT_ROLE_PROVIDERS`` is in :data:`WALKUP_ENV_DENYLIST`), so reading it from ``os.environ``
-    here sees only the shell or the home file."""
-    if not walked:
-        return
-    from scigent.credentials.org_config import opted_in_model_api_keys
-
-    role_providers = parse_role_providers(os.environ.get(ROLE_PROVIDERS_ENV, ""))
-    opted = opted_in_model_api_keys(role_providers).keys()
-    # Exact keys the walk-up set (upper-cased match: Windows env names are case-insensitive). No
-    # ``export`` normalisation: the walk-up stores such a line under its literal name, so normalising
-    # here could pop a SHELL value it never touched.
-    drop = sorted(k for k in walked if k.upper() in opted)
-    if not drop:
-        return
-    home_values = {k.strip().upper(): v for k, v in load_env_file().items()}
-    for key in drop:
-        os.environ.pop(key, None)
-        logger.warning(
-            "ignoring %r from a walked-up .env — a key for an opted-in model provider is accepted only from "
-            "<SCIGENT_HOME>/.env or the shell.",
-            key,
-        )
-        if home_values.get(key.upper(), "").strip():
-            os.environ[key.upper()] = home_values[key.upper()]
-
-
-def _autoload_nearest_env() -> set[str]:
-    """Merge the first ``.env`` found walking CWD -> root into ``os.environ`` (setdefault).
-
-    Returns the keys it actually set (a key already present is left alone and not returned)."""
-    set_keys: set[str] = set()
+def _autoload_nearest_env() -> None:
+    """Merge the first ``.env`` found walking CWD -> root into ``os.environ`` (setdefault)."""
     here = Path.cwd().resolve()
     for base in (here, *here.parents):
         candidate = base / ENV_FILE_NAME
@@ -1032,6 +947,4 @@ def _autoload_nearest_env() -> set[str]:
             # load them WITH literal quotes and corrupt every quoted secret in a per-worktree .env.
             if key not in os.environ:
                 os.environ[key] = v.strip().strip("'\"")
-                set_keys.add(key)
-        return set_keys
-    return set_keys
+        return

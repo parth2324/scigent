@@ -22,7 +22,6 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from scigent.delegation import stop_registry
 from scigent.delegation.query import is_fanout_launching, partial_result_descriptor, presented_status
 from scigent.platforms.internal_tools import is_internal_mechanism_tool
 from scigent.state.transcript import content_to_text as _content_to_text
@@ -157,23 +156,8 @@ def _self_to_summary(row: dict[str, Any]) -> ChildSessionSummary:
 
 
 def _delegate_labels(row: dict[str, Any]) -> dict[str, str]:
-    """Labels for a delegate row, including its stop state when one was requested.
-
-    SOFT-3071 #3 asks for "stop requested" to be distinguishable from "stopped". A stop is
-    cooperative — signalled now, honored at the child's next loop head — so for a window the child is
-    genuinely neither running-normally nor stopped, and collapsing that into either one is the thing
-    the operator currently cannot see.
-
-    Carried as a LABEL rather than as ``current_task_status`` deliberately: the durable status
-    vocabulary (``_DELEGATE_STATUS``) is a closed set the frontend's ``childStatus`` maps to specific
-    treatments, and a value it does not know would render as nothing. A label is additive and cannot
-    break that mapping. Making it *visible* still needs a small frontend change.
-    """
-    labels = {"kind": "delegate", "spawn_kind": row.get("spawn_kind") or "delegate"}
-    state = stop_registry.stop_state(row["id"])
-    if state in ("stopping", "winding_down", "stopped"):
-        labels["stop_state"] = state
-    return labels
+    """Labels for a delegate row."""
+    return {"kind": "delegate", "spawn_kind": row.get("spawn_kind") or "delegate"}
 
 
 # Plan §3.3: the deferred-fork fallback's reason a launching child is waiting. Closed set; anything

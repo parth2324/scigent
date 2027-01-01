@@ -74,8 +74,8 @@ from scigent.session_host.publisher import FramePublisher, marshal_to_loop
 # (renderItems.ts), so a per-tool error shows as done-with-this-marker.
 _ERROR_OUTPUT = "⚠ tool error"
 
-# SOFT-3070: the tool name both reviewers emit their beats under (``kernel/agent.py::_run_reviewer``
-# for the entry gate, ``review/completion_cycle.py`` for the delegated-completion cycle). The review
+# SOFT-3070: the tool name the reviewer emits its beats under (``kernel/agent.py::_run_reviewer``
+# for the entry gate). The review
 # is an INTERNAL governance step, not work the user asked for, so it renders NO web card — see
 # :func:`translate_beat` and :func:`active_tool_calls`.
 REVIEW_TOOL_NAME = "reviewing"
@@ -238,8 +238,8 @@ def active_tool_calls(
     an active sink gives them a ``span_id``).
 
     REVIEWER calls are dropped unconditionally (SOFT-3070), independently of whether they carry a
-    key — but as DEFENCE IN DEPTH, not because production puts one here. Both reviewer emit sites
-    (``kernel/agent.py::_run_reviewer``, ``review/completion_cycle.py::_beat``) set the beat's
+    key — but as DEFENCE IN DEPTH, not because production puts one here. The reviewer emit site
+    (``kernel/agent.py::_run_reviewer``) sets the beat's
     ``session_id`` to a SYNTHETIC per-review span id, and ``LiveSpanIndex`` keys on ``session_id``,
     so the review opens a call under THAT id and ``open_calls(host)`` never contains a ``reviewing``
     entry in the first place (``current(host)`` likewise keeps naming the host's own tool, or
@@ -484,7 +484,7 @@ def child_spawned_delta(host_session_id: str, child_session_id: str, persona: st
     beat, so the earliest row it can produce is the child's first TOOL CALL — a child that thinks for
     20s, or answers with no tools at all, produced none and its card waited on ``SubagentsPanel``'s
     15s ``TREE_POLL_MS``. This one is built from the SPAWN itself
-    (``delegation/spawn.py::_run_one_brief`` -> ``child_streams.notify_child_spawned``), at the instant
+    (``delegation/spawn.py::_mint_child`` -> ``child_streams.notify_child_spawned``), at the instant
     the child's ``sessions`` row — the very row ``list_child_sessions`` reads — becomes readable.
 
     Same wire shape as the delegate half of :func:`child_session_delta`, deliberately:

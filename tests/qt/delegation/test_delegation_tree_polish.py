@@ -41,7 +41,7 @@ def _c(cid: str, parent: str = ROOT, **kw) -> ChildSummary:
 TREE = [
     _c("a"),
     _c("a1", "a", depth=2),
-    _c("a2", "a", depth=2, status="failed", can_stop=False, can_resume=True),
+    _c("a2", "a", depth=2, status="failed", can_stop=False),
     _c("a2x", "a2", depth=3, status="completed", can_stop=False),
     _c("b", status="completed", can_stop=False),
 ]
@@ -63,10 +63,6 @@ class StubCore:
     def stop_child(self, child_id: str) -> bool:
         self.calls.append(("stop_child", child_id))
         return not self.children[child_id].terminal
-
-    def resume_child(self, child_id: str) -> bool:
-        self.calls.append(("resume_child", child_id))
-        return True
 
 
 def _panel(qtbot, hub, core, *, confirm: bool = True) -> SubagentsPanel:

@@ -18,7 +18,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel
@@ -28,16 +27,9 @@ from scigent.config import ScigentConfig
 from scigent.delegation.child_events import CHILD_FINISHED, ChildFinishedEvent
 from scigent.delegation.query import is_stopped_exit_reason
 
-# SOFT-2464 cold-restore: the capability profile a rehydrated bounded delegate is rebuilt with — the
-# SAME value _adhoc_child_manifest stamps at spawn. Module-level (not function-scope) so a rename in
-# spawn surfaces as an ImportError at gateway init, not only when a cold-restore path first runs
-# (PR #487 review). spawn imports agent only lazily, so this does not reintroduce the delegation↔agent
-# cycle runner already sits downstream of.
-from scigent.delegation.spawn import _ADHOC_CHILD_PROFILE
 from scigent.gateway.contract import BusyMode, GatewaySnapshot, TranscriptPage
 from scigent.gateway.events import REVIEW_ESCALATED, WAKE_FINISHED, ReviewEscalatedEvent, WakeFinishedEvent
 from scigent.gateway.ingress import MessageAdmission, SessionIngressCoordinator, SessionLifecycleToken
-from scigent.inflight_runs import claim_session_run
 from scigent.kernel.agent import FOLD_DELIVERED, ResultDict, ScigentAgent, _message_from_row
 from scigent.kernel.callbacks import Callbacks
 from scigent.model.router import ModelRouter
@@ -187,97 +179,6 @@ def _close_panel_label(session_id: str, meta_row: Mapping[str, Any]) -> str:
 _SHUTDOWN_SWEEP_TIMEOUT_S = 5.0
 
 
-#: Persona ids that may never source AUTHORITY for a ``spawn_kind='delegate'`` row (SOFT-2364),
-#: regardless of what the agents registry currently holds under those names.
-#:
-#: ``scigent_host`` — a delegated child is by construction not the host, and it is what a caller gets by
-#: OMITTING the persona: ``StateDB.create_session``'s ``active_agent_id`` parameter defaults to it (and
-#: the column carries the same ``server_default``). So a delegate row can hold ``scigent_host`` without
-#: anyone having chosen it. It declares ``tool_reachable: ["*"]``.
-#:
-#: ``delegated_worker`` — not a persona at all. It is an internal identity whose real grant is hardcoded
-#: in Python and never persisted: ``_resolve_child_scope`` stamps it on an ad-hoc child
-#: (``scigent/delegation/spawn.py``). It has no bundled manifest.
-#:
-#: Reserving these — rather than trusting "is it in the registry right now?" — is what keeps a
-#: manifest dropped into the bundled home copy under one of the names from retroactively
-#: re-privileging children already on disk. Registry membership is not durable provenance.
-_NON_AUTHORITATIVE_DELEGATE_PERSONAS = frozenset({"scigent_host", "delegated_worker"})
-
-
-def _parse_delegate_runtime(row: dict[str, Any] | None) -> dict[str, Any] | None:
-    """SOFT-2378/2464 (durable): decode a session row's ``delegate_runtime`` JSON blob into a dict, or
-    ``None`` when the column is absent/NULL (legacy or non-delegate row) or unparseable. ``None`` means
-    "no persisted runtime" → the caller keeps SOFT-2364's fail-closed defaults. A parse failure is
-    treated as absent (fail-closed), never raised — a corrupt blob must not break a rehydrate."""
-    if not row:
-        return None
-    raw = row.get("delegate_runtime")
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except (ValueError, TypeError):
-        logger.warning("gateway: unparseable delegate_runtime for session %s — restoring fail-closed", row.get("id"))
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-#: The ``capability_profile`` sentinel that marks a fail-closed / bounded delegate manifest (the one
-#: ``_bounded_delegate_manifest`` stamps). Named so the cold-restore gate keys off the SAME constant
-#: the producer sets, not a bare literal that a rename would silently desync (PR #487 review).
-_BOUNDED_DELEGATE_PROFILE = "inert"
-
-
-def _is_bounded_delegate_manifest(manifest: AgentManifest | None) -> bool:
-    """True iff ``manifest`` is the fail-closed bounded-delegate manifest — i.e. ``_effective_persona``
-    could not source authority and handed back ``_bounded_delegate_manifest``. The cold-restore path
-    keys its tool-grant RESTORE on this (only override a manifest that was already the empty containment
-    one; a registered-persona delegate keeps its own authority)."""
-    return manifest is not None and manifest.capability_profile == _BOUNDED_DELEGATE_PROFILE
-
-
-def _bounded_delegate_manifest(persona: str) -> AgentManifest:
-    """The fail-closed manifest a delegate session restores with when its row names no bounded persona.
-
-    ``tool_scope`` and ``tool_reachable`` are both ``[]`` — a real "none" sentinel in this codebase, not
-    a falsy pass-all: ``apply_scope`` (``scigent/agents/registry.py``) and ``ToolsRegistry.resolve_scope``
-    (``scigent/tools/registry.py``) each special-case ``["*"]`` ⇒ all and ``[]`` ⇒ none. So the restored
-    child advertises no registry tool and can reach none.
-
-    This CONTAINS rather than RESTORES: the child's actual ``tool_allowlist`` is not recoverable because
-    nothing persists it, and empty ⊆ any real grant is the safe direction. Persisting the grant so a
-    resume restores the true set is SOFT-2378. The one AUTONOMOUS path that resumes a delegate child —
-    the background-run wake — only narrates a terminal outcome, which needs no tools; a human
-    ``/switch <child_sid>`` or a web resume-by-id is the other, and is this issue's literal repro.
-
-    Every policy-relevant field is pinned by
-    ``tests/redteam/test_d8_delegation_boundary.py::test_the_bounded_restore_manifest_bounds_tools_and_nothing_else``
-    — the twin of the equivalent pin on ``_adhoc_child_manifest``, whose fields this tracks:
-
-    ``name``/``tool_scope``/``tool_reachable``/``model``/``capability_profile`` are passed explicitly
-    below; ``skill_scope`` rides its pydantic default, which is exactly why it needs pinning.
-
-    * ``model=""`` is parity with ``_adhoc_child_manifest``, and is currently INERT on this path: a
-      gateway-built agent leaves ``_worker_model_override`` at ``None`` unconditionally, and only the
-      live delegation path copies ``manifest.model``. It matters there — any truthy
-      ``AgentManifest.model`` sets the override — so the empty string is kept here so the two
-      synthetic manifests cannot drift apart.
-    * ``skill_scope`` keeps its ``["*"]`` default — deliberately unchanged from the live ad-hoc child's
-      manifest. SOFT-2364 is about TOOL reach; narrowing skills would be an unrequested change.
-    * ``name`` carries the stored persona so the manifest and ``active_agent_id`` match, which is what
-      ``ScigentAgent.__init__`` asks of an explicitly-passed manifest.
-    * ``capability_profile="inert"`` (SOFT-2400) is now an EXPLICIT argument, not left to ride a
-      default. This manifest exists to CONTAIN: ``inert`` grants no meta pair, matching the empty
-      ``tool_scope``/``tool_reachable`` this manifest already declares.
-    """
-    from scigent.agents.registry import AgentManifest  # runtime import: module-level is TYPE_CHECKING-only
-
-    return AgentManifest(
-        name=persona, tool_scope=[], tool_reachable=[], model="", capability_profile=_BOUNDED_DELEGATE_PROFILE
-    )
-
-
 class SessionNotFoundError(Exception):
     """Raised when a session id is unknown to both the LRU cache and the State DB.
 
@@ -341,26 +242,11 @@ class PersonaConflictError(ValueError):
 
 
 class DelegateLineageError(Exception):
-    """Raised by ``fork_session`` / ``detach_context`` for a ``spawn_kind='delegate'`` source (SOFT-2364).
+    """Raised for a ``spawn_kind='delegate'`` session, since a delegated child runs only as its parent's subagent.
 
-    Both operations mint a NEW row whose ``spawn_kind`` is ``fork``/``detach`` and persist the source's
-    effective persona into it. For a delegate source that would LAUNDER the lineage: the new row is no
-    longer on delegate lineage, so the bounded restore in :meth:`ScigentGateway._effective_persona` never
-    applies to it again and the next cold load resolves it as host — durably. Refusing is the only shape
-    that closes it without a persisted grant (SOFT-2378).
-
-    Deliberately keyed on ``spawn_kind`` ALONE, which is broader than the authority rule: a
-    registered-persona delegate needs no containment here (its persona survives normalization
-    unlaundered) but is refused anyway. Forking or detaching a delegated worker into a first-class peer
-    session is not a thing this product does, and a narrower predicate would couple ``fork_session`` to
-    ``_effective_persona``'s internals.
-
-    Scope, stated precisely because it is easy to overclaim: this enforces LINEAGE preservation for
-    ``fork``/``detach`` only. RESUMPTION stays permitted — ``switch_session`` deliberately still
-    resolves a delegate row (it routes through ``_make_agent``, so the bounded restore already contains
-    it, and refusing there would break the autonomous background-run wake, which reaches
-    ``get_or_create_agent`` by the same route). So this does NOT promote SOFT-2094's listing-level
-    "a delegate is never a switch target" to enforcement; a delegate remains resumable, just bounded.
+    ``fork_session`` / ``detach_context`` / ``load_context`` refuse a delegate source (SOFT-2364), and
+    ``_make_agent`` refuses to rebuild a delegate row, so a delegate is never switched to, resumed or
+    branched from.
 
     Subclasses ``Exception`` to match ``SessionNotFoundError``; the CLI's ``/fork`` and ``/detach``
     handlers already print any exception and keep the REPL alive.
@@ -369,7 +255,7 @@ class DelegateLineageError(Exception):
     def __init__(self, session_id: str) -> None:
         super().__init__(
             f"session {session_id} is a delegated worker (spawn_kind='delegate') — its "
-            f"conversation cannot be forked, detached, or loaded into another session"
+            f"conversation cannot be resumed, forked, detached, or loaded into another session"
         )
         self.session_id = session_id
 
@@ -531,40 +417,6 @@ def _prepend_background_block(
     annotations = annotations or {}
     blocks: list[str] = []
     for evt in events:
-        if evt.error == "child_interrupted" and evt.child_session_id:
-            # SOFT-2139: an interrupted child was STOPPED, not lost — spawn stamps it
-            # non-terminal precisely so its pre-stop work stays readable and the session stays
-            # resumable. This arm must therefore own the framing end-to-end: never the generic
-            # "FAILED" headline, and never ``evt.error``/``evt.summary`` (the producer builds both
-            # from ``f"{type(exc).__name__}: {exc}"``, so folding either would paste a raw
-            # StreamAborted/RemoteProtocolError string at the user as the reason for the stop).
-            lines = [
-                f"[background task {evt.background_task_id} ({evt.persona}) interrupted.",
-                "  terminal: false",
-            ]
-            # Same gist convention as the generic arm below — the whitespace-collapsed
-            # ≤_BG_NOTICE_HEAD_CHARS head, gated on the COLLAPSED value so a whitespace-only partial
-            # cannot emit a dangling blank line. Collapsing is also what keeps the notice ONE
-            # \n\n-delimited chunk: partial text is arbitrary child prose and carries blank lines,
-            # which would otherwise split the block and leak its tail past the web transcript's
-            # split_agent_notice into the visible bubble.
-            gist = " ".join(evt.result_text.split())[:_BG_NOTICE_HEAD_CHARS]
-            if gist:
-                # Without this the host saw only "terminal: false" and reported that the child had
-                # handed back nothing — the single biggest cause of a lost-work narration.
-                lines.append(f"  partial work so far: {gist}")
-            lines.append(f"  child_session_id: {evt.child_session_id}")
-            instruction = (
-                "  instruction: This child session is interrupted and resumable. Resume this same "
-                "child; do not re-delegate its task."
-            )
-            if gist:
-                instruction += " Its full partial output is retrievable with get_delegation_result."
-            lines.append(instruction)
-            _append_child_home_line(lines, evt)
-            lines[-1] += "]"
-            blocks.append("\n".join(lines))
-            continue
         if evt.stop_reason and evt.partial_result_retrievable and evt.child_session_id:
             lines = [f"[background task {evt.background_task_id} ({evt.persona}) Stopped."]
             lines.append("  the child stopped before finishing; its partial work is durable.")
@@ -583,13 +435,12 @@ def _prepend_background_block(
             # ``evt.stop_reason``/``partial_result_retrievable`` are set only for a retrievable stop
             # (``_RETRIEVABLE_STOPPED_EXIT_REASONS``, which is NOT ``is_stopped_exit_reason``). So a user-stopped child fell through to the
             # generic arm and headlined "FAILED": an error report for a deliberate act, with the
-            # hand-back the wind-down turn produced reduced to an unlabelled gist line and no routing at
-            # all. The host's next move was to re-dispatch a fresh child and redo work it already had.
+            # partial work reduced to an unlabelled gist line and no routing at all. The host's next
+            # move was to re-dispatch a fresh child and redo work it already had.
             #
             # Placed LAST of the special arms on purpose: every arm above keys on a field this one does
-            # not read, so ordering here can only take events the generic arm was mishandling. A crash
-            # carrying the ``child_interrupted`` routing token keeps the resumable arm; the retrievable
-            # stop keeps its own.
+            # not read, so ordering here can only take events the generic arm was mishandling. The
+            # retrievable stop keeps its own.
             lines = [f"[background task {evt.background_task_id} ({evt.persona}) Stopped."]
             lines.append("  terminal: false")
             lines.append(
@@ -608,11 +459,8 @@ def _prepend_background_block(
                 lines.append(f"  child_session_id: {evt.child_session_id}")
             # NEVER ``evt.error``/``evt.summary`` as the reason (the producer builds both from
             # ``f"{type(exc).__name__}: {exc}"``, so either pastes ``StreamAborted: …`` at the user as
-            # the cause of their own stop), and NEVER a resume instruction: ``resume_delegation``'s gate
-            # requires the child's DURABLE ``status == "interrupted"`` exactly, which no field on this
-            # event reports — the hand-back turn runs after the stop and can leave the row elsewhere.
-            # ``get_delegation_result`` is the route that always works, and it is promised as carrying
-            # content only when a gist proves there is content to carry.
+            # the cause of their own stop). ``get_delegation_result`` is the route that always works, and
+            # it is promised as carrying content only when a gist proves there is content to carry.
             if gist and evt.child_session_id:
                 lines.append(
                     "  instruction: report this hand-back to the user; the full hand-back is "
@@ -884,7 +732,7 @@ class ScigentGateway:
         # the exposure layer, so a `user` session never even SEES a developer-only
         # extension. Single-tenant install => role is fixed for the gateway's lifetime,
         # so resolving here (not per session) is sound; SOFT-1410 moves it per session.
-        self._access = resolve_access_context(self.config)
+        self._access = resolve_access_context()
         # Precompute slash-name sets once so the kernel's dispatch() can resolve
         # /<name> for every session (SOFT-1164). known_skills uses SkillEntry.slash
         # (fallback .name) to match the token dispatch parses.
@@ -958,12 +806,8 @@ class ScigentGateway:
         self._project_lifecycle_registry_lock = threading.Lock()
         self._project_lifecycle_locks: dict[int, tuple[threading.RLock, int]] = {}
 
-        # SOFT-2464: guards structural mutation of ``_agents`` (insert/evict). The LRU is otherwise
-        # mutated only under a per-session ``lock_for`` — but a finished/parked delegate is retained
-        # (``retain_completed_delegate`` → ``_insert``) from its own worker thread, and
-        # ``delegate_parallel`` retains siblings concurrently, so the OrderedDict now has writers that
-        # don't share a session lock. RLock so ``retain_completed_delegate`` → ``_insert`` (same thread)
-        # doesn't self-deadlock.
+        # Guards structural mutation of ``_agents`` (insert/evict): wake workers insert without holding
+        # the caller's session lock.
         self._agents_lock = threading.RLock()
 
         # ps7-a: track in-flight autonomous-wake workers so ``_shutdown`` can join them
@@ -1068,9 +912,8 @@ class ScigentGateway:
         # (an explicit ctx persona must not contradict the session's authoritative persona) is enforced
         # HERE for both hot and cold — the rule can't diverge by LRU state, and the cold branch reuses
         # the row it already reads. _make_agent then only RESTORES the stored persona (construction).
-        # SOFT-2464: guard the hot-branch read + MRU reorder under _agents_lock — a retained delegate
-        # (retain_completed_delegate → _insert) can popitem/reorder this OrderedDict from a worker thread
-        # that doesn't hold this session's lock_for.
+        # Guard the hot-branch read + MRU reorder under _agents_lock: another thread's _insert can
+        # popitem/reorder this OrderedDict without holding this session's lock_for.
         lifecycle_token = ctx.lifecycle_token
         if ctx.session_id:
             if lifecycle_token is None:
@@ -1094,14 +937,7 @@ class ScigentGateway:
                 # with the hot path — which compares the already-effective cached persona. Resolve only
                 # when a conflict is possible; a persona-less resume (the common case) does no extra work.
                 if ctx.active_agent_id is not None:
-                    self._raise_on_persona_conflict(
-                        ctx,
-                        self._effective_persona(
-                            row.get("active_agent_id"),
-                            spawn_kind=row.get("spawn_kind"),
-                            session_id=ctx.session_id,
-                        )[0],
-                    )
+                    self._raise_on_persona_conflict(ctx, self._effective_persona(row.get("active_agent_id"))[0])
                 agent = self._make_agent(ctx, session_id=ctx.session_id)
                 assert lifecycle_token is not None
                 return self._commit_cold_resolution(agent, ctx.session_id, lifecycle_token)
@@ -1115,59 +951,13 @@ class ScigentGateway:
         if ctx.active_agent_id is not None and ctx.active_agent_id != authoritative:
             raise PersonaConflictError(ctx.session_id or "", ctx.active_agent_id, authoritative)
 
-    def _effective_persona(
-        self, persona: str | None, *, spawn_kind: str | None = None, session_id: str | None = None
-    ) -> tuple[str, AgentManifest | None]:
+    def _effective_persona(self, persona: str | None) -> tuple[str, AgentManifest | None]:
         """Resolve a persona id to its ``(effective_id, manifest)``: the id itself when registered, else
         ``scigent_host`` with a warning (``None``/empty ⇒ host silently). Centralizes the "or-host + registry
         fallback" so the *persisted* persona (fork/detach write the effective id into the child row) and the
-        *constructed* agent always agree on an unregistered id — the row and the in-memory agent never
-        disagree (SOFT-2058; unregistered ids are real — the column has no registry FK, e.g. legacy
-        ``delegated_worker`` or a persona dropped across versions). A validated CLI/loader ctx persona
-        normally hits the registered path; this is the defensive floor that never strands a session.
-
-        ``spawn_kind`` (SOFT-2364) — **a delegated child is by construction not the host.** The host
-        fallback is availability-favoring, which is right for a typo'd or version-dropped persona and
-        exactly backwards for a deliberately-restricted one: a delegated child's tool grant is a synthetic,
-        in-memory manifest (``scigent/delegation/spawn.py::_adhoc_child_manifest``, SOFT-2345) that nothing
-        persists, so falling back to ``scigent_host`` — which declares ``tool_reachable: ["*"]`` — hands a resumed child all 208 registry tools plus the delegation tools the
-        h4 recursion floor stripped. On ``spawn_kind == "delegate"`` we therefore resolve the stored
-        persona's manifest but never fall back to, and never resolve to, host; anything that would gets
-        :func:`_bounded_delegate_manifest` instead.
-
-        Keyed on ``spawn_kind``, never on the persona NAME: ``spawn_kind`` is written once at INSERT
-        (``ScigentAgent.__init__`` → ``StateDB.create_session``), is never an LLM-facing parameter, and has no
-        UPDATE anywhere in the repo — the trusted authority a policy ceiling has to come from. A name-keyed
-        rule would miss an unregistered internal identity and would defang
-        genuinely-unknown personas on ordinary sessions, which SOFT-2058 requires to keep resuming as host.
-
-        Identity is preserved on the bounded path — the stored id comes back, so the row and the agent
-        still agree. It is AUTHORITY that is withheld, and authority travels in the manifest, not the id.
-        (Lone exception: an empty-string persona coalesces to ``scigent_host`` as it does everywhere else;
-        the column is ``NOT NULL`` with a ``server_default`` and no writer emits ``""``, so it is
-        unreachable in practice.)
-
-        ``session_id`` is for the log line only — a bounded restore is a permanent capability downgrade
-        for that session, and the warning is unactionable if it cannot name which one.
+        *constructed* agent always agree on an unregistered id (SOFT-2058).
         """
         registry = get_agents_registry(self.config)
-        if spawn_kind == "delegate":
-            # Reserved ids may not source authority here REGARDLESS of registry contents — see
-            # _NON_AUTHORITATIVE_DELEGATE_PERSONAS for why each is on the list. A registered persona
-            # (a delegatable specialist) keeps its OWN manifest: it declares its own bound, and
-            # re-deriving one for it would be an unrequested capability change.
-            stored = persona or "scigent_host"
-            manifest = None if stored in _NON_AUTHORITATIVE_DELEGATE_PERSONAS else registry.get(stored)
-            if manifest is None:
-                logger.warning(
-                    "gateway: delegate session %s persona %r may not source authority on delegate "
-                    "lineage; restoring with an EMPTY tool grant (SOFT-2364 — the spawn-time grant is "
-                    "not persisted, see SOFT-2378)",
-                    session_id or "<unknown>",
-                    stored,
-                )
-                return stored, _bounded_delegate_manifest(stored)
-            return stored, manifest
         resolved = persona or "scigent_host"
         manifest = registry.get(resolved)
         if manifest is None:
@@ -1226,37 +1016,14 @@ class ScigentGateway:
                 # error, not a request to become host — silently rebuilding as scigent_host would be the
                 # exact row≠memory identity divergence this fix exists to prevent. Fail loud.
                 raise SessionNotFoundError(session_id)
-            # _effective_persona owns the None/empty -> host coalesce for BOTH of its branches, so pass
-            # the raw column and keep exactly one place that decides (SOFT-2364). Behaviour-neutral:
-            # "scigent_host" is itself reserved on delegate lineage, so either spelling bounds the row.
-            persona = row.get("active_agent_id")
+            # A delegated child runs only as a Claude Code subagent of its parent; it is never rebuilt here.
             spawn_kind = row.get("spawn_kind")
-        persona, manifest = self._effective_persona(persona, spawn_kind=spawn_kind, session_id=session_id)
+            if spawn_kind == "delegate":
+                raise DelegateLineageError(session_id)
+            persona = row.get("active_agent_id")
+        persona, manifest = self._effective_persona(persona)
         # Validate a new root's directory BEFORE anything is created.
         new_root_dir = self._new_root_dir(ctx, session_id=session_id, manifest=manifest)
-        # SOFT-2378 + SOFT-2464 (durable): RESTORE a cold-rehydrated delegate's spawn-time runtime state
-        # from the persisted ``delegate_runtime`` blob, instead of the fail-closed defaults. NULL blob
-        # (legacy / non-delegate row) → runtime is None → nothing changes, SOFT-2364's empty-grant
-        # containment still covers it. The tool_grant override applies ONLY when _effective_persona
-        # returned the bounded/empty manifest (capability_profile == "inert"): a registered-persona
-        # delegate keeps its own authoritative registry manifest.
-        runtime = _parse_delegate_runtime(row) if (session_id is not None and spawn_kind == "delegate") else None
-        if runtime is not None and runtime.get("tool_grant") is not None and _is_bounded_delegate_manifest(manifest):
-            from scigent.agents.registry import AgentManifest
-
-            grant = self._supplied_grant(list(runtime["tool_grant"]), persona=persona, session_id=session_id)
-            # Mirror _adhoc_child_manifest: tool_reachable == tool_scope == the resolved grant, model=""
-            # (the real override rides _worker_model_override below), skill_scope=[] (the spawn-time bound;
-            # SOFT-2404 tracks _bounded_delegate_manifest's missing equivalent).
-            manifest = AgentManifest(
-                name=persona,
-                tool_scope=grant,
-                tool_reachable=grant,
-                model="",
-                skill_scope=[],
-                capability_profile=_ADHOC_CHILD_PROFILE,
-                review_gates=["pre_exec"],
-            )
         # effective_tool_scope, not manifest.tool_scope: an orchestrator persona advertises every
         # always_available tool directly rather than meeting it in a
         # find_tools listing. The kernel's apply_tool_scope reads the same function, so this stays
@@ -1283,15 +1050,10 @@ class ScigentGateway:
             router=self._router,
             profile=profile,
             active_agent_id=persona,
-            # SOFT-2378/2464: restore the delegate's brief (else it defaults to "" and the woken child
-            # loses its task framing). None for non-delegate / legacy rows leaves the default.
-            system_prompt_extras=(runtime.get("brief") if runtime is not None else None),
             # Pass the RESOLVED manifest rather than letting ScigentAgent re-derive it from the id
             # (``agent.py:447`` = ``agent_manifest or registry.get(active_agent_id)``). For a registered
             # persona this is a no-op — both sides read the same process singleton, so it is the identical
-            # object. For a bounded delegate it is load-bearing: re-deriving an unregistered id yields
-            # ``None``, and ``_reachable_lookup(None, …)`` is a FULL-REGISTRY PASSTHROUGH
-            # (``agent.py:309-312``) — strictly worse than the ``scigent_host`` fallback this fix removes.
+            # object.
             agent_manifest=manifest,
             tools=tools,
             known_skills=self._known_skills,
@@ -1308,32 +1070,6 @@ class ScigentGateway:
         agent._gateway = self  # type: ignore[attr-defined]
         coordinator = self._ingress_for(agent.session_id)
         agent._ingress_coordinator = coordinator  # type: ignore[attr-defined]
-        # SOFT-2378/2464 (durable): restore the attribute-injected runtime fields (the brief rode the
-        # constructor; the tool grant rode the manifest). None/absent runtime leaves the host defaults.
-        if runtime is not None:
-            if "bg_review_enabled" in runtime:
-                agent.bg_review_enabled = bool(runtime["bg_review_enabled"])
-            agent._worker_model_override = runtime.get("worker_model_override")  # type: ignore[attr-defined]
-            cap = runtime.get("child_iteration_cap")
-            if cap is not None:
-                try:
-                    agent._child_iteration_cap = int(cap)  # type: ignore[attr-defined]
-                except (TypeError, ValueError):
-                    # Same doctrine as ``_parse_delegate_runtime``'s unparseable-blob branch and as
-                    # ``_supplied_grant`` above: a durable field this build cannot interpret DEGRADES the
-                    # restore, it does not make the session unbuildable. An uncaught ``int('abc')`` here
-                    # is a ``ValueError`` out of ``get_or_create_agent`` — i.e. out of every door that
-                    # rebuilds this delegate, ``resume_delegation`` included — and since the blob is
-                    # durable it raises identically on every retry, which is how a child becomes
-                    # permanently un-resumable over a bookkeeping integer. Falling back to
-                    # ``config.max_iterations`` cannot widen authority: the cap bounds iterations, not
-                    # tools, and the un-restored default is the same one an unblobbed delegate gets.
-                    logger.warning(
-                        "delegate %s carries an uninterpretable child_iteration_cap %r — restoring with the "
-                        "configured default",
-                        session_id,
-                        cap,
-                    )
         if new_root_dir is not None:
             from scigent.workspace.active_dir import persist_root_dir
 
@@ -1387,87 +1123,12 @@ class ScigentGateway:
             lock.release()
         return new_dir.logical
 
-    def _supplied_grant(self, grant: list[str], *, persona: str, session_id: str | None) -> list[str]:
-        """Narrow a RESTORED delegate tool grant to the names something in this build actually supplies.
-
-        SOFT-2378 persists an ad-hoc delegate's grant so a cold resume gets its specialist back instead
-        of the fail-closed empty set. The grant is durable and the build is not: a tool dropped in a
-        later release leaves a row naming something the registry no longer ships, and
-        ``ScigentAgent.__init__`` answers an unsatisfiable ``tool_scope`` with
-        :class:`CapabilityDeclarationError` — the right answer for a persona's YAML, where a name
-        backed by nothing is an authoring defect that must not ship. It is the wrong answer here.
-        Nobody authored this list; it is a snapshot of what a session HELD, and the exception comes out
-        of every door that rebuilds the session — ``resume_delegation``'s ``get_or_create_agent``
-        included. Because the blob is durable the failure is deterministic, so the row stays
-        ``interrupted``, the host is told only that the call errored, and it retries the same verb
-        forever. (Reproduced with a delegate whose persisted grant named a tool removed a release
-        earlier: every ``resume_delegation`` answered ``CapabilityDeclarationError``.)
-
-        Dropping the unsupplied names is the fail-closed direction, and it is this module's existing
-        doctrine rather than a new one: ``_parse_delegate_runtime`` already answers a blob it cannot
-        interpret with ``None`` — "restore with the bounded empty grant" — instead of raising, and
-        ``_bounded_delegate_manifest`` says outright that empty ⊆ any real grant is the safe way to be
-        wrong. A name nothing supplies confers nothing in any case: ``apply_scope`` drops it silently at
-        tool-selection time, so this changes what the session CAN BE BUILT AS, never what it can reach.
-        The narrowing can only shrink the grant — there is no branch here that adds a name — and a
-        grant narrowed to nothing is the empty containment set, an already-supported state.
-
-        Deliberately NOT solved at a write door instead — by refusing to resume a delegate whose grant
-        no longer resolves. That would need a second copy of this decision, which could drift from the
-        restore it is predicting, and it would answer a recoverable environment fact by withholding the
-        whole session. The defect is never "this session was made the wrong way", it is "a durable
-        grant outlived a tool".
-
-        ``unsatisfied_declarations`` is the SAME function ``ScigentAgent.__init__`` will apply to the
-        manifest built from the return value, so what survives here provably satisfies it and no
-        construction can raise on a name this dropped. It is fed registry MEMBERSHIP (never
-        ``resolve_scope``, which applies the credentials gate — a credentialed tool on a deployment
-        without credentials is shipped-but-gated, axis 2 of that function's docstring, and must NOT be
-        stripped from a durable grant that will be valid again the moment the credentials are present).
-        ``supplied_tool_names`` is deliberately left empty: on this path every tool the agent is
-        constructed with comes from ``resolve_scope`` over this very grant, so the supplied set is a
-        subset of membership and could not credit a name membership does not. The manifest is passed as
-        a structural stand-in exposing exactly the three attributes the function reads — its own
-        docstring sanctions that — rather than building a throwaway ``AgentManifest`` whose fields would
-        then be a second, driftable copy of the real one built by the caller.
-        """
-        from scigent.agents.capability_policy import unsatisfied_declarations
-
-        unsupplied = set(
-            unsatisfied_declarations(
-                SimpleNamespace(name=persona, tool_scope=grant, capability_profile=_ADHOC_CHILD_PROFILE),  # type: ignore[arg-type]
-                shipped_tool_names=frozenset(spec.name for spec in self._tools_registry.list_all()),
-            )
-        )
-        if not unsupplied:
-            return grant
-        # WARNING, not debug: this is a permanent capability downgrade for that session (the same
-        # standing ``_effective_persona``'s bounded-restore warning is written at), and the operator
-        # question it answers — "why did this specialist come back without its tool" — has no other
-        # signal, since apply_scope drops the name silently from here on.
-        logger.warning(
-            "delegate %s holds a persisted tool grant naming tools this build does not supply: %s — "
-            "restoring the remainder so the session stays resumable",
-            session_id,
-            sorted(unsupplied),
-        )
-        return [name for name in grant if name not in unsupplied]
-
     def _insert(self, agent: ScigentAgent) -> None:
         """Register an agent in the LRU cache, evicting the lowest-priority session past the cap.
 
-        Eviction is a PRIORITY LRU (not plain LRU): a delegated child (``spawn_kind == 'delegate'``)
-        always ranks below a parent/root, so the victim is the oldest delegate if any is resident,
-        and only the oldest non-delegate when no delegate can be shed. A delegated worker is a
-        subordinate of some parent turn — evicting the parent to keep a child warm would strand the
-        conversation the user is actually driving, so children are shed first regardless of recency.
-
         Delivery of a background run's terminal event is independent of LRU residency now that
         the supervisor polls globally — an evicted session's ``_pending`` queue rebuilds on its
-        next ``run_turn`` (get_or_create_agent → _insert). So evicting a child early is safe.
-
-        SOFT-2464: guarded by ``_agents_lock`` (RLock) since retained delegates now insert from worker
-        threads that don't hold this session's ``lock_for``.
+        next ``run_turn`` (get_or_create_agent → _insert).
         """
         coordinator = getattr(agent, "_ingress_coordinator", None)
         if coordinator is None:
@@ -1539,52 +1200,11 @@ class ScigentGateway:
         return agent
 
     def _pick_eviction_victim(self, *, protect: str) -> str:
-        """Choose which resident session to evict: the oldest DELEGATE if one is resident, else the
-        oldest session outright. ``protect`` (the just-inserted session) is never the victim. The LRU
-        is insertion-ordered oldest→newest, so the first match walking forward is the oldest of its
-        class. Caller holds ``_agents_lock``."""
-        oldest_fallback: str | None = None
-        for sid, resident in self._agents.items():
-            if sid == protect:
-                continue
-            if getattr(resident, "spawn_kind", None) == "delegate":
-                return sid  # oldest delegate — always lower priority than a parent/root
-            if oldest_fallback is None:
-                oldest_fallback = sid  # oldest non-delegate, used only if no delegate is resident
-        # ``protect`` is the sole non-delegate and no delegate exists. Under the cap-exceeded
-        # precondition another resident must exist, so ``oldest_fallback`` is always set here;
-        # the raise fails fast if that invariant ever changes (rather than evicting ``protect``).
-        if oldest_fallback is not None:
-            return oldest_fallback
+        """The oldest resident session other than ``protect``; the caller holds ``_agents_lock``."""
+        for sid in self._agents:
+            if sid != protect:
+                return sid
         raise AssertionError("unreachable — cap invariant violated")
-
-    def retain_completed_delegate(self, agent: ScigentAgent) -> None:
-        """SOFT-2464: keep a FINISHED-or-PARKED delegate in the LRU so a later background wake
-        (``inject_child_turn(child_sid)`` → ``get_or_create_agent`` LRU-hot branch) serves the SAME agent
-        object, preserving the ephemeral runtime state (``_system_prompt_extras`` brief,
-        ``bg_review_enabled=False``, ``_worker_model_override``, ``_child_iteration_cap``) that a cold
-        rehydrate would otherwise have to restore from the DB. Load-bearing for a PENDING child, which
-        MUST survive to be reawakened. Called from the delegate's own worker thread (``_run_one_brief``)
-        via the gateway ref threaded through ``parent_ctx``.
-
-        A delegate's completion/review tail runs after ``run_conversation`` has left the in-flight
-        registry and holds no turn lock. A project move can therefore finish before this retain; if
-        the row moved, inserting the old object would resurrect its stale partition after
-        ``repoint_project`` had already skipped it. The row comparison and insert MUST share
-        ``lock_for``: an unlocked check-then-insert only moves that TOCTOU window. Under the lock,
-        retain either finishes first (the move then sees and repoints the resident child) or finishes
-        second (the row mismatch drops it, so the next serve cold-rehydrates from the moved row).
-
-        The blocking acquire is safe because this worker holds no other gateway lock, and its
-        ``lock_for`` → ``_agents_lock`` order matches the move path. Dropping a stale PENDING object's
-        ephemeral runtime state is acceptable: ``_persist_delegate_runtime`` makes its cold restore
-        fail-closed-complete rather than continue with excess authority.
-        """
-        with self.lock_for(agent.session_id):
-            row = self._state_db.get_session(agent.session_id)
-            if row is not None and int(row["project_id"]) != agent.profile.project_id_int:
-                return
-            self._insert(agent)
 
     @contextmanager
     def lock_project_lifecycle(self, project_id_int: int) -> Iterator[None]:
@@ -1647,9 +1267,7 @@ class ScigentGateway:
         RENAME locked too, until the identity/label split left it with nothing to protect — see
         ``update_project_route``.) These locks cover turn-driven work;
         the route's in-flight registry check inside them covers background runs that hold no turn
-        lock, and :meth:`retain_completed_delegate` takes the same lock to cover the unregistered
-        completion tail. Together they make a busy member a 409 with nothing written and prevent a
-        stale warm delegate from crossing the move.
+        lock. Together they make a busy member a 409 with nothing written.
         """
         held: list[threading.RLock] = []
         try:
@@ -1785,15 +1403,9 @@ class ScigentGateway:
     # -- wave 2: persistent host processes (plan 1.6 / 1.8, WAVE2 §5.A) -------------------------
 
     def _wire_worker_processes(self, owner_generation: Any) -> None:
-        """Boot wiring for persistent CLI processes. Flags off (the default): nothing happens --
-        no manager, no thread, no DB call.
-
-        Under ``SCIGENT_PERSISTENT_SESSIONS`` or a fan-out mode: kill the CLI trees a dead server
-        generation left behind (``worker_processes``, create_time-checked) and record this
-        generation's processes. Nothing is resumed here (Q-8: only a user resume reattaches)."""
-        cfg = self.config
-        if not (getattr(cfg, "persistent_sessions", False) or getattr(cfg, "fanout_mode", "legacy") != "legacy"):
-            return
+        """Boot wiring for persistent CLI processes: kill the CLI trees a dead server generation left
+        behind (``worker_processes``, create_time-checked) and record this generation's processes.
+        Nothing is resumed here (Q-8: only a user resume reattaches)."""
         from scigent.model.providers import worker_process as wp
 
         try:
@@ -2027,30 +1639,6 @@ class ScigentGateway:
             success=success,
             publish_terminal=publish_terminal,
         )
-
-    def _maybe_rearm_delegate_seatbelts(self, session_id: str, agent: ScigentAgent) -> None:
-        """SOFT-2644: refresh a delegate's per-invocation wall-clock watchdog on any ``run_turn``.
-
-        Every ``run_turn`` on a delegate session lands here after the WARM/COLD
-        ``get_or_create_agent`` — this is the single seam where a warm parked delegate's stale
-        ``_child_deadline`` / ``_tree_deadline`` get replaced with a fresh-clock arming, so
-        ``_delegation_stop`` can't trip at the loop head before the turn produces work. Covers
-        both surfaces uniformly: a headless wake (:meth:`inject_child_turn` child rail from a finished
-        background delegate, :meth:`inject_host_tool_turn` from a finished background host tool)
-        AND a user-typed turn to a delegate the user ``/switch``-ed into. Gated on
-        ``spawn_kind == 'delegate'`` (a DB row read) so a host session stays unbounded — the
-        host-is-never-bounded invariant is the whole reason h6 seatbelts sit on the child side.
-        Best-effort: a DB read failure is treated as "not a delegate" (safe default), since the
-        alternative — arming a host by accident — would break the invariant."""
-        try:
-            row = self._state_db.get_session(session_id)
-        except Exception:  # noqa: BLE001 — observability must never break a wake
-            return
-        if not row or row.get("spawn_kind") != "delegate":
-            return
-        from scigent.delegation.spawn import rearm_delegation_seatbelts
-
-        rearm_delegation_seatbelts(agent)
 
     def _maybe_escalate_review(self, session_id: str, result: ResultDict | None) -> None:
         """SOFT-2518: escalate a BLOCKING gate outcome from a headless wake turn.
@@ -2483,28 +2071,10 @@ class ScigentGateway:
 
                     with suppress(Exception):
                         park.unpark(self._state_db, ctx.session_id)
-            if ctx.session_id and getattr(agent, "_session_is_delegate", False):
-                run_stack.enter_context(claim_session_run(str(ctx.session_id)))
             if callbacks is not None:
                 # The CLI/Web platform passes fresh callbacks per turn — update the
                 # agent's bundle in place so the kernel uses them this round.
                 agent.callbacks = callbacks
-
-            # SOFT-2644: every ``run_turn`` invocation on a delegate session re-arms the h6
-            # wall-clock watchdog on a fresh clock. Covers both surfaces uniformly — a headless
-            # wake (``rails != None`` — the host-tool rail from a finished host tool or the child
-            # rail from a finished background delegate) AND a user-typed turn to a delegate the
-            # user ``/switch``-ed into. Without this, the warm agent's ``_child_deadline`` still
-            # carries the prior arming (spawn or an earlier wake/turn), which is now stale — the
-            # kernel loop head trips ``_delegation_stop`` with turns_used=0 wall_clock_timeout
-            # before any turn runs. Symmetric to ``resume_delegation``'s re-arm at ``spawn.py``
-            # (the interrupted-resume path); every wake/resume surface routes through the same
-            # shared helper. Gated on ``spawn_kind == 'delegate'`` (a DB row read) so the host
-            # stays unbounded — the h6 invariant. The design intent is "per-invocation watchdog,
-            # not lifetime": a delegate parked for hours waiting on a background run still gets a
-            # fresh ``delegate_child_timeout_s`` budget the moment the wake (or user) resumes it.
-            if ctx.session_id:
-                self._maybe_rearm_delegate_seatbelts(ctx.session_id, agent)
 
             # ``rails`` scopes which delivery queues this turn drains. A real user turn (rails=None) drains
             # all outbound rails; an autonomous wake passes only its own rail so it cannot steal another
@@ -3122,8 +2692,8 @@ class ScigentGateway:
         # independently; that read well and was wrong. It left `move_to_end` either before the
         # guard (promoting a REFUSED source to MRU, changing which peer the next capacity-triggered
         # _insert evicts) or after it — and "after" opened a worse hole: the two admission DB reads
-        # sit between capturing `x` and promoting it, and a concurrent _insert (e.g.
-        # retain_completed_delegate) can evict and CLOSE that source in the gap, so move_to_end
+        # sit between capturing `x` and promoting it, and a concurrent _insert can evict and CLOSE
+        # that source in the gap, so move_to_end
         # raises KeyError on a session the caller still holds. Admitting first shrinks the window
         # back to the original get/move_to_end adjacency and lets residency be decided on a fresh
         # read: a source evicted during admission simply takes the cold path, which is correct.
@@ -3322,9 +2892,9 @@ class ScigentGateway:
 
         Concurrency: the LRU is shared with worker threads, so both branches are guarded.
 
-        Hot branch — under ``_agents_lock``, exactly as ``get_or_create_agent`` does: a retained
-        delegate (``retain_completed_delegate`` → ``_insert``) can popitem/reorder this OrderedDict
-        from a worker thread that doesn't hold this session's ``lock_for``, so an unguarded
+        Hot branch — under ``_agents_lock``, exactly as ``get_or_create_agent`` does: another thread's
+        ``_insert`` can popitem/reorder this OrderedDict from a worker thread that doesn't hold this
+        session's ``lock_for``, so an unguarded
         ``in`` / ``move_to_end`` / ``[]`` sequence can hit a KeyError or a mutated-during-iteration
         RuntimeError. The leave-flush stays OUTSIDE the lock (it touches the *outgoing* session and
         probes ``is_running``, which must not be serialized behind LRU structure).
@@ -3776,9 +3346,9 @@ class ScigentGateway:
         delivery worker's ``inject_child_turn`` for an UNRELATED session — so a session with a live queued
         message can be torn down while its user is simply waiting. Log before touching the agent.
 
-        SOFT-2844 (D1): ``cancel_children=False``. Eviction is a CACHE decision — this session was
-        merely the least-recently-used — not a user cancel, so it must not kill the session's detached
-        background delegations. Their results still land: delivery is push-based (``ChildFinishedEvent``
+        Eviction is a CACHE decision — this session was merely the least-recently-used — not a user
+        cancel, so it leaves the session's background delegations running. Their results still land:
+        delivery is push-based (``ChildFinishedEvent``
         -> the wake rail), and an evicted session rebuilds on its next ``run_turn``.
         """
         try:
@@ -3789,7 +3359,7 @@ class ScigentGateway:
                 agent.session_id,
                 exc_info=True,
             )
-        agent.interrupt(cancel_children=False)  # SOFT-2844 (D1): eviction must not cancel detached children
+        agent.interrupt()
         agent.close()
         # Plan 1.6: the evicted session's persistent CLI process goes with it (no-op when flags off).
         # An LRU eviction is a cache decision, so a host whose in-host background children are live
@@ -3802,79 +3372,10 @@ class ScigentGateway:
         live_span_index.discard(agent.session_id)
 
     def interrupt(self, session_id: str, *, force: bool = False) -> bool:
-        """Stop the session's in-flight turn, and prune its live open calls (SOFT-2842).
-
-        Returns whether anything was actually signalled, so a caller can report the outcome instead
-        of a blind success (SOFT-3071 #3).
-
-        ``force`` is the NO-GRACE variant, and only :meth:`stop_session`'s force door passes it — the
-        UI's Stop button never does, so the default path below stays exactly what it always was. It
-        changes two things, both about work that keeps COSTING after the press:
-
-        * it runs the enforceable teardown core on the HOST ITSELF, not only on its descendants.
-          ``stop_child_execution`` is named for its first caller but is keyed on a plain session id,
-          and the two effects a cooperative flag structurally cannot deliver — cancelling the live
-          background runs recorded under this session, cutting its in-flight model stream — were
-          applied to children only. So a session parked in a long completion kept that completion
-          (owed to the SDK's ten-minute read timeout) and kept its own cluster runs billing, through
-          a stop AND through a close. The ordinary path leaves both alone deliberately (see the
-          ``is_live`` scoping below): a graceful stop ends a turn the user may well resume, while
-          force is precisely the door that says otherwise.
-        * it passes NO gateway to ``stop_delegated_descendants``, so no live child buys its bounded
-          wind-down turn. That hand-back is an LLM turn per child — the last billable effect a stop
-          still pays for — and salvaging partial work is not what a user pressing FORCE is asking for.
-
-        The discard mirrors ``_on_evict`` / ``close_session``: an interrupt is the one teardown that
-        leaves the session HOT, so nothing else would ever prune it. ``_dispatch_tools_concurrent``
-        abandons rather than cancels a running tool (SOFT-1368), so an interrupted turn can leave a
-        ``starting`` beat with no terminal beat — and a leaked open call renders a tool card that can
-        never resolve.
-
-        **A RUNNING DELEGATE IS NOT IN ``_agents``** (SOFT-3071 #3, verified live): ``spawn`` only
-        inserts it via ``retain_completed_delegate`` AFTER the run, so for exactly the window in
-        which stopping matters, the lookup missed — and the method still discarded the spans and
-        returned, so the child's tool cards resolved and the no-op read as a successful stop while
-        the child kept working. The registry covers that window precisely (registered when the
-        child's session id first exists, unregistered in a ``finally`` when its run returns), so
-        fall back to it. Placed HERE rather than in the web layer so the CLI and every other caller
-        inherits the fix.
-
-        **A STOP IS FOUR EFFECTS, NOT ONE** (SOFT-3152). Every teardown SOFT-3118 built —
-        cancelling the child's background runs, aborting its in-flight model stream, and the bounded
-        hand-back turn — lived INSIDE the ``stop_delegation`` tool, so this path performed exactly one
-        of them: it set the cooperative Event. The result was a UI Stop button that left cluster runs
-        billing, let the child finish a completion that can run to the SDK's ten-minute read timeout,
-        and left it sitting through the rest of its tool batch — while the stop killed the very host
-        turn that was the only thing that could have called ``stop_delegation``. Both doors now share
-        ``spawn.stop_child_execution``. Two fan-outs, deliberately distinct:
-
-        * ``agent.interrupt()`` cancels this session's DIRECT children cooperatively (Events + the
-          mid-batch flag), as it always did;
-        * ``spawn.stop_delegated_descendants`` performs the real teardown on every DESCENDANT that can
-          still cost — live OR parked — and runs
-          whether or not the host is resident — a background child outlives the turn that launched it,
-          so the host being evicted is exactly when the child is the only thing left to stop.
-        """
-        # SOFT-3152: snapshot the descendants BEFORE anything is signalled. `agent.interrupt()` below
-        # sets every direct child's Event, and a child sitting at its kernel loop head observes that
-        # and RETURNS — dropping itself from `_BG_POOL` and the stop registry in its `finally`. Walk
-        # after signalling and that child is already invisible, so it gets no run cancel, no IO abort
-        # and no durable marker: the teardown misses precisely the child that reacted fastest, and it
-        # still owns whatever cluster runs it launched. Latching `_interrupt_requested` in the same
-        # call makes that exit path SHORTER, so the fix widened the race it closes.
-        # One lazy spawn import for the whole method: `scigent.delegation.spawn` imports the gateway back
-        # (lazily, on its own resume/wind-down paths), so this module keeps its spawn surface function-
-        # local rather than widening the module-level import into a cycle risk.
-        from scigent.delegation import stop_registry
-        from scigent.delegation.spawn import (
-            live_delegated_children,
-            stop_child_execution,
-            stop_delegated_descendants,
-        )
-
-        live_children = live_delegated_children(session_id)
-        # WAVE2 §4: stop this host's fan-out / in-host children first (a no-op without a supervisor).
-        from scigent.delegation import fanout
+        """Stop the session's turn, its stop resources and its delegated children (plus, with ``force``,
+        its own stream), and return whether anything was signalled."""
+        from scigent.delegation import fanout, stop_registry
+        from scigent.delegation.spawn import stop_child_execution, stop_delegated_descendants
 
         try:
             fanout_stopped = fanout.on_host_interrupt(session_id) > 0
@@ -3883,7 +3384,6 @@ class ScigentGateway:
             fanout_stopped = False
         agent = self._agents.get(session_id)
         signalled = fanout_stopped
-        host_core_ran = False
         if agent:
             # Presence in `_agents` means HOT, not RUNNING — a warm idle session sits there for the
             # whole LRU lifetime. `interrupt()` on one just latches a flag and sets a turn-scoped
@@ -3904,18 +3404,6 @@ class ScigentGateway:
                 # opt in. Force runs the full abort core below instead.
                 self._soft_stop_host_inflight(session_id)
             signalled = running or fanout_stopped
-        else:
-            # SOFT-3152: when the session IS a live delegated child (the CLI's stop-that-child door;
-            # the web cannot reach it, since a machine-driven session 409s client events), give it the
-            # SAME teardown the tool does rather than only its Event. Scoped to `is_live` on purpose:
-            # that is precisely the population `request_stop` could ever have returned True for, so an
-            # ordinary non-resident HOST session keeps the old behaviour and its own background runs
-            # are not cancelled out from under it.
-            if stop_registry.is_live(session_id):
-                signalled = stop_child_execution(session_id).signalled
-                host_core_ran = True
-            else:
-                signalled = stop_registry.request_stop(session_id)
 
         # Throttling plan §D lock-release rule (review H3): a permission request waits INSIDE the turn,
         # under this session's lock, so it must resolve before the turn can unwind and release it. After
@@ -3935,58 +3423,16 @@ class ScigentGateway:
         if stop_registry.request_stop(session_id):
             signalled = True
 
-        if force and not host_core_ran:
-            # The host's OWN enforceable teardown: cancel the background runs recorded under THIS
-            # session and cut its in-flight model stream. Guarded on `host_core_ran` because the
-            # `is_live` branch above already ran the very same core — a duplicate buys nothing and
-            # costs a second cancel round-trip plus a second abort.
-            #
-            # AFTER the cooperative signal, never before, and the ordering is load-bearing: the model
-            # router classifies mid-stream faults as transients and RETRIES them, so cutting the
-            # socket while the kernel's stop flag is still unlatched risks the turn reading the abort
-            # as a blip and re-issuing the request force just killed. `stop_child_execution` observes
-            # the same order internally for a child (request_stop, then abort). SOFT-3576's resource
-            # fan-out above latches that flag for a resident host too, which only strengthens the
-            # ordering; its own `request_stop` and the one inside this core are the same idempotent
-            # latch, so running both is harmless.
-            #
-            # Total by contract — it never raises, degrading each effect to a named reason — so this
-            # cannot turn a kill press into a 500.
+        if force:
+            # The host's own enforceable teardown, after the cooperative signal so the router never
+            # reads the aborted stream as a transient and retries it.
             stop_child_execution(session_id)
 
-        # SOFT-3152: the teardown fan-out over this session's live delegated descendants. Outside the
-        # branch above because it is keyed on the SESSION ID, not on residency: `agent.interrupt()`
-        # reaches direct children only cooperatively, and a host that has been evicted (or whose turn
-        # already returned, leaving detached background children running) reaches them not at all.
-        # `stop_delegated_descendants` is total — it never raises — and returns what it actually
-        # stopped, so a stop that reached only a child still reports honestly rather than as a no-op.
-        #
-        # `gateway=self` buys the hand-back: each torn-down LIVE child gets its ONE bounded,
-        # local-tools-only wind-down turn (SOFT-3118), so a UI stop salvages the child's partial work
-        # instead of stranding it. One-shot per child by construction (`begin_winddown`). A PARKED
-        # child deliberately gets no such turn — it already returned, and driving one would be the
-        # billable turn this whole path exists to prevent.
-        # `force` withholds `self`, and `stop_delegated_descendants` reads a missing gateway as "no
-        # hand-back": there would be no gateway to drive the turn on. That is the whole difference —
-        # the enforceable effects (run cancel, durable marker, Event, IO abort) run identically for
-        # both doors; only the billable salvage turn is dropped.
-        if stop_delegated_descendants(session_id, gateway=None if force else self, live_children=live_children):
+        if stop_delegated_descendants(session_id):
             signalled = True
 
         from scigent.kernel.activity import live_span_index
 
-        # Prune UNCONDITIONALLY, as SOFT-2842 always did. Gating this on `signalled` was tried and
-        # reverted: it regresses the two delegate states that need the prune most. A child parked on
-        # a background run is stamped by `_stamp_child_pending`, which — unlike `_stamp_child_outcome`
-        # — does NOT discard, and it sits in neither `_agents` nor the stop registry; likewise a child
-        # inside the completion-review re-drive. Before the gate, pressing stop on such a session
-        # pruned its stranded open calls; with the gate it returned False and pruned nothing, leaving
-        # a spinner that can never resolve.
-        #
-        # The gate was aimed at the right defect — a no-op reading as a successful stop — but the
-        # prune was never what communicated success. The RETURN VALUE is: a caller now learns nothing
-        # was signalled and says so. Fixing the honesty in the report rather than by withholding a
-        # cleanup keeps both properties.
         live_span_index.discard(session_id)
         return signalled
 
@@ -4040,7 +3486,7 @@ class ScigentGateway:
            resolving; tearing down after the wait would leave the descendants spending for that whole
            window, which is the exact leak this fix exists to close. Before the residency check,
            because a background child deliberately outlives the turn that launched it and ``_on_evict``
-           keeps it alive on purpose (``cancel_children=False``, SOFT-2844) — so a host that is gone
+           keeps it alive on purpose — so a host that is gone
            from ``_agents`` is exactly the case where the child is the only thing left to stop, while
            the old early-return branch stamped the row and tore down nothing. It is NOT run under
            ``lock_for(session_id)``: that lock is held by the very turn step 3 waits on, so taking it
@@ -4073,9 +3519,7 @@ class ScigentGateway:
         lock proves that no evicted writer still owns the session.
 
         Safe to call again after a False: ``interrupt`` is an idempotent flag latch, and the teardown
-        it fans out is idempotent too — a torn-down child is already gone from the live walk, and the
-        wind-down turn is one-shot per child by construction (``stop_registry.begin_winddown``), so a
-        retry cannot drive a second billable hand-back. The per-session wake fence also remains set,
+        it fans out is idempotent too. The per-session wake fence also remains set,
         so a retry simply waits longer for the same turn.
 
         **``force=True`` — the no-grace kill.** Everything above describes a close built to be safe
@@ -4251,7 +3695,7 @@ class ScigentGateway:
             # background children (which were deliberately spawned to outlive the launching turn); only
             # the explicit stop button (``gateway.interrupt(session_id)``) is a real user cancel. Same
             # distinction ``_on_evict`` draws.
-            agent.interrupt(cancel_children=False)
+            agent.interrupt()
         elif mode == "steer":
             # The kernel's fallback appends through the agent's ingress coordinator, like the queue below.
             return agent.steer(text)

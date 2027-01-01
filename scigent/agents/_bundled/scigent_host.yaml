@@ -4,7 +4,7 @@ display_description: >-
 description: >-
   Default Scigent persona — orchestrator scope, scientific tone, all gates on.
 version: 1.5.0
-model: claude-opus-5
+model: opus
 capability_profile: orchestrator
 # SOFT-1530: the host is an ORCHESTRATOR — scoped to orchestration + meta + cheap
 # data-peek tools (~4.3K tok), NOT all 186 (~48K). Heavy bench work is delegated to specialists;
@@ -15,7 +15,6 @@ tool_scope:
   - delegate_parallel          # h4: fan out several independent sub-tasks at once (host-only)
   - check_delegations          # SOFT-1514: poll your delegated sub-tasks (status/cost/outcome)
   - get_delegation_result      # SOFT-1514: retrieve a finished delegation's FULL result text
-  - resume_delegation          # SOFT-2139: continue an INTERRUPTED delegate from its partial work
   - stop_delegation            # SOFT-3071: ask a delegate to stop (cooperative — reports stopping vs stopped)
   - answer_child_permission    # throttling plan §D: decide a sub-agent's permission request (host holds it)
   - list_background_activity   # SOFT-3307: one-call index of running delegates

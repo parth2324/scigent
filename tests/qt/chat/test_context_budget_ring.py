@@ -50,21 +50,26 @@ def test_fake_core_seeded_sessions_report_a_budget(fake_core) -> None:
 
 
 class _Config(SimpleNamespace):
-    context_window_tokens = 1_000_000
+    worker_model = "default-model"
+
+    def context_budget(self, window: int) -> int:
+        """Cap a 400k budget at the window."""
+        return min(400_000, window) if window > 0 else 400_000
 
 
 def test_real_core_window_and_budget_use_the_config_contract(monkeypatch) -> None:
-    calls: list[str | None] = []
+    windows = {"some-model": 200_000, "default-model": 1_000_000}
+    calls: list[str] = []
 
-    def effective(model: str | None) -> int:
+    def window_for(model: str, config: object) -> int:
         calls.append(model)
-        return 400_000
+        return windows[model]
 
-    monkeypatch.setattr("scigent.model.runtime_controls.context_window_tokens_for_model", lambda model, config: 200_000)
-    cfg = _Config(effective_context_budget=effective)
+    monkeypatch.setattr("scigent.model.runtime_controls.context_window_tokens_for_model", window_for)
+    cfg = _Config()
     assert real_core._context_window_and_budget(cfg, "some-model") == (200_000, 200_000)  # never above the window
-    assert real_core._context_window_and_budget(cfg, None) == (1_000_000, 400_000)  # config-level window
-    assert calls == ["some-model", None]
+    assert real_core._context_window_and_budget(cfg, None) == (1_000_000, 400_000)  # the worker's default model
+    assert calls == ["some-model", "default-model"]
 
 
 def test_real_core_budget_matches_the_real_config(monkeypatch) -> None:
@@ -79,7 +84,8 @@ def test_real_core_budget_matches_the_real_config(monkeypatch) -> None:
 
 def test_real_core_context_fill_carries_budget(monkeypatch) -> None:
     core = real_core.RealCore.__new__(real_core.RealCore)
-    core.config = _Config(effective_context_budget=lambda model: 400_000)
+    core.config = _Config()
+    monkeypatch.setattr("scigent.model.runtime_controls.context_window_tokens_for_model", lambda model, config: 1_000_000)
     monkeypatch.setattr(real_core.RealCore, "_session_host_model", lambda self, sid: None)
     monkeypatch.setattr(real_core.RealCore, "_state_db", lambda self: object())
     monkeypatch.setattr(real_core, "_last_prompt_tokens", lambda db, sid: 120_000)

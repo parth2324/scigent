@@ -90,18 +90,18 @@ def _pairs(n: int, start_turn: int = 1, size: int = 1000) -> list[dict[str, Any]
     return out
 
 
-def _shell(view: SessionLedgerView | None = LEDGER, *, threshold: int = 3000, bg_review: bool = True) -> ScigentAgent:
+def _shell(view: SessionLedgerView | None = LEDGER, *, threshold: int = 3000) -> ScigentAgent:
     agent = object.__new__(ScigentAgent)
     agent.session_id = SID
     agent.state_db = FakeDB(view)
     agent.router = object()
-    agent.bg_review_enabled = bg_review
-    agent.config = SimpleNamespace(impossible_limit_ratio=0.30, context_window_tokens=10**9)
+    agent.config = SimpleNamespace(impossible_limit_ratio=0.30)
     agent.callbacks = SimpleNamespace(on_status=None)
     agent.profile = SimpleNamespace(user_id_int=1, project_id_int=1)
     agent._compression_threshold_tokens = threshold
     agent._impossible_limit_tokens = 10**9
     agent._turn_context_window_tokens = 10**9
+    agent._turn_context_budget_tokens = 10**9
     agent._checkpoint_lock = threading.Lock()
     agent._messages = []
     agent._wire_messages = []
@@ -214,14 +214,6 @@ def test_compress_middle_fallback_reinjects_ledger(monkeypatch: pytest.MonkeyPat
     assert i < fallback[0]
     # The close RAW window [boundary:] and the extraction tail never include the pair.
     assert not any(compression.is_ledger_message(m) for m in agent._messages[agent._context_boundary_idx :])
-
-
-def test_child_without_bg_review_takes_fallback_and_still_gets_ledger(extractor: list) -> None:
-    agent = _shell(bg_review=False)
-    _seed(agent, _pairs(8))
-    compression.maybe_compress(agent)
-    assert extractor == []
-    _assert_one_protected_pair(agent)
 
 
 def test_loaded_layer_fold_reinjects_ledger_and_excludes_it_from_bodies(monkeypatch: pytest.MonkeyPatch) -> None:

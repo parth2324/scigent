@@ -22,7 +22,6 @@ from scigent.config import ScigentConfig
 from scigent.delegation import fanout
 from scigent.delegation.fanout import (
     RETENTION_INDEX_NAME,
-    WARN_INHERIT_DOWNGRADED,
     CoordinatorState,
     FanoutRequest,
     FanoutSession,
@@ -38,14 +37,10 @@ from scigent.delegation.fanout_bridge import FanoutBridge
 # -- pure ---------------------------------------------------------------------------------------
 
 
-def test_select_fanout_mode_table() -> None:
-    assert select_fanout_mode("auto", ["fresh", "fresh"]) == ("fresh", ())
-    assert select_fanout_mode("auto", ["fresh", "inherit"]) == ("fork", ())
-    assert select_fanout_mode("fresh", ["inherit"]) == ("fresh", (WARN_INHERIT_DOWNGRADED,))
-    assert select_fanout_mode("fresh", ["fresh"]) == ("fresh", ())
-    assert select_fanout_mode("fork", ["fresh"]) == ("fork", ())
-    with pytest.raises(ValueError):
-        select_fanout_mode("legacy", ["fresh"])
+def test_select_fanout_mode_forks_iff_a_brief_inherits() -> None:
+    assert select_fanout_mode(["fresh", "fresh"]) == "fresh"
+    assert select_fanout_mode(["fresh", "inherit"]) == "fork"
+    assert select_fanout_mode([]) == "fresh"
 
 
 def test_child_specs_by_brief_rejects_duplicates() -> None:
@@ -60,7 +55,7 @@ def test_timers_from_config() -> None:
     assert (t.stall_s, t.coordinator_stall_s) == (42.0, 77.0)
 
 
-# -- flags off ------------------------------------------------------------------------------------
+# -- no supervisor --------------------------------------------------------------------------------
 
 
 def test_hooks_are_noops_without_a_supervisor(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,9 +64,6 @@ def test_hooks_are_noops_without_a_supervisor(monkeypatch: pytest.MonkeyPatch) -
     assert fanout.run_turn_epilogue("h") is None
     assert fanout.on_host_released("h") == 0
     assert fanout.current_fanout_supervisor() is None
-    assert not fanout.fanout_enabled(ScigentConfig())
-    assert not fanout.in_host_single_enabled(ScigentConfig(fanout_single=True))
-    assert fanout.in_host_single_enabled(ScigentConfig(fanout_single=True, persistent_sessions=True))
 
 
 # -- session fixtures -----------------------------------------------------------------------------
@@ -159,9 +151,9 @@ def test_slot_cap_never_exceeds_cli_hard_cap(wp_manager: Any) -> None:
     assert s._slot_cap() == 20
 
 
-def test_session_tools_are_only_agent(wp_manager: Any) -> None:
+def test_session_tools_are_agent_and_the_relay(wp_manager: Any) -> None:
     s = _session(wp_manager)
-    assert s.session_tools() == ["Agent"]
+    assert s.session_tools() == ["Agent", "SendMessage"]
 
 
 def test_env_is_mandatory_even_through_a_hook(wp_manager: Any) -> None:
@@ -385,29 +377,29 @@ def test_in_host_dispatch_and_fallback_are_exactly_once() -> None:
     assert live.routers == [ih] and ih.fanout_id == "host:host"
     ran: list[str] = []
     a, b = make_child("b0"), make_child("b1")
-    b.legacy_fallback = lambda: ran.append("b1") or {"ok": True, "background": True, "status": "running"}
+    b.fallback = lambda: ran.append("b1") or {"ok": True}
     for s in (a, b):
         store.mint(s.child_session_id)
         ih.mint(s)
     assert ih.dispatch_spec("b0").run_in_background is True
     assert ih.claim_dispatch("b0", "P0") == (True, "")
-    assert ih.claim_legacy_fallback("b0") is False  # dispatch won
+    assert ih.claim_fallback("b0") is False  # dispatch won
     assert ih.fallback_unclaimed() == ["b1"] and ran == ["b1"]
     assert ih.claim_dispatch("b1", "P1")[0] is False  # fallback won
-    assert ih.live_count() == 1  # b1 belongs to the legacy rail now
-    # Sweep (host lost): only b0 is finalized by the fan-out path; b1 is left to the legacy rail.
+    assert ih.live_count() == 1  # b1 belongs to a new process now
+    # Sweep (host lost): only b0 is finalized here; b1 is left to its new process.
     assert ih.sweep("fanout_process_lost") == ["child-b0"]
     assert store.rows["child-b1"]["status"] == "active"
     assert live.routers == []
 
 
 def test_in_host_fallback_refused_by_full_bg_pool_finalizes_and_wakes() -> None:
-    """Blocker fix: the legacy rail REFUSES (``background_capacity_full``, nothing started) at the end
-    of the host turn: the row must not stay ``active`` — it is finalized once and the host is woken."""
+    """Blocker fix: the new-process fallback REFUSES (nothing started) at the end of the host turn: the
+    row must not stay ``active`` — it is finalized once and the host is woken."""
     store, published = FakeStore(), []
     ih, _ = _in_host(store, published)
     spec = make_child("b0")
-    spec.legacy_fallback = lambda: {"ok": False, "error": "background_capacity_full"}
+    spec.fallback = lambda: {"ok": False, "error": "background_capacity_full"}
     store.mint(spec.child_session_id)
     ih.mint(spec)
     assert ih.fallback_unclaimed() == []
@@ -424,7 +416,7 @@ def test_in_host_timer_falls_back_and_a_failing_fallback_finalizes_once() -> Non
     ih, _ = _in_host(store, published)
     spec = make_child("b0")
     store.mint(spec.child_session_id)
-    ih.mint(spec)  # no legacy_fallback wired → the fallback fails → dispatch failed, once
+    ih.mint(spec)  # no fallback wired → the fallback fails → dispatch failed, once
     ih.tick(now=time.monotonic() + 11)
     assert store.rows["child-b0"]["exit_reason"] == "fanout_dispatch_failed"
     assert len(published) == 1
@@ -446,6 +438,70 @@ def test_on_host_released_sweeps_in_host_children(monkeypatch: pytest.MonkeyPatc
     assert fanout.on_host_released("host", reason="fanout_process_lost") == 1
     assert sup.in_host("host") is None
     assert fanout.on_host_released("host") == 0
+
+
+def _start(bridge: FanoutBridge, brief: str, call_id: str, agent_id: str) -> None:
+    bridge.handle_hook(
+        {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"prompt": f"BRIEF:{brief}"}}, call_id
+    )
+    bridge.handle_message(type("TaskStartedMessage", (), {"task_id": agent_id, "tool_use_id": call_id})())
+
+
+def test_relay_asks_the_coordinator_to_message_a_running_child(wp_manager: Any) -> None:
+    s = _session(wp_manager, n=2)
+    queries: list[str] = []
+
+    async def fake_query(text: str) -> str:
+        queries.append(text)
+        return "u"
+
+    s._query = fake_query  # type: ignore[method-assign]
+    s.client = object()
+    s._offer(["b0", "b1"])
+    s.claim_dispatch("b0", "P0")
+    _start(s.bridge, "b0", "P0", "A0")
+    loop = wp_manager.fanout_loop
+    assert loop.call(s.relay("child-b1", "not started"), 5) is False
+    assert loop.call(s.relay("child-b0", "Also look up golgi."), 5) is True
+    assert len(queries) == 1 and 'to="A0"' in queries[0] and queries[0].endswith("Also look up golgi.")
+    s.bridge.finalize_child("child-b0", "completed", "completion")
+    assert loop.call(s.relay("child-b0", "too late"), 5) is False
+
+
+def test_relay_to_an_in_host_child_asks_the_host(monkeypatch: pytest.MonkeyPatch, wp_manager: Any) -> None:
+    store, published = FakeStore(), []
+    sup = _supervisor(wp_manager, store, published)
+    ih, _ = _in_host(store, published)
+    for spec in (make_child("b0"), make_child("b1")):
+        store.mint(spec.child_session_id)
+        ih.mint(spec)
+    ih.claim_dispatch("b0", "P0")
+    _start(ih.bridge, "b0", "P0", "A0")
+    sup._in_host["host"] = ih
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(fanout, "_SUPERVISOR", None)
+    assert fanout.relay_to_child("child-b0", "hi", lambda *a: sent.append(a) or True) is False
+    monkeypatch.setattr(fanout, "_SUPERVISOR", sup)
+    assert fanout.relay_to_child("child-b1", "hi", lambda *a: sent.append(a) or True) is False
+    assert fanout.relay_to_child("child-b0", "Also look up golgi.", lambda *a: sent.append(a) or True) is True
+    assert [host for host, _ in sent] == ["host"]
+    assert 'to="A0"' in sent[0][1] and sent[0][1].endswith("Also look up golgi.")
+    assert fanout.relay_to_child("child-b0", "refused", lambda *a: False) is False
+
+
+def test_stop_child_uses_the_subagent_stop(monkeypatch: pytest.MonkeyPatch, wp_manager: Any) -> None:
+    store, published = FakeStore(), []
+    sup = _supervisor(wp_manager, store, published)
+    ih, _ = _in_host(store, published)
+    spec = make_child("b0")
+    store.mint(spec.child_session_id)
+    ih.mint(spec)
+    sup._in_host["host"] = ih
+    monkeypatch.setattr(fanout, "_SUPERVISOR", sup)
+    assert fanout.stop_child("child-nope") is False
+    assert fanout.stop_child("child-b0") is True
+    assert store.rows["child-b0"]["status"] != "active"
+    assert fanout.stop_child("child-b0") is False
 
 
 # -- retention ------------------------------------------------------------------------------------
@@ -498,7 +554,7 @@ def test_in_host_release_dispatch_reopens_the_brief_for_fallback() -> None:
     assert ih.claim_dispatch("b0", "P0") == (True, "")
     ih.release_dispatch("b0", "P0")
     assert ih.unclaimed_briefs() == ["b0"]
-    assert ih.claim_legacy_fallback("b0") is True
+    assert ih.claim_fallback("b0") is True
 
 
 def test_b_pre_tool_use_hook_fails_closed(wp_manager: Any) -> None:
@@ -509,7 +565,7 @@ def test_b_pre_tool_use_hook_fails_closed(wp_manager: Any) -> None:
     options = s._build_options(["b0", "b1"])
     (matcher,) = options.hooks["PreToolUse"]
     assert matcher.on_failure == "block" and matcher.timeout == PRE_TOOL_USE_HOOK_TIMEOUT_S
-    assert options.tools == ["Agent"]
+    assert options.tools == ["Agent", "SendMessage"]
     assert options.env["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] == "2"
 
 
@@ -569,7 +625,7 @@ def test_in_host_children_hold_a_single_delegate_permit_until_terminal() -> None
             return permit
 
     cap = _t.SimpleNamespace(
-        enabled=True, semaphore=_Sem(), in_host_subagent_weight_mb=lambda *, first: 84.0 if first else 30.0
+        semaphore=_Sem(), in_host_subagent_weight_mb=lambda: 30.0
     )
     live = _Live()
     ih = InHostDelegates(
@@ -584,7 +640,7 @@ def test_in_host_children_hold_a_single_delegate_permit_until_terminal() -> None
     for s in (a, b):
         store.mint(s.child_session_id)
         ih.mint(s)
-    assert [(p.kind, p.weight) for p in held] == [("single_delegate", 84.0), ("single_delegate", 30.0)]
+    assert [(p.kind, p.weight) for p in held] == [("single_delegate", 30.0), ("single_delegate", 30.0)]
     ih.bridge.finalize_child(a.child_session_id, None, "fanout_stalled")
     ih.tick()
     assert held[0].released and not held[1].released

@@ -15,7 +15,6 @@ from scigent.workspace import integration
 def _stub(inner: Any) -> SimpleNamespace:
     return SimpleNamespace(
         session_id="s-code",
-        _session_is_delegate=False,
         active_agent_id="scigent_host",
         _turn_id=3,
         spawn_kind=None,

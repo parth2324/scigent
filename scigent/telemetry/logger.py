@@ -850,9 +850,7 @@ def _context_window_for(model: str) -> int:
     provider to flag beta context modes — the underlying capacity is unchanged.
     Returning 0 signals "exclude from utilization average" to the caller.
     """
-    if "[" in model:
-        model = model[: model.index("[")]
-    return _MODEL_CONTEXT_WINDOWS.get(model, 0)
+    return _model_table_value(_MODEL_CONTEXT_WINDOWS, model) or 0
 
 
 # Model OUTPUT windows (max tokens the model may EMIT) — distinct from the INPUT context windows above.
@@ -885,9 +883,15 @@ def model_max_output_tokens(model: str, *, default: int = 0) -> int:
     value the model will accept (so an over-large cap can never 400 into a silent failure). An unknown
     id returns ``default`` so a newly-wired model degrades to the caller's own ceiling, never crashes.
     """
-    if "[" in model:
-        model = model[: model.index("[")]
-    return _MODEL_MAX_OUTPUT_TOKENS.get(model, default)
+    value = _model_table_value(_MODEL_MAX_OUTPUT_TOKENS, model)
+    return default if value is None else value
+
+
+def _model_table_value(table: dict[str, int], model: str) -> int | None:
+    """The entry for ``model`` with its suffix dropped and a CLI alias resolved to its concrete family."""
+    from scigent.model.providers.model_catalog import family_lookup, resolve_model
+
+    return family_lookup(table, resolve_model(model))
 
 
 def _percentile(data: list[float], p: float) -> float:

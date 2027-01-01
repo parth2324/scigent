@@ -35,7 +35,6 @@ def live_env(mock_api: MockMessagesAPI, claude_cli: str, tmp_path: Path, monkeyp
     monkeypatch.setenv("SCIGENT_CLAUDE_CLI_PATH", claude_cli)
     monkeypatch.setenv("SCIGENT_CLAUDE_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
-    monkeypatch.delenv("SCIGENT_CAPACITY_MANAGER", raising=False)
     return cfg
 
 

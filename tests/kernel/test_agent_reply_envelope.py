@@ -73,14 +73,12 @@ def _agent(
     tmp_path: Path,
     *,
     parent: str | None = None,
-    delegate: bool = False,
     unattended: bool = False,
     row: dict[str, Any] | None = None,
 ) -> Any:
     agent = ScigentAgent.__new__(ScigentAgent)
     agent.session_id = "S1"
     agent.parent_session_id = parent
-    agent._session_is_delegate = delegate
     agent.state_db = _DB(row)
     agent.router = object()
     agent.session_home = tmp_path / "home"
@@ -102,12 +100,10 @@ def test_reply_envelope_is_wanted_for_every_root_worker_send(tmp_path: Path) -> 
     assert "tool_mode" not in inspect.signature(ScigentAgent._with_reply_schema).parameters
     assert not root._wants_reply_envelope("compression")
     assert not _agent(tmp_path, parent="P1")._wants_reply_envelope("worker")
-    assert not _agent(tmp_path, delegate=True)._wants_reply_envelope("worker")
 
 
 def test_with_reply_schema_sets_the_key_only_when_wanted(tmp_path: Path, envelope_mod: types.ModuleType) -> None:
     assert _agent(tmp_path)._with_reply_schema({"cwd": "x"}, "worker") == {"cwd": "x", "reply_schema": SCHEMA}
-    assert _agent(tmp_path, delegate=True)._with_reply_schema({"cwd": "x"}, "worker") == {"cwd": "x"}
     assert _agent(tmp_path, parent="P1")._with_reply_schema({}, "worker") == {}
 
 
@@ -296,7 +292,7 @@ def test_construction_sweeps_root_sessions_only() -> None:
     source = inspect.getsource(ScigentAgent.__init__)
     at = source.index("self._sweep_contract_checks()")
     guard = source.rindex("if ", 0, at)
-    assert "self.parent_session_id is None and not self._session_is_delegate" in source[guard:at]
+    assert "self.parent_session_id is None" in source[guard:at]
 
 
 def test_closed_unit_reaches_the_checker_end_to_end(

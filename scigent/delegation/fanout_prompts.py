@@ -12,6 +12,8 @@ Asset (authored home)              Composed into (seam)
 ``prompts/fanout_dispatch.md``     each follow-up / re-ask ``query()`` to the coordinator
 ``prompts/host_single_dispatch.md``  Q-11: the line ``delegate_task`` returns to the HOST model
                                    asking it to call ``Agent`` with ``BRIEF:<id>``
+``prompts/relay_message.md``       the request to pass a user message to a running child with
+                                   ``SendMessage`` (the host's user message or B's ``query()``)
 =================================  ===============================================================
 
 Asset format: an asset is split into named sections by lines of the form
@@ -44,6 +46,7 @@ __all__ = [
     "DISPATCH_PROMPT_FILE",
     "HOST_SINGLE_DISPATCH_FILE",
     "PROMPTS_DIR",
+    "RELAY_PROMPT_FILE",
     "CoordinatorBriefRow",
     "brief_tag",
     "load_fanout_asset",
@@ -54,6 +57,7 @@ __all__ = [
     "render_dispatch_query",
     "render_host_single_directive",
     "render_reask_query",
+    "render_relay_request",
 ]
 
 #: Directory of the fan-out prompt assets (packaged: hatch includes ``scigent/**/*``).
@@ -62,6 +66,7 @@ COORDINATOR_PROMPT_FILE = PROMPTS_DIR / "fanout_coordinator.md"
 DELEGATION_STUB_FILE = PROMPTS_DIR / "fanout_delegation_stub.md"
 DISPATCH_PROMPT_FILE = PROMPTS_DIR / "fanout_dispatch.md"
 HOST_SINGLE_DISPATCH_FILE = PROMPTS_DIR / "host_single_dispatch.md"
+RELAY_PROMPT_FILE = PROMPTS_DIR / "relay_message.md"
 
 #: The tag the coordinator puts in ``Agent.prompt``. MUST match ``fanout_bridge.BRIEF_TAG_RE``
 #: (structural test). The PreToolUse(Agent) rewrite replaces the whole prompt with the stored brief,
@@ -214,3 +219,8 @@ def render_host_single_directive(*, brief_id: str, subagent_type: str) -> str:
         _section(HOST_SINGLE_DISPATCH_FILE, "directive"),
         {"subagent_type": subagent_type, "tag": brief_tag(brief_id)},
     )
+
+
+def render_relay_request(*, agent_id: str, message: str) -> str:
+    """The request asking a parent model to pass ``message`` unchanged to its running child ``agent_id``."""
+    return _fill(_section(RELAY_PROMPT_FILE, "relay"), {"agent_id": agent_id, "message": message})

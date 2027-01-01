@@ -7,9 +7,8 @@ pattern :class:`~scigent.model.providers.grok.GrokProvider` uses. Everything har
 JSON-schema sanitising, streaming delta accumulation, the timeout handling) is inherited
 unchanged and therefore cannot drift from the OpenAI path.
 
-OPT-IN ONLY, and capped exactly like its base: registered but never a default, reached by a text
-role only when the user names it in ``config.role_providers`` AND points it at an endpoint
-(``SCIGENT_DEEPSEEK_BASE_URL``, read from the process environment only; an env file may not set it).
+Capped exactly like its base: registered but never a default, and no role selects it. It needs an
+endpoint (``SCIGENT_DEEPSEEK_BASE_URL``, read from the process environment only; an env file may not set it).
 The endpoint is the credential: a self-hosted vLLM is typically unauthenticated, so
 ``SCIGENT_DEEPSEEK_API_KEY`` is optional. Text roles only (the router refuses it as the worker), no
 effort knob, and no caller ``extra`` / ``tools`` reach the wire, so the reasoning controls, the
@@ -590,8 +589,10 @@ class DeepSeekProvider(OpenAIProvider):
         return f"{DEEPSEEK_BASE_URL_ENV} is not set"
 
     # ---- provider contract: vocabulary ----
-    def list_models(self) -> tuple[str, ...]:
-        return _DEEPSEEK_MODELS
+    static_models = _DEEPSEEK_MODELS
+
+    def _models_key(self) -> str:
+        return f"{self.name}:{self._base_url or _resolve_deepseek_base_url()}"
 
     def max_output_tokens(self, model: str) -> int | None:
         return None  # the provider owns its completion budget (``_normalize_generation_kwargs``)

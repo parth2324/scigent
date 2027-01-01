@@ -48,6 +48,37 @@ def test_api_key_alone_is_never_an_auth_mode_and_is_shadowed(tmp_path: Path) -> 
     assert resolve_worker_config_dir(src) == tmp_path / "cfg"
 
 
+def test_api_key_mode_forwards_the_key_and_shadows_the_token(tmp_path: Path) -> None:
+    src = {
+        "SCIGENT_CLAUDE_CLI_AUTH": "api_key",
+        "ANTHROPIC_API_KEY": "sk-real",
+        "CLAUDE_CODE_OAUTH_TOKEN": "tok",
+        "SCIGENT_HOME": str(tmp_path),
+    }
+    env = build_claude_worker_env(src)
+    assert worker_auth_mode(src) == "api_key"
+    assert env["ANTHROPIC_API_KEY"] == "sk-real"
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
+    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "claude_config")
+
+
+def test_api_key_mode_is_rejected_when_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scigent.config import ScigentConfig
+
+    monkeypatch.setenv("SCIGENT_CLAUDE_CLI_AUTH", "metered")
+    with pytest.raises(ValueError, match="claude_cli_auth"):
+        ScigentConfig()
+    monkeypatch.delenv("SCIGENT_CLAUDE_CLI_AUTH")
+    assert ScigentConfig().claude_cli_auth == "subscription"
+
+
+def test_a_walked_up_env_cannot_choose_api_key_auth() -> None:
+    from scigent import onboarding
+
+    assert onboarding.walkup_env_key_denied("SCIGENT_CLAUDE_CLI_AUTH", "api_key")
+    assert not onboarding.env_file_key_denied("SCIGENT_CLAUDE_CLI_AUTH")
+
+
 def test_oauth_token_mode_honours_explicit_config_dir(tmp_path: Path) -> None:
     src = {"CLAUDE_CODE_OAUTH_TOKEN": "tok", "SCIGENT_CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}
     env = build_claude_worker_env(src)
@@ -227,8 +258,8 @@ def test_overrides_still_win() -> None:
 
 
 def test_no_scigent_prefix_passthrough_and_allowlist_has_no_denied_shapes() -> None:
-    env = build_worker_env({"SCIGENT_FANOUT_MODE": "x", "SCIGENT_DB_HOST": "h", "SCIGENT_ARTIFACTS_ROOT": "/r"})
-    assert env == {"SCIGENT_FANOUT_MODE": "", "SCIGENT_DB_HOST": "", "SCIGENT_ARTIFACTS_ROOT": ""}
+    env = build_worker_env({"SCIGENT_FANOUT_POLICY": "x", "SCIGENT_DB_HOST": "h", "SCIGENT_ARTIFACTS_ROOT": "/r"})
+    assert env == {"SCIGENT_FANOUT_POLICY": "", "SCIGENT_DB_HOST": "", "SCIGENT_ARTIFACTS_ROOT": ""}
     for name in worker_env_mod._ALLOWED_EXACT:
         assert not worker_env_mod._is_denied_shape(name), name
     for name in worker_env_mod._ALLOWED_SCIGENT:  # SCIGENT_ is curated here, so only the generic shapes

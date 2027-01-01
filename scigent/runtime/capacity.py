@@ -14,16 +14,11 @@ One runtime object (not frozen config) that every Claude Code CLI spawn path con
   pauses new child dispatch for 30 s, and adds ``1/N`` back every quiet 60 s.
 * :class:`CapacityManager` — ties the above together with the 5 s pressure loop and gauges.
 
-Kill switch: ``ScigentConfig.capacity_manager`` (``SCIGENT_CAPACITY_MANAGER``, default off). Off =
-static caps (live 4, fan-out processes 1, children 4) and a :class:`NullProcessSemaphore` that
-never blocks, so existing behaviour is unchanged. Operator overrides on ``ScigentConfig`` win in
-both modes.
-
-RAM governor (throttling plan layer A): setting ``SCIGENT_FANOUT_POLICY`` (``high|custom|none``)
-turns the manager on and replaces the profile appetite with the policy budget
-(:mod:`scigent.runtime.ram_governor`): measured per-kind costs, ``ours + avail − reserve``, the
-NO_FANOUT depth-first tree gate, and park-instead-of-kill under sustained red (a hard kill stays the
-fallback below 256 MB available). With no policy, behaviour is the profile behaviour above.
+The manager is always on. Its budget comes from the RAM policy ``SCIGENT_FANOUT_POLICY``
+(``high|custom|none``, default ``custom``; :mod:`scigent.runtime.ram_governor`): measured per-kind
+costs, ``ours + avail − reserve``, the NO_FANOUT depth-first tree gate, and park-instead-of-kill under
+sustained red (a hard kill stays the fallback below 256 MB available). Operator overrides on
+``ScigentConfig`` win.
 
 This module must not import the kernel, gateway or providers: the provider layer imports it.
 """
@@ -53,7 +48,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-Profile = Literal["desktop", "server"]
 PressureState = Literal["green", "yellow", "red"]
 
 _MB = 1024 * 1024
@@ -67,22 +61,14 @@ PRESSURE_HYSTERESIS_SAMPLES = 2
 #: Seconds of continuous red before the sustained-red listeners fire (kill the newest B), and the
 #: period at which they fire again while red persists.
 SUSTAINED_RED_S = 30.0
-#: Policy mode: below the hard floor a park is issued at once; if the floor persists this long after
+#: Below the hard floor a park is issued at once; if the floor persists this long after
 #: it (or no park is possible), the hard-kill fallback (the sustained-red listeners) fires, and again
 #: every period while the floor persists.
 PARK_GRACE_S = 15.0
 
-#: Static caps used when the capacity manager is off.
-STATIC_MAX_LIVE_SESSIONS = 4
-STATIC_MAX_FANOUT_PROCESSES = 1
-STATIC_MAX_CHILDREN_PER_FANOUT = 4
-
-#: Per-profile constants: N_target, reserve floor MB, reserve fraction, appetite fraction, idle TTL.
-_PROFILE_N_TARGET: dict[str, int] = {"desktop": 8, "server": 12}
-_PROFILE_RESERVE_FLOOR_MB: dict[str, float] = {"desktop": 2048.0, "server": 1024.0}
-_PROFILE_RESERVE_FRAC: dict[str, float] = {"desktop": 0.20, "server": 0.10}
-_PROFILE_APPETITE_FRAC: dict[str, float] = {"desktop": 0.40, "server": 0.75}
-_PROFILE_IDLE_TTL_S: dict[str, int] = {"desktop": 900, "server": 1800}
+#: Children planned per fan-out before the memory share trims it, and the idle-host TTL.
+N_TARGET = 8
+IDLE_TTL_S = 900
 #: Share of the CLI budget the fan-out processes may plan for, and the small-machine fallback share.
 FANOUT_SHARE = 0.35
 SMALL_MACHINE_SHARE = 0.5
@@ -216,17 +202,14 @@ def measure_core_rss_mb() -> float | None:
 
 @dataclass(frozen=True)
 class CostModel:
-    """Planning constants, MB private (§4.2). ``b`` and ``core``/``pg`` are assumptions to calibrate."""
+    """Planning constants, MB private (§4.2). ``b`` is an assumption to calibrate."""
 
-    h_idle: float = 300.0  # hermetic idle CLI
     h_hw: float = 420.0  # budget per live host (plateau before recycle)
     b_a: float = 300.0  # B_base(j) = a + b·j
     b_b: float = 30.0  # per MB of inherited JSONL
     c_first: float = 70.0  # first in-process subagent
     c_each: float = 25.0  # each further subagent
     peak: float = 1.2  # GC high-water multiplier
-    core: float = 600.0  # scigent core process
-    pg: float = 250.0  # bundled Postgres
     planning_j_mb: float = 1.0  # caps are planned for fork mode with j = 1 MB
     bash_shell: float = 40.0  # one persistent code-dev shell (devd bash pool) with its process tree
 
@@ -238,21 +221,15 @@ class CostModel:
         j = self.planning_j_mb if j_mb is None else j_mb
         return (self.b_base(j) + self.c_first + (max(1, n) - 1) * self.c_each) * self.peak
 
-    @property
-    def ephemeral_mb(self) -> float:
-        """``E = H_idle · peak``: one-shot, text-only, legacy child turn, single delegate."""
-        return self.h_idle * self.peak
-
 
 # ---------- caps ----------
 
 
 @dataclass(frozen=True)
 class Caps:
-    """Derived caps. Memory figures in MB; ``static`` = capacity manager off."""
+    """Derived caps. Memory figures in MB."""
 
-    profile: str
-    static: bool
+    policy: str
     total_mb: float
     avail_mb: float
     cores: int
@@ -265,10 +242,8 @@ class Caps:
     max_live_sessions: int
     max_concurrent_connects: int
     semaphore_capacity_mb: int
-    db_pool_size: int | None
+    db_pool_size: int
     session_idle_ttl_s: int
-    #: Fan-out policy the caps were planned under (``high|custom|none``); None = profile caps.
-    policy: str | None = None
 
 
 #: Caps fields gated by recompute hysteresis (the rest are informational and always refreshed).
@@ -290,8 +265,6 @@ class CapOverrides:
     max_fanout_processes: int | None = None
     max_children_per_fanout: int | None = None
     cli_memory_budget_mb: int | None = None
-    memory_reserve_mb: int | None = None
-    capacity_appetite_pct: int | None = None
     session_idle_ttl_s: int | None = None
 
     @classmethod
@@ -301,29 +274,18 @@ class CapOverrides:
             max_fanout_processes=cfg.max_fanout_processes,
             max_children_per_fanout=cfg.max_children_per_fanout,
             cli_memory_budget_mb=cfg.cli_memory_budget_mb,
-            memory_reserve_mb=cfg.memory_reserve_mb,
-            capacity_appetite_pct=cfg.capacity_appetite_pct,
             session_idle_ttl_s=cfg.session_idle_ttl_s,
         )
 
 
-def resolve_profile(configured: str) -> Profile:
-    """``auto`` → ``desktop`` (the conservative appetite) unless the operator says ``server``."""
-    return "server" if configured == "server" else "desktop"
-
-
-def reserve_mb_for(total_mb: float, profile: str, overrides: CapOverrides | None = None) -> float:
-    if overrides is not None and overrides.memory_reserve_mb is not None:
-        return float(overrides.memory_reserve_mb)
-    return max(_PROFILE_RESERVE_FLOOR_MB[profile], _PROFILE_RESERVE_FRAC[profile] * total_mb)
-
-
 def compute_caps(
     *,
+    policy: str,
     total_mb: float,
     avail_mb: float,
     cores: int,
-    profile: str,
+    reserve_mb: float,
+    cli_budget_mb: float,
     cost: CostModel | None = None,
     overrides: CapOverrides | None = None,
 ) -> Caps:
@@ -331,14 +293,7 @@ def compute_caps(
     cost = cost or CostModel()
     ov = overrides or CapOverrides()
     cores = max(1, cores)
-    reserve = reserve_mb_for(total_mb, profile, ov)
-    frac = (ov.capacity_appetite_pct / 100.0) if ov.capacity_appetite_pct is not None else _PROFILE_APPETITE_FRAC[profile]
-    if ov.cli_memory_budget_mb is not None:
-        cli_budget = float(ov.cli_memory_budget_mb)
-    else:
-        cli_budget = max(0.0, min(frac * total_mb, avail_mb - reserve) - cost.core - cost.pg)
-    share = FANOUT_SHARE * cli_budget
-    n_target = _PROFILE_N_TARGET[profile]
+    share = FANOUT_SHARE * cli_budget_mb
 
     def b(n: int) -> float:
         return cost.fanout_mb(n)
@@ -348,12 +303,12 @@ def compute_caps(
         n = ov.max_children_per_fanout
         small = b(n) > share
     else:
-        n = n_target  # API-bound; deliberately not tied to cores
+        n = N_TARGET  # API-bound; deliberately not tied to cores
         while n > 2 and b(n) > share:
             n -= 1
         if b(n) > share:
             small = True
-            fitting = [k for k in range(2, n_target + 1) if b(k) <= SMALL_MACHINE_SHARE * cli_budget]
+            fitting = [k for k in range(2, N_TARGET + 1) if b(k) <= SMALL_MACHINE_SHARE * cli_budget_mb]
             n = max(fitting) if fitting else 2
     if ov.max_fanout_processes is not None:
         f = ov.max_fanout_processes
@@ -364,54 +319,23 @@ def compute_caps(
     if ov.max_live_sessions is not None:
         live = ov.max_live_sessions
     else:
-        live = max(1, min(4 * cores, math.floor((cli_budget - f * b(n)) / cost.h_hw)))
-    idle_ttl = ov.session_idle_ttl_s if ov.session_idle_ttl_s is not None else _PROFILE_IDLE_TTL_S[profile]
+        live = max(1, min(4 * cores, math.floor((cli_budget_mb - f * b(n)) / cost.h_hw)))
+    idle_ttl = ov.session_idle_ttl_s if ov.session_idle_ttl_s is not None else IDLE_TTL_S
     return Caps(
-        profile=profile,
-        static=False,
+        policy=policy,
         total_mb=total_mb,
         avail_mb=avail_mb,
         cores=cores,
-        reserve_mb=reserve,
-        cli_budget_mb=cli_budget,
+        reserve_mb=reserve_mb,
+        cli_budget_mb=cli_budget_mb,
         share_mb=share,
         small_machine=small,
         max_children_per_fanout=n,
         max_fanout_processes=f,
         max_live_sessions=live,
         max_concurrent_connects=max(2, cores // 2),
-        semaphore_capacity_mb=math.floor(cli_budget),
+        semaphore_capacity_mb=math.floor(cli_budget_mb),
         db_pool_size=min(20, 5 + live + 2 * f),
-        session_idle_ttl_s=idle_ttl,
-    )
-
-
-def static_caps(
-    *, total_mb: float, avail_mb: float, cores: int, profile: str, overrides: CapOverrides | None = None
-) -> Caps:
-    """Caps with the capacity manager OFF: today's fixed numbers (operator overrides still win).
-
-    ``db_pool_size=None`` means "leave the existing pool sizing alone"; the semaphore is disabled.
-    """
-    ov = overrides or CapOverrides()
-    cores = max(1, cores)
-    idle_ttl = ov.session_idle_ttl_s if ov.session_idle_ttl_s is not None else _PROFILE_IDLE_TTL_S[profile]
-    return Caps(
-        profile=profile,
-        static=True,
-        total_mb=total_mb,
-        avail_mb=avail_mb,
-        cores=cores,
-        reserve_mb=reserve_mb_for(total_mb, profile, ov),
-        cli_budget_mb=0.0,
-        share_mb=0.0,
-        small_machine=False,
-        max_children_per_fanout=ov.max_children_per_fanout or STATIC_MAX_CHILDREN_PER_FANOUT,
-        max_fanout_processes=ov.max_fanout_processes or STATIC_MAX_FANOUT_PROCESSES,
-        max_live_sessions=ov.max_live_sessions or STATIC_MAX_LIVE_SESSIONS,
-        max_concurrent_connects=max(2, cores // 2),
-        semaphore_capacity_mb=0,
-        db_pool_size=None,
         session_idle_ttl_s=idle_ttl,
     )
 
@@ -473,7 +397,8 @@ class ProcessPermit:
 class ProcessSemaphore(Protocol):
     """What every CLI spawn path calls before spawning and after the process exits.
 
-    ``kind`` ∈ {host, fanout, legacy_child, text_only, one_shot, single_delegate, bash_shell}; it only selects the timeout refusal code and labels gauges.
+    ``kind`` ∈ {host, fanout, text_only, one_shot, single_delegate, bash_shell}; it only selects the
+    timeout refusal code and labels gauges.
     """
 
     def acquire(
@@ -672,60 +597,6 @@ class WeightedProcessSemaphore:
             self._pump()
 
 
-class NullProcessSemaphore:
-    """The semaphore with the capacity manager OFF: never blocks, only counts (for gauges)."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._in_use = 0.0
-        self._held = 0
-        self.granted_total = 0
-
-    capacity_mb = math.inf
-    paused = False
-    queue_length = 0
-
-    @property
-    def in_use_mb(self) -> float:
-        return self._in_use
-
-    def snapshot(self) -> dict[str, float | int | bool]:
-        with self._lock:
-            return {"capacity_mb": math.inf, "in_use_mb": self._in_use, "held": self._held, "queued": 0, "paused": False,
-                    "granted_total": self.granted_total, "timeouts_total": 0}  # fmt: skip
-
-    def set_capacity(self, capacity_mb: float) -> None:
-        return None
-
-    def set_paused(self, paused: bool) -> None:
-        return None
-
-    def try_acquire(self, weight_mb: float, *, kind: str = "host", label: str = "") -> ProcessPermit:
-        with self._lock:
-            self._in_use += weight_mb
-            self._held += 1
-            self.granted_total += 1
-        return ProcessPermit(self, weight_mb, kind, label)
-
-    def acquire(
-        self, weight_mb: float, *, kind: str = "host", label: str = "", timeout: float | None = None
-    ) -> ProcessPermit:
-        return self.try_acquire(weight_mb, kind=kind, label=label)
-
-    async def acquire_async(
-        self, weight_mb: float, *, kind: str = "host", label: str = "", timeout: float | None = None
-    ) -> ProcessPermit:
-        return self.try_acquire(weight_mb, kind=kind, label=label)
-
-    def release(self, permit: ProcessPermit) -> None:
-        with self._lock:
-            if permit._released:
-                return
-            permit._released = True
-            self._in_use = max(0.0, self._in_use - permit.weight_mb)
-            self._held -= 1
-
-
 class WeightCapacityAdapter:
     """Weight-paired view of a :class:`ProcessSemaphore` for callers that release by weight.
 
@@ -869,14 +740,9 @@ class CapacityManager:
         cost: CostModel | None = None,
         owned_sampler: Callable[[list[rg.ProcessRecord]], rg.OwnedSnapshot] | None = None,
     ) -> None:
-        self.enabled = bool(cfg.capacity_manager)
-        # RAM governor: the policy applies only while the manager is on (its kill switch wins).
-        policy = rg.parse_fanout_policy(getattr(cfg, "fanout_policy", None))
-        self.policy: rg.FanoutPolicy | None = policy if self.enabled else None
+        self.policy: rg.FanoutPolicy = rg.parse_fanout_policy(getattr(cfg, "fanout_policy", None))
         reserve_gb = float(getattr(cfg, "fanout_reserve_gb", rg.DEFAULT_RESERVE_GB))
-        self.policy_reserve_mb: float | None = (
-            rg.policy_reserve_mb(self.policy, reserve_gb) if self.policy is not None else None
-        )
+        self.policy_reserve_mb = rg.policy_reserve_mb(self.policy, reserve_gb)
         self.costs = rg.CostTracker()
         self.tree = rg.DelegationTree(sequential=self.policy == "none", clock=clock)
         self._owned_sampler = owned_sampler or (lambda records: rg.measure_owned(records))
@@ -888,7 +754,6 @@ class CapacityManager:
         self._floor_killed_at: float | None = None
         self.parks_total = 0
         self.hard_kills_total = 0
-        self.profile: Profile = resolve_profile(cfg.capacity_profile)
         self.cost = cost or CostModel()
         self.overrides = CapOverrides.from_config(cfg)
         self.admission_wait_s = float(cfg.capacity_admission_wait_s)
@@ -910,51 +775,28 @@ class CapacityManager:
         self.core_rss_mb: float | None = None
         self.recomputes = 0
         self.aimd = AimdLimiter(clock=clock)
-        self.semaphore: WeightedProcessSemaphore | NullProcessSemaphore
-        if self.policy is not None:
-            self.refresh_costs()
+        self.refresh_costs()
         sample = self._probe()
         self.last_sample = sample
         self.caps = self._derive(sample)
-        if self.enabled:
-            self.semaphore = WeightedProcessSemaphore(
-                self.caps.semaphore_capacity_mb, default_timeout_s=self.admission_wait_s, clock=clock
-            )
-            self._pressure = classify_pressure(sample.avail_mb, self.caps.reserve_mb)
-            self.semaphore.set_paused(self._pressure == "red")
-            if self._pressure == "red":
-                self._red_since = clock()
-        else:
-            self.semaphore = NullProcessSemaphore()
+        self.semaphore = WeightedProcessSemaphore(
+            self.caps.semaphore_capacity_mb, default_timeout_s=self.admission_wait_s, clock=clock
+        )
+        self._pressure = classify_pressure(sample.avail_mb, self.caps.reserve_mb)
+        self.semaphore.set_paused(self._pressure == "red")
+        if self._pressure == "red":
+            self._red_since = clock()
 
     # -- caps --
     def _derive(self, sample: SystemSample) -> Caps:
-        if not self.enabled:
-            return static_caps(
-                total_mb=sample.total_mb,
-                avail_mb=sample.avail_mb,
-                cores=sample.cores_logical,
-                profile=self.profile,
-                overrides=self.overrides,
-            )
-        if self.policy is not None and self.policy_reserve_mb is not None:
-            return rg.compute_policy_caps(
-                policy=self.policy,
-                reserve_mb=self.policy_reserve_mb,
-                total_mb=sample.total_mb,
-                avail_mb=sample.avail_mb,
-                cores=sample.cores_logical,
-                cli_mb=self.owned.cli_mb if self.owned is not None else 0.0,
-                costs=self.costs.snapshot(),
-                profile=self.profile,
-                overrides=self.overrides,
-            )
-        return compute_caps(
+        return rg.compute_policy_caps(
+            policy=self.policy,
+            reserve_mb=self.policy_reserve_mb,
             total_mb=sample.total_mb,
             avail_mb=sample.avail_mb,
             cores=sample.cores_logical,
-            profile=self.profile,
-            cost=self.cost,
+            cli_mb=self.owned.cli_mb if self.owned is not None else 0.0,
+            costs=self.costs.snapshot(),
             overrides=self.overrides,
         )
 
@@ -999,7 +841,7 @@ class CapacityManager:
         """``fn()`` once red has lasted ``SUSTAINED_RED_S``, then again every ``SUSTAINED_RED_S``
         while it persists (the fan-out supervisor kills the newest B: ``fanout_memory_pressure``).
 
-        Under a fan-out policy these are the hard-kill FALLBACK: sustained red parks instead
+        These are the hard-kill FALLBACK: sustained red parks instead
         (:meth:`add_park_listener`); they fire only when nothing can be parked, or when available
         memory stays below the 256 MB hard floor ``PARK_GRACE_S`` after a park."""
         self._sustained_red_listeners.append(fn)
@@ -1007,8 +849,6 @@ class CapacityManager:
     def sample_pressure(self, sample: SystemSample | None = None) -> PressureState:
         """Classify a sample; the state changes after ``PRESSURE_HYSTERESIS_SAMPLES`` consecutive
         samples agree on the new class. Red pauses the semaphore (requests queue, never reroute)."""
-        if not self.enabled:
-            return self._pressure
         sample = sample or self._probe()
         now = self._clock()
         cls = classify_pressure(sample.avail_mb, self.caps.reserve_mb)
@@ -1034,7 +874,7 @@ class CapacityManager:
                     self._last_sustained_fire = now
                     fire_red = True
             state = self._pressure
-            floor_action = self._floor_step(sample.avail_mb, now) if self.policy is not None else None
+            floor_action = self._floor_step(sample.avail_mb, now)
         self.semaphore.set_paused(state == "red")
         if changed is not None:
             logger.info("capacity pressure: %s -> %s (avail %.0f MB)", changed[0], changed[1], sample.avail_mb)
@@ -1049,9 +889,7 @@ class CapacityManager:
         elif floor_action == "kill":
             self._hard_kill()
         elif fire_red:
-            # Policy mode: sustained red parks (resumable) instead of killing; the kill listeners
-            # run only when nothing can be parked. Profile mode: today's kill-newest-B listeners.
-            if self.policy is None or not self._issue_park("sustained_red"):
+            if not self._issue_park("sustained_red"):
                 self._fire_sustained_red()
         return state
 
@@ -1161,11 +999,11 @@ class CapacityManager:
         return ChildAdmission(node_id, slot, permit)
 
     def weight_for(self, kind: str) -> float:
-        """Admission weight for a semaphore ``kind`` (measured under a policy, constants otherwise)."""
+        """Admission weight for a semaphore ``kind`` (its measured charge)."""
         if kind == "fanout":
             return self.fanout_weight_mb(self.caps.max_children_per_fanout)
         if kind in ("single_delegate", rg.KIND_CHILD):
-            return self.in_host_subagent_weight_mb(first=False)
+            return self.in_host_subagent_weight_mb()
         if kind == "host":
             return self.host_weight_mb()
         if kind == KIND_BASH_SHELL:
@@ -1174,13 +1012,11 @@ class CapacityManager:
 
     def bash_shell_weight_mb(self) -> float:
         """One devd shell: its measured EWMA when the RAM governor tracks the kind, else the planning
-        constant (with the policy's admission safety, or the GC peak multiplier without a policy)."""
-        if self.policy is not None:
-            costs = self.costs.snapshot()
-            if KIND_BASH_SHELL in costs.ewma_mb:
-                return costs.charge(KIND_BASH_SHELL)
-            return self.cost.bash_shell * costs.safety
-        return self.cost.bash_shell * self.cost.peak
+        constant with the admission safety."""
+        costs = self.costs.snapshot()
+        if KIND_BASH_SHELL in costs.ewma_mb:
+            return costs.charge(KIND_BASH_SHELL)
+        return self.cost.bash_shell * costs.safety
 
     def admit_bash_shell(self, label: str = "") -> ProcessPermit | None:
         """Admit one more devd shell now, or ``None`` (never blocks: the autoscaler retries next tick).
@@ -1199,31 +1035,22 @@ class CapacityManager:
         return _on_change
 
     # -- admission helpers --
-    # Under a fan-out policy every weight is the kind's measured EWMA × ``ADMISSION_SAFETY``
-    # (deterministic given the cost snapshot); otherwise the planning constants of ``CostModel``.
+    # Every weight is the kind's measured EWMA × ``ADMISSION_SAFETY`` (deterministic given the cost snapshot).
     def host_weight_mb(self) -> float:
-        if self.policy is not None:
-            return self.costs.snapshot().charge(rg.KIND_HOST)
-        return self.cost.h_hw
+        return self.costs.snapshot().charge(rg.KIND_HOST)
 
     def fanout_weight_mb(self, n: int, j_mb: float = 0.0) -> float:
         """Actual ``B(N, j)`` at admission (fresh fan-outs pass ``j_mb=0``)."""
-        if self.policy is not None:
-            costs = self.costs.snapshot()
-            return costs.fanout_charge(n) + self.cost.b_b * j_mb * costs.safety
-        return self.cost.fanout_mb(n, j_mb)
+        costs = self.costs.snapshot()
+        return costs.fanout_charge(n) + self.cost.b_b * j_mb * costs.safety
 
     def ephemeral_weight_mb(self) -> float:
-        if self.policy is not None:
-            return self.costs.snapshot().charge(rg.KIND_HOST)
-        return self.cost.ephemeral_mb
+        return self.costs.snapshot().charge(rg.KIND_HOST)
 
-    def in_host_subagent_weight_mb(self, *, first: bool) -> float:
-        """Q-11 (§4.2): one in-process background subagent inside a live host, ``C_first · peak`` for
-        the host's first live one and ``C_each · peak`` for each further one (``kind="single_delegate"``)."""
-        if self.policy is not None:
-            return self.costs.snapshot().charge(rg.KIND_CHILD)
-        return (self.cost.c_first if first else self.cost.c_each) * self.cost.peak
+    def in_host_subagent_weight_mb(self) -> float:
+        """Q-11 (§4.2): one in-process background subagent inside a live host, charged its kind's
+        measured cost (``kind="single_delegate"``)."""
+        return self.costs.snapshot().charge(rg.KIND_CHILD)
 
     def weight_semaphore(self, kind: str = "host") -> WeightCapacityAdapter:
         """The semaphore as ``acquire(weight_mb)`` / ``release(weight_mb)`` (``worker_process.CapacitySemaphore``)."""
@@ -1231,12 +1058,12 @@ class CapacityManager:
 
     def admits_new_fanouts(self) -> bool:
         """Yellow and red stop admitting new fan-outs (they queue)."""
-        return not self.enabled or self._pressure == "green"
+        return self._pressure == "green"
 
     def live_session_target(self) -> int:
         """Live-host target: halved under yellow, 0 new under red (idle hosts are evicted)."""
         cap = self.caps.max_live_sessions
-        if not self.enabled or self._pressure == "green":
+        if self._pressure == "green":
             return cap
         return max(1, cap // 2) if self._pressure == "yellow" else 0
 
@@ -1256,7 +1083,7 @@ class CapacityManager:
 
     # -- loop --
     def start(self) -> None:
-        if not self.enabled or self._thread is not None:
+        if self._thread is not None:
             return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="scigent-capacity", daemon=True)
@@ -1272,8 +1099,7 @@ class CapacityManager:
         last_recompute = self._clock()
         while not self._stop.wait(PRESSURE_INTERVAL_S):
             try:
-                if self.policy is not None:
-                    self.refresh_costs()
+                self.refresh_costs()
                 sample = self._probe()
                 self.core_rss_mb = measure_core_rss_mb()
                 if self._clock() - last_recompute >= RECOMPUTE_INTERVAL_S:
@@ -1287,8 +1113,6 @@ class CapacityManager:
     def gauges(self) -> dict[str, object]:
         caps = self.caps
         return {
-            "enabled": self.enabled,
-            "profile": self.profile,
             "pressure": self._pressure,
             "avail_mb": round(self.last_sample.avail_mb) if self.last_sample else None,
             "total_mb": round(caps.total_mb),
@@ -1305,11 +1129,7 @@ class CapacityManager:
             "policy": self.policy,
             "ours_mb": round(self.owned.ours_mb) if self.owned is not None else None,
             "ours_cli_mb": round(self.owned.cli_mb) if self.owned is not None else None,
-            "measured_cost_mb": (
-                {k: round(v, 1) for k, v in sorted(self.costs.snapshot().ewma_mb.items())}
-                if self.policy is not None
-                else None
-            ),
+            "measured_cost_mb": {k: round(v, 1) for k, v in sorted(self.costs.snapshot().ewma_mb.items())},
             "tree": self.tree.snapshot(),
             "parks_total": self.parks_total,
             "hard_kills_total": self.hard_kills_total,

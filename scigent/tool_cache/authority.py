@@ -177,18 +177,8 @@ class ToolAuthority:
     Attributes
     ----------
     role : str
-        ``"user"`` — the only value the resolver can produce since SOFT-2372 step 2 closed the
-        vocabulary. Resolved operator-side (``$SCIGENT_ROLE`` → ``~/.scigent/role`` → default) and never
-        caller-supplied.
-
-        **Read the trust claim precisely.** This component was called trustworthy *because* the caller
-        could not forge it. SOFT-2372 step 1 measured that premise false — a ``user`` session reached
-        ``developer`` by four independent routes — and step 2 made it true again by removing the second
-        role. So the property now holds **vacuously**: the axis is unforgeable because it has one
-        value, not because the marker or env var is protected (neither is — SOFT-2440, SOFT-2173). The
-        field is retained deliberately as the SOFT-1410 seam and still partitions the key, so the axis
-        is ready if it returns — but re-opening it means re-establishing unforgeability from scratch,
-        against a trusted authority. Prose correction tracked on SOFT-2368.
+        Always ``"user"``, the only role. Kept as the seam for per-user access and still part of the key;
+        a second role needs a trusted authority the model cannot forge.
     entitlements : tuple[str, ...] or None
         Sorted for order-independence. ``None`` means "no scoping" and is deliberately distinct from an
         empty tuple ("scoped to nothing") — collapsing them would give an unscoped session and a
@@ -236,9 +226,7 @@ class ToolAuthority:
         """Build the fingerprint from a session's already-resolved authority.
 
         Every argument is keyword-only and required: this is constructed from the values an agent fixed at
-        construction, never re-resolved ambiently. Re-sampling ``resolve_role()`` per call would let
-        ``$SCIGENT_ROLE`` or the marker file change the answer mid-session — the "fail-ambient, not
-        fail-closed" shape SOFT-2360 rejected for ``_reachable_lookup``'s ``ctx``.
+        construction, never re-resolved ambiently.
         """
         entitlements = getattr(access, "entitlements", None)
         return cls(

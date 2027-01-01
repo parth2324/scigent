@@ -190,7 +190,6 @@ def test_subagents_toolbar_uses_code_drawn_glyphs(qtbot, make_window, fake_core,
 
     assert same(panel.act_open.icon(), "open")
     assert same(panel.act_stop.icon(), "stop", "danger")
-    assert same(panel.act_resume.icon(), "play")
     assert same(panel.act_refresh.icon(), "refresh")
 
 

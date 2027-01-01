@@ -10,7 +10,6 @@ import pytest
 
 from scigent.runtime.capacity import (
     CapacityTimeout,
-    NullProcessSemaphore,
     ProcessSemaphore,
     WeightedProcessSemaphore,
 )
@@ -39,7 +38,6 @@ def _wait_queued(sem: WeightedProcessSemaphore, n: int, timeout: float = 2.0) ->
 
 def test_protocol_conformance() -> None:
     assert isinstance(WeightedProcessSemaphore(100), ProcessSemaphore)
-    assert isinstance(NullProcessSemaphore(), ProcessSemaphore)
 
 
 def test_weighted_accounting_and_idempotent_release() -> None:
@@ -58,14 +56,14 @@ def test_weighted_accounting_and_idempotent_release() -> None:
     assert sem.in_use_mb == 0
 
 
-def test_blocks_13th_legacy_child_when_full() -> None:
+def test_blocks_13th_oneshot_when_full() -> None:
     sem = WeightedProcessSemaphore(12 * 360)
-    permits = [sem.acquire(360, kind="legacy_child") for _ in range(12)]
+    permits = [sem.acquire(360, kind="oneshot") for _ in range(12)]
     with pytest.raises(CapacityTimeout) as ei:
-        sem.acquire(360, kind="legacy_child", timeout=0.05)
+        sem.acquire(360, kind="oneshot", timeout=0.05)
     assert ei.value.code == "capacity_busy"
     permits[0].release()
-    assert sem.acquire(360, kind="legacy_child", timeout=0.05) is not None
+    assert sem.acquire(360, kind="oneshot", timeout=0.05) is not None
 
 
 def test_fanout_timeout_code() -> None:
@@ -186,15 +184,6 @@ async def test_async_timeout_and_cancel_release_cleanly() -> None:
         await task
     assert sem.queue_length == 0
     held.release()
-    assert sem.in_use_mb == 0
-
-
-def test_null_semaphore_never_blocks() -> None:
-    sem = NullProcessSemaphore()
-    permits = [sem.acquire(10_000) for _ in range(50)]
-    assert sem.in_use_mb == 500_000
-    for p in permits:
-        p.release()
     assert sem.in_use_mb == 0
 
 

@@ -129,7 +129,10 @@ def test_budget_reaches_the_enforcing_config(store, monkeypatch) -> None:
     assert cfg is not None and cfg.context_budget_tokens == 600_000
     env_cfg = ScigentConfig.from_env()  # what the enforcing paths build
     assert env_cfg.context_budget_tokens == 600_000
-    assert env_cfg.effective_context_budget() == min(600_000, env_cfg.context_window_tokens)
+    from scigent.model.runtime_controls import context_window_tokens_for_model
+
+    window = context_window_tokens_for_model(env_cfg.worker_model, env_cfg)
+    assert env_cfg.context_budget(window) == min(600_000, window)
 
 
 def test_core_default_label_reads_the_environment(qtbot, store, window, monkeypatch) -> None:

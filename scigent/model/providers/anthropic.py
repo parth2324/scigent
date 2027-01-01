@@ -1,8 +1,6 @@
 """Anthropic provider — opt-in metered API, capped to what the subscription path offers.
 
-OPT-IN ONLY: registered with the provider registry but never a default. A role reaches it only when
-the user names it in ``config.role_providers`` AND exports its key (``config.anthropic_key_env``);
-otherwise the role stays on the subscription provider. It declares
+Registered with the provider registry but never a default, and no role selects it. It declares
 :data:`~scigent.model.providers.base.API_TEXT_ROLE_CAPABILITIES`: text roles only (never the worker,
 which the router refuses), the same models and context windows the subscription path serves, no
 effort knob, and no caller ``extra`` / ``tools`` reach the wire. Cache placement and the 1M beta
@@ -32,6 +30,7 @@ from scigent.model.inflight import (
     stream_aborted,
     unregister_stream,
 )
+from scigent.model.providers import model_catalog
 from scigent.model.providers.base import (
     API_TEXT_ROLE_CAPABILITIES,
     ProviderClient,
@@ -400,7 +399,16 @@ class AnthropicProvider(ProviderClient):
 
     # ---- provider contract: vocabulary (capped to the subscription path) ----
     def list_models(self) -> tuple[str, ...]:
-        return _ANTHROPIC_MODELS
+        if self.check_auth() is not None:
+            return _ANTHROPIC_MODELS
+        return model_catalog.listed_models(self.name, self._fetch_models) or _ANTHROPIC_MODELS
+
+    def default_model(self) -> str:
+        return _ANTHROPIC_MODELS[0]
+
+    def _fetch_models(self) -> list[str]:
+        """The model ids ``GET /v1/models`` lists for this key."""
+        return [m.id for m in self._ensure_client().models.list()]
 
     def accepts_model(self, model: str) -> bool:
         return wire_bare_model(model).lower().startswith("claude")

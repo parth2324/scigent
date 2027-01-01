@@ -153,7 +153,7 @@ class ChildStreams:
         """A delegate's ``sessions`` row now exists — put its card on the PARENT's Agents panel NOW.
 
         The delegation layer calls this from its sole child-construction site, one statement after the
-        constructor that INSERTed the row (``spawn.py::_run_one_brief`` ->
+        constructor that INSERTed the row (``spawn.py::_mint_child`` ->
         ``child_streams.notify_child_spawned``). The panel is a read over exactly that row, so this is
         the earliest honest moment to show it — and until this hook the panel had no way to learn of
         it. The only live push was ``activity.py::child_session_delta``, gated on a ``"starting"``

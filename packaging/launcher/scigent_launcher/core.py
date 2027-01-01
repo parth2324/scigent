@@ -95,9 +95,6 @@ def child_env(
             "SCIGENT_DB_BACKUP_DIR": str(scigent_home / "backups" / "db"),
             "SCIGENT_DISABLE_ORG_HYDRATION": "1",
             LAUNCHER_OWNED_ENV: "1",
-            # Plan 2.8: the desktop app always sizes caps for a shared desktop (auto already
-            # resolves to desktop; this pins it). An explicit export still wins.
-            "SCIGENT_CAPACITY_PROFILE": env_default("SCIGENT_CAPACITY_PROFILE", "desktop"),
             # The SDK-bundled Claude Code CLI lives in the (possibly read-only) bundle; updates
             # ship with app releases, never by self-update.
             "DISABLE_AUTOUPDATER": "1",
@@ -113,10 +110,6 @@ def child_env(
     if claude_cli_path and not env.get("SCIGENT_CLAUDE_CLI_PATH", "").strip():
         env["SCIGENT_CLAUDE_CLI_PATH"] = str(claude_cli_path)
     return env
-
-
-def env_default(key: str, default: str) -> str:
-    return os.environ.get(key, "").strip() or default
 
 
 def migrate_argv(layout: Layout) -> list[str]:

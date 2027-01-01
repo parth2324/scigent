@@ -24,8 +24,6 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
         "top": tmp_path,
         "settings": launcher / "config",
         "agents": home / "agents",
-        "user_tools": home / "users" / "u" / "tools",
-        "project_agents": home / "users" / "u" / "projects" / "p" / "agents",
         "skills": home / "users" / "u" / "skills",
         "data": tmp_path / "data",
         "pad": tmp_path / "pad",
@@ -52,8 +50,6 @@ def _state_targets(world: dict[str, Path]) -> list[str]:
     return [
         str(world["settings"] / "permissions.json"),
         str(world["agents"] / "me.yaml"),
-        str(world["user_tools"] / "t.yaml"),
-        str(world["project_agents"] / "p.yaml"),
     ]
 
 

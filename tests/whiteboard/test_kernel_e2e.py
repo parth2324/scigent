@@ -89,8 +89,6 @@ def _agent(sid: str, router: _Router, *, resume: bool) -> Any:
         _turn_id=2,
         _trace_buffer=None,
         _trace_id="",
-        _delegation_parent_span_id=None,
-        _worker_model_override=None,
         _turn_effort=None,
         _turn_worker_runtime=None,
         _turn_runtime_active=False,

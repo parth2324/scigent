@@ -19,14 +19,15 @@ semantic_description: >
   capability profile — so an ad-hoc child may hold builtins its parent does not. persona takes
   precedence over tool_allowlist when both are given; with neither, the child inherits your tool list
   minus the delegation tools. A child gets delegate_task itself only while it is below the
-  delegation depth cap, and its own delegations run inline (never in the background).
+  delegation depth cap, and its own delegations wait for their results (never in the background).
   By DEFAULT the call is NON-BLOCKING: it returns a handle immediately ({ok, background,
-  background_task_id, status:"running"}) and the child runs on its own; a BRIEF done-notice (one-line
-  gist + child_session_id) is folded into your next turn, and get_delegation_result(child_session_id=...)
-  returns that child's full synthesis — so you stay free to keep working with the user. Pass
-  background=false ONLY when the very next step hard-depends on the child's result: that runs the child
-  INLINE and returns its full text + tool calls in this call's return value, but blocks you until
-  it finishes. Validation (persona / allowlist) happens
+  background_task_id, child_session_id, status}) and the child runs on its own; a BRIEF done-notice
+  (one-line gist + child_session_id) is folded into your next turn, and
+  get_delegation_result(child_session_id=...) returns that child's full synthesis — so you stay free to
+  keep working with the user. If the handle carries a dispatch_directive, follow it at once. Pass
+  background=false ONLY when the very next step hard-depends on the child's result: the call then waits
+  for the child and returns its final text in this call's return value, but blocks you until it
+  finishes. Validation (persona / allowlist) happens
   before either return, so a malformed delegation errors immediately rather than silently later.
   ``max_iterations`` (default 64) is silently clamped to
   the range [8, 120] — values below 8 floor to 8, above 120 clamp down to 120.
@@ -46,15 +47,15 @@ used_for:
   - keeping the parent transcript readable when an analysis is verbose
   # For SEVERAL independent analyses at once, use delegate_parallel (h4) instead of N delegate_task calls.
 not_used_for:
-  - anything that needs the parent's conversation history (children don't get it)
+  - several independent sub-tasks at once (use delegate_parallel)
 examples:
   - input:
       task_brief: "Find the 5 most-cited papers since 2020 on trametinib resistance mechanisms and report each one's central mechanistic claim with its citation."
       persona: "librarian"
       max_iterations: 64
       background: false
-    output: "{ok, persona, child_session_id, text, tool_calls, iterations_used, exit_reason, status?, stop_reason?, partial_result?}"
-    context: "Foreground (background=false) sub-experiment; the child's final text comes back inline"
+    output: "{ok, child_session_id, persona, status, ready, exit_reason, text, child_home?, partial_result?, warnings?}"
+    context: "Foreground (background=false) sub-experiment; the child's final text comes back in the result"
 latency_ms: 30000
 compute_class: local
 requires_credentials: []

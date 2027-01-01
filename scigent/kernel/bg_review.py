@@ -782,7 +782,7 @@ def synthesize_skill(
     """f6 (SOFT-1324): propose a reusable skill from a completed conversation and write it
     as a DRAFT (``created_by=agent``). Best-effort — any failure returns ``None`` and never
     affects the user turn. The draft is excluded from the index until a human ``skill_promote``s
-    it (propose-then-approve). Runs on the ``curator`` role (``claude-opus-5`` by default)."""
+    it (propose-then-approve). Runs on the ``curator`` role (``opus`` by default)."""
     if not messages:
         return None
     transcript = _build_transcript(messages)

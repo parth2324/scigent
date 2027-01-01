@@ -86,8 +86,11 @@ def test_legacy_worker_backend_env_is_inert(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_context_window_follows_the_1m_flag_only() -> None:
-    assert ScigentConfig(enable_1m_context=True).context_window_tokens == 1_000_000
-    assert ScigentConfig(enable_1m_context=False).context_window_tokens == 200_000
+    from scigent.model.runtime_controls import context_window_tokens_for_model
+
+    for flag, window in ((True, 1_000_000), (False, 200_000)):
+        cfg = ScigentConfig(enable_1m_context=flag)
+        assert context_window_tokens_for_model(cfg.worker_model, cfg) == window
 
 
 # ---------- credentials ----------
